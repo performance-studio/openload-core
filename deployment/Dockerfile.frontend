@@ -1,0 +1,25 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    unzip \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY openload_front/requirements.txt .
+
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY openload_front/rxconfig.py .
+COPY openload_front/openload/ openload/
+
+RUN rm -rf /app/.web /app/.states /app/__pycache__
+
+RUN reflex init --template blank
+
+RUN reflex compile
+
+EXPOSE 8180 8181
+
+CMD ["reflex", "run", "--env", "prod", "--backend-host", "0.0.0.0", "--frontend-port", "8180", "--backend-port", "8181"]

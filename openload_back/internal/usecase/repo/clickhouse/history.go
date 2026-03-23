@@ -1,0 +1,108 @@
+package clickhouserepo
+
+import (
+	"openload-backend/internal/entity"
+
+	"gorm.io/gorm"
+)
+
+type HistoryRepository struct {
+	db *gorm.DB
+}
+
+func NewHistory(db *gorm.DB) *HistoryRepository {
+	return &HistoryRepository{db: db}
+}
+
+// historyRow represents the ClickHouse table schema
+type historyRow struct {
+	RunID          string  `gorm:"column:run_id" json:"run_id"`
+	Timestamp      int32   `gorm:"column:timestamp" json:"timestamp"`
+	UserCount      int32   `gorm:"column:user_count" json:"user_count"`
+	ReqPerSec      float64 `gorm:"column:req_per_sec" json:"req_per_sec"`
+	FailuresPerSec float64 `gorm:"column:failures_per_sec" json:"failures_per_sec"`
+	Median         float64 `gorm:"column:median" json:"median"`
+	Avg            float64 `gorm:"column:avg" json:"avg"`
+	Min            float64 `gorm:"column:min" json:"min"`
+	Max            float64 `gorm:"column:max" json:"max"`
+}
+
+func (historyRow) TableName() string {
+	return "history_data"
+}
+
+func (r *HistoryRepository) GetRunHistory(runID string) ([]entity.HistoryData, error) {
+	var rows []historyRow
+	if err := r.db.Where("run_id = ?", runID).Order("timestamp asc").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+
+	result := make([]entity.HistoryData, len(rows))
+	for i, row := range rows {
+		result[i] = entity.HistoryData{
+			Timestamp:      int(row.Timestamp),
+			UserCount:      int(row.UserCount),
+			ReqPerSec:      row.ReqPerSec,
+			FailuresPerSec: row.FailuresPerSec,
+			Median:         row.Median,
+			Avg:            row.Avg,
+			Min:            row.Min,
+			Max:            row.Max,
+		}
+	}
+
+	return result, nil
+}
+
+func (r *HistoryRepository) HasHistory(runID string) (bool, error) {
+	var count int64
+	if err := r.db.Model(&historyRow{}).Where("run_id = ?", runID).Count(&count).Error; err != nil {
+		return false, err
+	}
+
+	return count > 0, nil
+}
+
+func (r *HistoryRepository) CreateHistory(runID string, history []entity.HistoryData) error {
+	if len(history) == 0 {
+		return nil
+	}
+
+	rows := make([]historyRow, len(history))
+	for i, h := range history {
+		rows[i] = historyRow{
+			RunID:          runID,
+			Timestamp:      int32(h.Timestamp),
+			UserCount:      int32(h.UserCount),
+			ReqPerSec:      h.ReqPerSec,
+			FailuresPerSec: h.FailuresPerSec,
+			Median:         h.Median,
+			Avg:            h.Avg,
+			Min:            h.Min,
+			Max:            h.Max,
+		}
+	}
+
+	return r.db.Create(&rows).Error
+}
+
+func (r *HistoryRepository) Migrate(db *gorm.DB) error {
+	// ClickHouse doesn't support traditional GORM migrations for MergeTree engine
+	// Execute raw DDL instead
+	sql := `
+	CREATE TABLE IF NOT EXISTS history_data (
+		run_id          String,
+		timestamp       UInt32,
+		user_count      Int32,
+		req_per_sec     Float64,
+		failures_per_sec Float64,
+		median          Float64,
+		avg             Float64,
+		min             Float64,
+		max             Float64
+	) ENGINE = MergeTree()
+	ORDER BY (run_id, timestamp);
+	`
+
+	return db.Exec(sql).Error
+}

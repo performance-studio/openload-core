@@ -1,0 +1,23 @@
+FROM golang:1.25-alpine AS build
+
+WORKDIR /src/openload_back
+
+RUN apk add --no-cache ca-certificates tzdata
+
+COPY openload_back/go.mod openload_back/go.sum ./
+RUN go mod download
+
+COPY openload_back/ ./
+RUN CGO_ENABLED=0 go build -o /out/openload_back ./cmd/main
+
+FROM alpine:3.20
+
+WORKDIR /app
+
+RUN apk add --no-cache ca-certificates curl tzdata
+
+COPY --from=build /out/openload_back ./openload_back
+
+EXPOSE 8182
+
+CMD ["./openload_back"]

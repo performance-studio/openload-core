@@ -1,0 +1,49 @@
+.states
+assets/external/
+*.py[cod]
+.web
+__pycache__/*
+*.db
+.venv
+
+# AI
+
+AGENTS.md
+CLAUDE.md
+
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Go workspace file
+go.work
+
+# Compiled binary
+bin/
+dist/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.claude
+
+# Environment
+.env
+.env.local
+
+# Database
+*.db
+*.sqlite3

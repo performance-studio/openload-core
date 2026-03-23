@@ -1,0 +1,300 @@
+import reflex as rx
+
+from ...components.charts import analytics_chart, route_metrics_chart
+from ...states import RunAnalyticsState
+
+
+def route_filter_dropdown() -> rx.Component:
+    """Dropdown to filter the chart by a specific route."""
+    return rx.dropdown_menu.root(
+        rx.dropdown_menu.trigger(
+            rx.button(
+                rx.icon("route", size=16),
+                rx.cond(
+                    RunAnalyticsState.selected_route,
+                    RunAnalyticsState.selected_route,
+                    rx.text("All Routes"),
+                ),
+                size="2",
+                variant=rx.cond(
+                    RunAnalyticsState.selected_route, "solid", "outline"
+                ),
+            )
+        ),
+        rx.dropdown_menu.content(
+            rx.dropdown_menu.item(
+                "All Routes",
+                on_click=lambda: RunAnalyticsState.set_selected_route(""),
+            ),
+            rx.dropdown_menu.separator(),
+            rx.foreach(
+                RunAnalyticsState.route_names,
+                lambda name: rx.dropdown_menu.item(
+                    name,
+                    on_click=lambda: RunAnalyticsState.set_selected_route(
+                        name
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def chart_controls() -> rx.Component:
+    """Dropdown menu with chart controls (series toggle, type, time range)."""
+    return rx.dropdown_menu.root(
+        rx.dropdown_menu.trigger(
+            rx.button(
+                rx.icon("settings", size=20),
+                rx.text("Chart Options"),
+                size="2",
+            )
+        ),
+        rx.dropdown_menu.content(
+            rx.vstack(
+                rx.text("Series", size="2", weight="bold"),
+                rx.hstack(
+                    rx.checkbox(
+                        "Requests/s",
+                        checked=RunAnalyticsState.visible_series["requests"],
+                        on_change=lambda _: RunAnalyticsState.toggle_series(
+                            "requests"
+                        ),
+                        size="2",
+                    ),
+                ),
+                rx.hstack(
+                    rx.checkbox(
+                        "Failures/s",
+                        checked=RunAnalyticsState.visible_series["failures"],
+                        on_change=lambda _: RunAnalyticsState.toggle_series(
+                            "failures"
+                        ),
+                        size="2",
+                    ),
+                ),
+                rx.hstack(
+                    rx.checkbox(
+                        "Median (s)",
+                        checked=RunAnalyticsState.visible_series["median"],
+                        on_change=lambda _: RunAnalyticsState.toggle_series(
+                            "median"
+                        ),
+                        size="2",
+                    ),
+                ),
+                rx.hstack(
+                    rx.checkbox(
+                        "Avg (s)",
+                        checked=RunAnalyticsState.visible_series["avg"],
+                        on_change=lambda _: RunAnalyticsState.toggle_series(
+                            "avg"
+                        ),
+                        size="2",
+                    ),
+                ),
+                rx.divider(),
+                rx.text("Graph Type", size="2", weight="bold"),
+                rx.radio_group(
+                    ["basis", "step"],
+                    value=RunAnalyticsState.chart_type,
+                    on_change=RunAnalyticsState.set_chart_type,
+                ),
+                spacing="3",
+                padding="1rem",
+                width="300px",
+            ),
+            on_close_auto_focus=rx.prevent_default,
+        ),
+    )
+
+
+def info_stat(label: str, value: rx.Var) -> rx.Component:
+    """Single info stat cell."""
+    return rx.vstack(
+        rx.text(label, size="2", color=rx.color("gray", 11)),
+        rx.text(value, size="4", weight="bold"),
+    )
+
+
+def run_info_grid() -> rx.Component:
+    """General information grid for run analytics."""
+    return rx.cond(
+        RunAnalyticsState.loaded_run_data,
+        rx.grid(
+            info_stat("Run ID", RunAnalyticsState.run_id),
+            info_stat("Total Requests", RunAnalyticsState.total_requests),
+            info_stat("Failures", RunAnalyticsState.failures),
+            info_stat("Median", RunAnalyticsState.median_time),
+            info_stat("Avg", RunAnalyticsState.avg_time),
+            info_stat("Min", RunAnalyticsState.min_time),
+            info_stat("Max", RunAnalyticsState.max_time),
+            rx.vstack(
+                rx.text("Unit", size="2", color=rx.color("gray", 11)),
+                rx.text(
+                    "ms",
+                    size="4",
+                    weight="bold",
+                    color=rx.color("gray", 11),
+                ),
+            ),
+            columns="4",
+            spacing="4",
+            width="100%",
+        ),
+        rx.box(
+            rx.text(
+                "No run data available",
+                size="3",
+                color=rx.color("gray", 11),
+            ),
+            padding="1rem",
+            width="100%",
+        ),
+    )
+
+
+def request_stats_section() -> rx.Component:
+    """Request statistics table."""
+    return rx.cond(
+        RunAnalyticsState.request_stats,
+        rx.vstack(
+            rx.heading("Request Statistics", size="5"),
+            rx.foreach(
+                RunAnalyticsState.request_stats,
+                lambda stat: rx.grid(
+                    rx.text(stat.type, size="3", weight="bold"),
+                    rx.text(stat.name, size="2", color=rx.color("gray", 11)),
+                    rx.text(f"Requests: {stat.requests}", size="2"),
+                    rx.text(f"Failures: {stat.failures}", size="2"),
+                    rx.text(f"Median: {stat.median}ms", size="2"),
+                    rx.text(f"Avg: {stat.avg}ms", size="2"),
+                    rx.text(f"Min: {stat.min}ms", size="2"),
+                    rx.text(f"Max: {stat.max}ms", size="2"),
+                    columns="4",
+                    spacing="2",
+                    width="100%",
+                ),
+            ),
+            spacing="4",
+            width="100%",
+        ),
+        rx.box(
+            rx.text(
+                "No request statistics available",
+                size="3",
+                color=rx.color("gray", 11),
+            ),
+            padding="1rem",
+            width="100%",
+        ),
+    )
+
+
+def run_analytics_loaded_view() -> rx.Component:
+    """Content when run data is loaded."""
+    return rx.vstack(
+        rx.vstack(
+            rx.heading("Run Analytics", size="7", weight="bold"),
+            rx.text(
+                "Performance metrics and charts",
+                size="4",
+                color=rx.color("gray", 11),
+            ),
+            rx.divider(),
+            rx.card(
+                rx.vstack(
+                    rx.heading("General Information", size="5"),
+                    run_info_grid(),
+                    spacing="4",
+                    width="100%",
+                ),
+                width="100%",
+            ),
+            rx.card(
+                request_stats_section(),
+                width="100%",
+            ),
+            rx.card(
+                rx.vstack(
+                    rx.hstack(
+                        rx.vstack(
+                            rx.heading("Performance Chart", size="5"),
+                            rx.text(
+                                "Overall metrics over time "
+                                "(aggregate across all routes)",
+                                size="2",
+                                color=rx.color("gray", 11),
+                            ),
+                            spacing="1",
+                        ),
+                        rx.hstack(
+                            route_filter_dropdown(),
+                            chart_controls(),
+                            spacing="2",
+                        ),
+                        justify="between",
+                        width="100%",
+                    ),
+                    analytics_chart(),
+                    spacing="4",
+                    width="100%",
+                ),
+                width="100%",
+            ),
+            rx.cond(
+                RunAnalyticsState.request_stats,
+                rx.vstack(
+                    rx.heading("Per-Route Charts", size="5"),
+                    rx.text(
+                        "Performance metrics breakdown by route",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    rx.foreach(
+                        RunAnalyticsState.request_stats,
+                        lambda stat: rx.card(
+                            rx.vstack(
+                                rx.heading(
+                                    f"{stat.type} - {stat.name}",
+                                    size="4",
+                                ),
+                                route_metrics_chart(stat),
+                                spacing="4",
+                                width="100%",
+                            ),
+                            width="100%",
+                        ),
+                    ),
+                    spacing="4",
+                    width="100%",
+                ),
+            ),
+            rx.box(padding_y="0.5rem"),
+            rx.link(
+                rx.button("Back to Analytics", size="3"),
+                href="/analytics",
+            ),
+            spacing="6",
+            width="100%",
+        ),
+        rx.color_mode.button(position="top-right"),
+        width="100%",
+        min_height="100vh",
+        spacing="0",
+    )
+
+
+def run_analytics_empty_view() -> rx.Component:
+    """Content when run data is not loaded."""
+    return rx.vstack(
+        rx.cond(
+            RunAnalyticsState.loading,
+            rx.text("Loading...", size="4"),
+            rx.text("Run data not found", size="4"),
+        ),
+        rx.link(rx.button("Back to Analytics", size="3"), href="/analytics"),
+        spacing="5",
+        align="center",
+        min_height="100vh",
+    )

@@ -1,0 +1,230 @@
+import reflex as rx
+
+from ..entity import HistoryData, RequestStat, Run
+from ..service.analytics_service import (
+    get_analytics_chart_data,
+    get_history_data,
+    get_request_stats,
+    get_run,
+)
+
+
+class RunAnalyticsState(rx.State):
+    _current_run_id: str = ""
+    run_data: Run | None = None
+    history_data: list[HistoryData] = []
+    request_stats: list[RequestStat] = []
+    analytics_chart_data: list[dict] = []
+    _loading: bool = False
+    visible_series: dict[str, bool] = {
+        "requests": True,
+        "failures": True,
+        "median": True,
+        "avg": True,
+    }
+    chart_type: str = "basis"
+    selected_route: str = ""
+
+    @rx.var
+    def query_run_id(self) -> str | None:
+        """Extract run_id from URL query params."""
+        # Try router.url (object with params dict)
+        try:
+            url = getattr(self.router, "url", None)
+            if url and hasattr(url, "params"):
+                params = getattr(url, "params")
+                if isinstance(params, dict):
+                    val = params.get("run_id")
+                    if val:
+                        if isinstance(val, list) and val:
+                            val = val[0]
+                        return str(val)
+            # Also try parsing url as a string
+            if url and isinstance(url, str) and "run_id=" in url:
+                qs = url.split("?", 1)[1] if "?" in url else ""
+                for part in qs.split("&"):
+                    if part.startswith("run_id="):
+                        return part.split("=", 1)[1]
+        except Exception:
+            pass
+
+        # Next: router.query_params (some Reflex versions / client shapes)
+        try:
+            if hasattr(self.router, "query_params"):
+                params = self.router.query_params
+                if isinstance(params, dict):
+                    val = params.get("run_id")
+                    if val:
+                        if isinstance(val, list) and val:
+                            val = val[0]
+                        if val:
+                            return str(val)
+        except Exception:
+            pass
+
+        # Fallback: parse raw pathname for query string
+        try:
+            if hasattr(self.router, "pathname"):
+                pathname = self.router.pathname
+                if "?" in str(pathname):
+                    query_string = str(pathname).split("?", 1)[1]
+                    for param in query_string.split("&"):
+                        if "=" in param:
+                            k, v = param.split("=", 1)
+                            if k.strip() == "run_id" and v:
+                                return v
+        except Exception:
+            pass
+
+        return None
+
+    def load_run_data(self, run_id: str) -> None:
+        self._loading = True
+        self._current_run_id = run_id
+        self.selected_route = ""
+
+        self.run_data = get_run(run_id)
+        self.history_data = get_history_data(run_id)
+        self.request_stats = get_request_stats(run_id)
+        self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+
+        self._loading = False
+
+    @rx.var
+    def loaded_run_data(self) -> bool:
+        """Check if we have run data from either run_data or request_stats."""
+        # If we have explicit run_data, we're loaded
+        if self.run_data is not None:
+            return True
+        # If we have request_stats, we can show data from there
+        if self.request_stats and len(self.request_stats) > 0:
+            return True
+        return False
+
+    @rx.var
+    def run_id(self) -> str:
+        """Computed run_id that tries multiple sources to get the value."""
+        # First try run_data (preferred)
+        if self.run_data is not None:
+            return self.run_data.run_id
+
+        # Fallback to query parameter
+        qid = self.query_run_id
+        if qid:
+            return qid
+
+        # Last resort: use the stored current_run_id if we loaded something
+        if self._current_run_id:
+            return self._current_run_id
+
+        return ""
+
+    @rx.var
+    def total_requests(self) -> int:
+        if self.run_data is not None:
+            return self.run_data.total_requests
+
+        return sum(s.requests for s in (self.request_stats or []))
+
+    @rx.var
+    def failures(self) -> int:
+        if self.run_data is not None:
+            return self.run_data.failures
+
+        return sum(s.failures for s in (self.request_stats or []))
+
+    @rx.var
+    def median_time(self) -> float:
+        if self.run_data is not None:
+            return self.run_data.median_time
+
+        # weighted average of medians by requests
+        total = self.total_requests
+        if total <= 0:
+            return 0.0
+        weighted_sum = sum(
+            s.median * s.requests for s in (self.request_stats or [])
+        )
+        return weighted_sum / total if total > 0 else 0.0
+
+    @rx.var
+    def avg_time(self) -> float:
+        if self.run_data is not None:
+            return self.run_data.avg_time
+
+        total = self.total_requests
+        if total <= 0:
+            return 0.0
+        weighted_sum = sum(
+            s.avg * s.requests for s in (self.request_stats or [])
+        )
+        return weighted_sum / total if total > 0 else 0.0
+
+    @rx.var
+    def min_time(self) -> float:
+        if self.run_data is not None:
+            return self.run_data.min_time
+
+        values = [s.min for s in (self.request_stats or [])]
+        return min(values) if values else 0.0
+
+    @rx.var
+    def max_time(self) -> float:
+        if self.run_data is not None:
+            return self.run_data.max_time
+
+        values = [s.max for s in (self.request_stats or [])]
+        return max(values) if values else 0.0
+
+    @rx.var
+    def loading(self) -> bool:
+        return self._loading
+
+    def toggle_series(self, series_name: str) -> None:
+        """Toggle visibility of a series in the chart."""
+        if series_name in self.visible_series:
+            self.visible_series[series_name] = (
+                not self.visible_series[series_name]
+            )
+
+    def set_chart_type(self, chart_type: str) -> None:
+        """Set the chart interpolation type (basis or step)."""
+        if chart_type in ["basis", "step"]:
+            self.chart_type = chart_type
+
+    def set_selected_route(self, route: str) -> None:
+        self.selected_route = route
+
+    @rx.var
+    def route_names(self) -> list[str]:
+        return [s.name for s in (self.request_stats or [])]
+
+    @rx.var
+    def chart_display_data(self) -> list[dict]:
+        """Return chart data: global time-series or flat route aggregate."""
+        if not self.selected_route or not self.analytics_chart_data:
+            return self.analytics_chart_data
+        stat = next(
+            (s for s in self.request_stats if s.name == self.selected_route),
+            None,
+        )
+        if not stat:
+            return self.analytics_chart_data
+        n = len(self.analytics_chart_data)
+        rps = stat.requests / n if n > 0 else 0
+        fps = stat.failures / n if n > 0 else 0
+        return [
+            {
+                "name": d["name"],
+                "requests": round(rps, 2),
+                "failures": round(fps, 2),
+                "median": round(stat.median / 1000, 4),
+                "avg": round(stat.avg / 1000, 4),
+            }
+            for d in self.analytics_chart_data
+        ]
+
+    def on_mount(self):
+        run_id = self.query_run_id
+        if run_id:
+            self.load_run_data(run_id)
