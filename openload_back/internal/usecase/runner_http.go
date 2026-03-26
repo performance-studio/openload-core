@@ -236,6 +236,10 @@ func (a *runAccumulator) finalize(runID uint) executionReport {
 			Avg:            average(bucket.ResponseTimes),
 			Min:            minFloat(bucket.ResponseTimes),
 			Max:            maxFloat(bucket.ResponseTimes),
+			P50:            percentile(bucket.ResponseTimes, 50),
+			P75:            percentile(bucket.ResponseTimes, 75),
+			P95:            percentile(bucket.ResponseTimes, 95),
+			P99:            percentile(bucket.ResponseTimes, 99),
 		})
 	}
 

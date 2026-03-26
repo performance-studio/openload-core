@@ -16,13 +16,18 @@ class RunAnalyticsState(rx.State):
     request_stats: list[RequestStat] = []
     analytics_chart_data: list[dict] = []
     _loading: bool = False
-    visible_series: dict[str, bool] = {
+    performance_series: dict[str, bool] = {
         "requests": True,
         "failures": True,
-        "median": True,
-        "avg": True,
+    }
+    response_time_series: dict[str, bool] = {
+        "p50": True,
+        "p75": True,
+        "p95": True,
+        "p99": True,
     }
     chart_type: str = "basis"
+    response_time_chart_type: str = "basis"
     selected_route: str = ""
 
     @rx.var
@@ -181,16 +186,28 @@ class RunAnalyticsState(rx.State):
         return self._loading
 
     def toggle_series(self, series_name: str) -> None:
-        """Toggle visibility of a series in the chart."""
-        if series_name in self.visible_series:
-            self.visible_series[series_name] = (
-                not self.visible_series[series_name]
+        """Toggle visibility of a series in the performance chart."""
+        if series_name in self.performance_series:
+            self.performance_series[series_name] = (
+                not self.performance_series[series_name]
+            )
+
+    def toggle_response_time_series(self, series_name: str) -> None:
+        """Toggle visibility of a series in the response time chart."""
+        if series_name in self.response_time_series:
+            self.response_time_series[series_name] = (
+                not self.response_time_series[series_name]
             )
 
     def set_chart_type(self, chart_type: str) -> None:
-        """Set the chart interpolation type (basis or step)."""
+        """Set the performance chart interpolation type (basis or step)."""
         if chart_type in ["basis", "step"]:
             self.chart_type = chart_type
+
+    def set_response_time_chart_type(self, chart_type: str) -> None:
+        """Set the response time chart interpolation type (basis or step)."""
+        if chart_type in ["basis", "step"]:
+            self.response_time_chart_type = chart_type
 
     def set_selected_route(self, route: str) -> None:
         self.selected_route = route
@@ -218,8 +235,10 @@ class RunAnalyticsState(rx.State):
                 "name": d["name"],
                 "requests": round(rps, 2),
                 "failures": round(fps, 2),
-                "median": round(stat.median / 1000, 4),
-                "avg": round(stat.avg / 1000, 4),
+                "p50": round(stat.p50, 2),
+                "p75": round(stat.p75, 2),
+                "p95": round(stat.p95, 2),
+                "p99": round(stat.p99, 2),
             }
             for d in self.analytics_chart_data
         ]

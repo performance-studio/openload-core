@@ -41,6 +41,10 @@ class RequestStat:
     avg: float
     min: float
     max: float
+    p50: float
+    p75: float
+    p95: float
+    p99: float
 
     @classmethod
     def from_dict(cls, data: dict) -> "RequestStat":
@@ -54,6 +58,10 @@ class RequestStat:
             avg=float(data.get("avg", 0) or 0),
             min=float(data.get("min", 0) or 0),
             max=float(data.get("max", 0) or 0),
+            p50=float(data.get("p50", 0) or 0),
+            p75=float(data.get("p75", 0) or 0),
+            p95=float(data.get("p95", 0) or 0),
+            p99=float(data.get("p99", 0) or 0),
         )
 
 
@@ -66,6 +74,10 @@ class HistoryData:
     failures_per_sec: float
     median: float
     avg: float
+    p50: float
+    p75: float
+    p95: float
+    p99: float
 
     @classmethod
     def from_dict(cls, data: dict) -> "HistoryData":
@@ -76,4 +88,8 @@ class HistoryData:
             failures_per_sec=float(data.get("failures_per_sec", 0) or 0),
             median=float(data.get("median", 0) or 0),
             avg=float(data.get("avg", 0) or 0),
+            p50=float(data.get("p50", 0) or 0),
+            p75=float(data.get("p75", 0) or 0),
+            p95=float(data.get("p95", 0) or 0),
+            p99=float(data.get("p99", 0) or 0),
         )

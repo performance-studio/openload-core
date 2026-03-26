@@ -1,7 +1,7 @@
 import reflex as rx
 
-from ..components import Sidebar
-from ..states import SidebarState, AnalyticsState
+from ..components import base_page
+from ..states import AnalyticsState
 
 
 def status_badge(status: rx.Var[str]) -> rx.Component:
@@ -119,52 +119,40 @@ def run_card(run: rx.Var[dict]) -> rx.Component:
 
 @rx.page(route="/runs", title="Runs")
 def runs() -> rx.Component:
-    return rx.hstack(
-        Sidebar(),
-        rx.box(
-            rx.vstack(
-                rx.box(
-                    rx.heading("Active Runs", size="7", weight="bold"),
-                    rx.text("Monitor and manage current load tests", size="4", color=rx.color("gray", 11)),
-                    rx.divider(),
-                    rx.input(
-                        placeholder="Search runs...",
-                        value=AnalyticsState.search_query,
-                        on_change=AnalyticsState.set_search_query,
-                        width="100%",
-                        size="3",
-                    ),
-                    rx.spacer(),
-                    rx.cond(
-                        AnalyticsState.filtered_runs_var,
-                        rx.vstack(
-                            rx.foreach(
-                                AnalyticsState.filtered_runs_var,
-                                run_card,
-                            ),
-                            width="100%",
-                        ),
-                        rx.text(
-                            "No runs found. Create a new test from the dashboard.",
-                            size="4",
-                            color=rx.color("gray", 11),
-                        ),
-                    ),
-                    spacing="6",
+    return base_page(
+        rx.vstack(
+            rx.box(
+                rx.heading("Active Runs", size="7", weight="bold"),
+                rx.text("Monitor and manage current load tests", size="4", color=rx.color("gray", 11)),
+                rx.divider(),
+                rx.input(
+                    placeholder="Search runs...",
+                    value=AnalyticsState.search_query,
+                    on_change=AnalyticsState.set_search_query,
                     width="100%",
+                    size="3",
                 ),
-                rx.color_mode.button(position="top-right"),
+                rx.spacer(),
+                rx.cond(
+                    AnalyticsState.filtered_runs_var,
+                    rx.vstack(
+                        rx.foreach(
+                            AnalyticsState.filtered_runs_var,
+                            run_card,
+                        ),
+                        width="100%",
+                    ),
+                    rx.text(
+                        "No runs found. Create a new test from the dashboard.",
+                        size="4",
+                        color=rx.color("gray", 11),
+                    ),
+                ),
+                spacing="6",
                 width="100%",
-                min_height="100vh",
-                spacing="0",
             ),
-            margin_left=rx.cond(SidebarState.sidebar_open, "16em", "4.5em"),
-            transition="margin-left 0.3s ease",
             width="100%",
             min_height="100vh",
-            padding="2rem",
-        ),
-        width="100%",
-        min_height="100vh",
-        on_mount=AnalyticsState.on_mount,
+            spacing="0",
+        )
     )

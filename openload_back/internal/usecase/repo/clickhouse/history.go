@@ -25,6 +25,10 @@ type historyRow struct {
 	Avg            float64 `gorm:"column:avg" json:"avg"`
 	Min            float64 `gorm:"column:min" json:"min"`
 	Max            float64 `gorm:"column:max" json:"max"`
+	P50            float64 `gorm:"column:p50" json:"p50"`
+	P75            float64 `gorm:"column:p75" json:"p75"`
+	P95            float64 `gorm:"column:p95" json:"p95"`
+	P99            float64 `gorm:"column:p99" json:"p99"`
 }
 
 func (historyRow) TableName() string {
@@ -48,6 +52,10 @@ func (r *HistoryRepository) GetRunHistory(runID string) ([]entity.HistoryData, e
 			Avg:            row.Avg,
 			Min:            row.Min,
 			Max:            row.Max,
+			P50:            row.P50,
+			P75:            row.P75,
+			P95:            row.P95,
+			P99:            row.P99,
 		}
 	}
 
@@ -80,6 +88,10 @@ func (r *HistoryRepository) CreateHistory(runID string, history []entity.History
 			Avg:            h.Avg,
 			Min:            h.Min,
 			Max:            h.Max,
+			P50:            h.P50,
+			P75:            h.P75,
+			P95:            h.P95,
+			P99:            h.P99,
 		}
 	}
 
@@ -99,7 +111,11 @@ func (r *HistoryRepository) Migrate(db *gorm.DB) error {
 		median          Float64,
 		avg             Float64,
 		min             Float64,
-		max             Float64
+		max             Float64,
+		p50             Float64,
+		p75             Float64,
+		p95             Float64,
+		p99             Float64
 	) ENGINE = MergeTree()
 	ORDER BY (run_id, timestamp);
 	`

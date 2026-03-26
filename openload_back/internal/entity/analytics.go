@@ -113,6 +113,10 @@ type HistoryData struct {
 	Avg            float64 `json:"avg"`
 	Min            float64 `json:"min"`
 	Max            float64 `json:"max"`
+	P50            float64 `json:"p50"`
+	P75            float64 `json:"p75"`
+	P95            float64 `json:"p95"`
+	P99            float64 `json:"p99"`
 }
 
 func (HistoryData) TableName() string {

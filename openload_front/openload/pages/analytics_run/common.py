@@ -1,6 +1,9 @@
 import reflex as rx
 
-from ...components.charts import analytics_chart, route_metrics_chart
+from ...components.charts import (
+    analytics_chart,
+    response_time_chart,
+)
 from ...states import RunAnalyticsState
 
 
@@ -40,8 +43,8 @@ def route_filter_dropdown() -> rx.Component:
     )
 
 
-def chart_controls() -> rx.Component:
-    """Dropdown menu with chart controls (series toggle, type, time range)."""
+def performance_chart_controls() -> rx.Component:
+    """Dropdown menu with performance chart controls."""
     return rx.dropdown_menu.root(
         rx.dropdown_menu.trigger(
             rx.button(
@@ -56,7 +59,7 @@ def chart_controls() -> rx.Component:
                 rx.hstack(
                     rx.checkbox(
                         "Requests/s",
-                        checked=RunAnalyticsState.visible_series["requests"],
+                        checked=RunAnalyticsState.performance_series["requests"],
                         on_change=lambda _: RunAnalyticsState.toggle_series(
                             "requests"
                         ),
@@ -66,29 +69,9 @@ def chart_controls() -> rx.Component:
                 rx.hstack(
                     rx.checkbox(
                         "Failures/s",
-                        checked=RunAnalyticsState.visible_series["failures"],
+                        checked=RunAnalyticsState.performance_series["failures"],
                         on_change=lambda _: RunAnalyticsState.toggle_series(
                             "failures"
-                        ),
-                        size="2",
-                    ),
-                ),
-                rx.hstack(
-                    rx.checkbox(
-                        "Median (s)",
-                        checked=RunAnalyticsState.visible_series["median"],
-                        on_change=lambda _: RunAnalyticsState.toggle_series(
-                            "median"
-                        ),
-                        size="2",
-                    ),
-                ),
-                rx.hstack(
-                    rx.checkbox(
-                        "Avg (s)",
-                        checked=RunAnalyticsState.visible_series["avg"],
-                        on_change=lambda _: RunAnalyticsState.toggle_series(
-                            "avg"
                         ),
                         size="2",
                     ),
@@ -99,6 +82,75 @@ def chart_controls() -> rx.Component:
                     ["basis", "step"],
                     value=RunAnalyticsState.chart_type,
                     on_change=RunAnalyticsState.set_chart_type,
+                ),
+                spacing="3",
+                padding="1rem",
+                width="300px",
+            ),
+            on_close_auto_focus=rx.prevent_default,
+        ),
+    )
+
+
+def response_time_chart_controls() -> rx.Component:
+    """Dropdown menu with response time chart controls."""
+    return rx.dropdown_menu.root(
+        rx.dropdown_menu.trigger(
+            rx.button(
+                rx.icon("settings", size=20),
+                rx.text("Chart Options"),
+                size="2",
+            )
+        ),
+        rx.dropdown_menu.content(
+            rx.vstack(
+                rx.text("Percentiles", size="2", weight="bold"),
+                rx.hstack(
+                    rx.checkbox(
+                        "p50 (ms)",
+                        checked=RunAnalyticsState.response_time_series["p50"],
+                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series(
+                            "p50"
+                        ),
+                        size="2",
+                    ),
+                ),
+                rx.hstack(
+                    rx.checkbox(
+                        "p75 (ms)",
+                        checked=RunAnalyticsState.response_time_series["p75"],
+                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series(
+                            "p75"
+                        ),
+                        size="2",
+                    ),
+                ),
+                rx.hstack(
+                    rx.checkbox(
+                        "p95 (ms)",
+                        checked=RunAnalyticsState.response_time_series["p95"],
+                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series(
+                            "p95"
+                        ),
+                        size="2",
+                    ),
+                ),
+                rx.hstack(
+                    rx.checkbox(
+                        "p99 (ms)",
+                        checked=RunAnalyticsState.response_time_series["p99"],
+                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series(
+                            "p99"
+                        ),
+                        size="2",
+                    ),
+                ),
+                rx.divider(),
+                rx.text("Graph Type", size="2", weight="bold"),
+                rx.radio_group(
+                    ["basis", "step"],
+                    value=RunAnalyticsState.response_time_chart_type,
+                    on_change=RunAnalyticsState.set_response_time_chart_type,
                 ),
                 spacing="3",
                 padding="1rem",
@@ -230,11 +282,12 @@ def run_analytics_loaded_view() -> rx.Component:
                         ),
                         rx.hstack(
                             route_filter_dropdown(),
-                            chart_controls(),
+                            performance_chart_controls(),
                             spacing="2",
                         ),
                         justify="between",
                         width="100%",
+                        align="start",
                     ),
                     analytics_chart(),
                     spacing="4",
@@ -242,33 +295,33 @@ def run_analytics_loaded_view() -> rx.Component:
                 ),
                 width="100%",
             ),
-            rx.cond(
-                RunAnalyticsState.request_stats,
+            rx.card(
                 rx.vstack(
-                    rx.heading("Per-Route Charts", size="5"),
-                    rx.text(
-                        "Performance metrics breakdown by route",
-                        size="2",
-                        color=rx.color("gray", 11),
-                    ),
-                    rx.foreach(
-                        RunAnalyticsState.request_stats,
-                        lambda stat: rx.card(
-                            rx.vstack(
-                                rx.heading(
-                                    f"{stat.type} - {stat.name}",
-                                    size="4",
-                                ),
-                                route_metrics_chart(stat),
-                                spacing="4",
-                                width="100%",
+                    rx.hstack(
+                        rx.vstack(
+                            rx.heading("Response Time", size="5"),
+                            rx.text(
+                                "Latency percentiles over time "
+                                "(p50, p75, p95, p99 in ms)",
+                                size="2",
+                                color=rx.color("gray", 11),
                             ),
-                            width="100%",
+                            spacing="1",
                         ),
+                        rx.hstack(
+                            route_filter_dropdown(),
+                            response_time_chart_controls(),
+                            spacing="2",
+                        ),
+                        justify="between",
+                        width="100%",
+                        align="start",
                     ),
+                    response_time_chart(),
                     spacing="4",
                     width="100%",
                 ),
+                width="100%",
             ),
             rx.box(padding_y="0.5rem"),
             rx.link(
@@ -278,7 +331,6 @@ def run_analytics_loaded_view() -> rx.Component:
             spacing="6",
             width="100%",
         ),
-        rx.color_mode.button(position="top-right"),
         width="100%",
         min_height="100vh",
         spacing="0",

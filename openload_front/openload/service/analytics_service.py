@@ -30,15 +30,17 @@ def get_history_data(run_id: str) -> list[HistoryData]:
 def get_analytics_chart_data(history: list[HistoryData]) -> list[dict]:
     """Transform history data into chart data format.
 
-    Converts latency from ms to seconds for better Y-axis scaling.
+    Note: Response time percentiles are kept in ms (not divided by 1000).
     """
     return [
         {
             "name": f"{h.timestamp}s",
             "requests": h.req_per_sec,
             "failures": h.failures_per_sec,
-            "median": h.median / 1000,
-            "avg": h.avg / 1000,
+            "p50": h.p50,
+            "p75": h.p75,
+            "p95": h.p95,
+            "p99": h.p99,
         }
         for h in history
     ]
