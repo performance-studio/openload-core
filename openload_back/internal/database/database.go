@@ -14,7 +14,10 @@ func Open(dsn string) (*gorm.DB, error) {
 }
 
 func Migrate(db *gorm.DB) error {
-	return db.AutoMigrate(&entity.Run{}, &entity.RequestStat{})
+	// Drop old project/service tables if they exist (legacy schema)
+	db.Migrator().DropTable("services", "projects")
+
+	return db.AutoMigrate(&entity.Run{}, &entity.RequestStat{}, &entity.Project{}, &entity.Service{})
 }
 
 func OpenClickHouse(dsn string) (*gorm.DB, error) {

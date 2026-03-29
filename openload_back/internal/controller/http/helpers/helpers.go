@@ -21,5 +21,13 @@ func WriteError(c fiber.Ctx, err error) error {
 		return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": "Run not found"})
 	}
 
+	if errors.Is(err, entity.ErrProjectNotFound) {
+		return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": "Project not found"})
+	}
+
+	if errors.Is(err, entity.ErrServiceNotFound) {
+		return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": "Service not found"})
+	}
+
 	return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 }

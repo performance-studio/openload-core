@@ -234,6 +234,26 @@ class LoadTestState(rx.State):
             ensure_ascii=True,
         )
 
+    def on_mount_prefill(self) -> None:
+        """Prefill form from URL query parameters when page mounts."""
+        try:
+            from urllib.parse import urlparse, parse_qs
+            url_str = str(self.router.url)
+            parsed = urlparse(url_str)
+            params = parse_qs(parsed.query)
+
+            # Extract single-value parameters
+            target_url = params.get("target_url", [None])[0]
+            tab = params.get("tab", [None])[0]
+
+            if target_url:
+                self.target_url = target_url
+            if tab and tab in ("http", "grpc"):
+                self.active_tab = tab
+        except Exception:
+            # If anything fails, just skip prefilling
+            pass
+
     def _parse_value(
         self,
         raw_value: str,

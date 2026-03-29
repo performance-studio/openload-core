@@ -1,7 +1,6 @@
 """HTTP client for OpenLoad analytics API."""
 
 import os
-
 import httpx
 
 
@@ -90,6 +89,147 @@ class AnalyticsAPIClient:
             return response.json()
         except httpx.HTTPError:
             return None
+
+
+class ProjectAPIClient:
+    """Client for the OpenLoad projects/services API."""
+
+    @classmethod
+    def _get_base_url(cls) -> str:
+        return AnalyticsAPIClient._get_base_url()
+
+    @classmethod
+    def _get_client(cls) -> httpx.Client:
+        return AnalyticsAPIClient._get_client()
+
+    @classmethod
+    def list_projects(cls) -> list[dict]:
+        try:
+            r = cls._get_client()
+            response = r.get(f"{cls._get_base_url()}/api/v1/projects")
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return []
+
+    @classmethod
+    def get_project(cls, iid: str) -> dict | None:
+        try:
+            r = cls._get_client()
+            response = r.get(f"{cls._get_base_url()}/api/v1/projects/{iid}")
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return None
+
+    @classmethod
+    def create_project(cls, payload: dict) -> dict:
+        try:
+            r = cls._get_client()
+            response = r.post(
+                f"{cls._get_base_url()}/api/v1/projects", json=payload
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            return {"ok": False, "status_code": exc.response.status_code, "error": exc.response.text}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def list_services(cls, project_iid: str) -> list[dict]:
+        try:
+            r = cls._get_client()
+            response = r.get(
+                f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services"
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return []
+
+    @classmethod
+    def get_service(cls, project_iid: str, service_iid: str) -> dict | None:
+        try:
+            r = cls._get_client()
+            response = r.get(
+                f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services/{service_iid}"
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return None
+
+    @classmethod
+    def create_service(cls, project_iid: str, payload: dict) -> dict:
+        try:
+            r = cls._get_client()
+            response = r.post(
+                f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services",
+                json=payload,
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            return {"ok": False, "status_code": exc.response.status_code, "error": exc.response.text}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def update_project(cls, iid: str, payload: dict) -> dict:
+        try:
+            r = cls._get_client()
+            response = r.put(
+                f"{cls._get_base_url()}/api/v1/projects/{iid}",
+                json=payload,
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            return {"ok": False, "status_code": exc.response.status_code, "error": exc.response.text}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def delete_project(cls, iid: str) -> dict:
+        try:
+            r = cls._get_client()
+            response = r.delete(f"{cls._get_base_url()}/api/v1/projects/{iid}")
+            response.raise_for_status()
+            return {"ok": True}
+        except httpx.HTTPStatusError as exc:
+            return {"ok": False, "status_code": exc.response.status_code, "error": exc.response.text}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def update_service(cls, project_iid: str, service_iid: str, payload: dict) -> dict:
+        try:
+            r = cls._get_client()
+            response = r.put(
+                f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services/{service_iid}",
+                json=payload,
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            return {"ok": False, "status_code": exc.response.status_code, "error": exc.response.text}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def delete_service(cls, project_iid: str, service_iid: str) -> dict:
+        try:
+            r = cls._get_client()
+            response = r.delete(
+                f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services/{service_iid}"
+            )
+            response.raise_for_status()
+            return {"ok": True}
+        except httpx.HTTPStatusError as exc:
+            return {"ok": False, "status_code": exc.response.status_code, "error": exc.response.text}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
 
 
 def create_run_safe(payload: dict) -> dict:

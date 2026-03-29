@@ -1,0 +1,537 @@
+import reflex as rx
+
+from ...components import base_page
+from ...states import ProjectState
+
+
+def _http_urls_section() -> rx.Component:
+    def url_item(url: rx.Var) -> rx.Component:
+        return rx.box(
+            rx.hstack(
+                rx.badge(
+                    url.method,
+                    variant="soft",
+                    color_scheme=rx.cond(
+                        url.method == "GET",
+                        "blue",
+                        rx.cond(
+                            url.method == "POST",
+                            "green",
+                            rx.cond(
+                                url.method == "DELETE",
+                                "red",
+                                "purple",
+                            ),
+                        ),
+                    ),
+                    size="1",
+                ),
+                rx.code(url.path, size="2"),
+                rx.spacer(),
+                rx.text(
+                    url.description,
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                width="100%",
+                align="center",
+                spacing="3",
+            ),
+            padding="1rem",
+            border=f"1px solid {rx.color('gray', 5)}",
+            border_radius="0.5rem",
+            width="100%",
+        )
+
+    return rx.vstack(
+        rx.heading("HTTP Endpoints", size="4", weight="bold"),
+        rx.foreach(ProjectState.current_service.http_urls, url_item),
+        spacing="3",
+        width="100%",
+    )
+
+
+def _grpc_methods_section() -> rx.Component:
+    def method_item(method: rx.Var) -> rx.Component:
+        return rx.box(
+            rx.vstack(
+                rx.hstack(
+                    rx.code(method.name, size="2", weight="bold"),
+                    rx.spacer(),
+                    rx.text(
+                        method.description,
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    width="100%",
+                    align="center",
+                ),
+                rx.hstack(
+                    rx.vstack(
+                        rx.text("Request:", size="1", color=rx.color("gray", 11)),
+                        rx.code(
+                            method.request_type,
+                            size="1",
+                            color=rx.color("gray", 12),
+                        ),
+                        spacing="0",
+                    ),
+                    rx.vstack(
+                        rx.text("Response:", size="1", color=rx.color("gray", 11)),
+                        rx.code(
+                            method.response_type,
+                            size="1",
+                            color=rx.color("gray", 12),
+                        ),
+                        spacing="0",
+                    ),
+                    spacing="3",
+                ),
+                width="100%",
+                spacing="2",
+            ),
+            padding="1rem",
+            border=f"1px solid {rx.color('gray', 5)}",
+            border_radius="0.5rem",
+            width="100%",
+        )
+
+    return rx.vstack(
+        rx.heading("gRPC Methods", size="4", weight="bold"),
+        rx.foreach(ProjectState.current_service.grpc_methods, method_item),
+        spacing="3",
+        width="100%",
+    )
+
+
+@rx.page(route="/service/[project_iid]/[iid]", title="Service")
+def service_detail() -> rx.Component:
+    return base_page(
+        rx.vstack(
+            rx.box(
+                rx.cond(
+                    ProjectState.current_service.iid != "",
+                    rx.vstack(
+                        # Breadcrumb
+                        rx.hstack(
+                            rx.link(
+                                rx.text("Projects", size="2", color=rx.color("gray", 10)),
+                                href="/projects",
+                                underline="none",
+                            ),
+                            rx.icon("chevron-right", size=14, color=rx.color("gray", 9)),
+                            rx.link(
+                                rx.text(
+                                    ProjectState.s_project_iid,
+                                    size="2",
+                                    color=rx.color("gray", 10),
+                                ),
+                                href=ProjectState.service_back_url,
+                                underline="none",
+                            ),
+                            rx.icon("chevron-right", size=14, color=rx.color("gray", 9)),
+                            rx.text(
+                                ProjectState.current_service["name"],
+                                size="2",
+                                color=rx.color("gray", 12),
+                            ),
+                            spacing="1",
+                            align="center",
+                        ),
+                        rx.divider(),
+                        # Service header
+                        rx.hstack(
+                            rx.vstack(
+                                rx.hstack(
+                                    rx.icon_button(
+                                        rx.icon("settings", size=18),
+                                        size="2",
+                                        variant="soft",
+                                        on_click=ProjectState.open_service_edit_dialog,
+                                    ),
+                                    rx.heading(
+                                        ProjectState.current_service.name,
+                                        size="7",
+                                        weight="bold",
+                                    ),
+                                    rx.badge(
+                                        ProjectState.current_service.iid,
+                                        variant="outline",
+                                        color_scheme="gray",
+                                    ),
+                                    rx.badge(
+                                        ProjectState.current_service.protocol.upper(),
+                                        variant="soft",
+                                        color_scheme=rx.cond(
+                                            ProjectState.current_service.protocol == "http",
+                                            "blue",
+                                            rx.cond(
+                                                ProjectState.current_service.protocol == "grpc",
+                                                "purple",
+                                                "orange",
+                                            ),
+                                        ),
+                                    ),
+                                    spacing="3",
+                                    align="center",
+                                ),
+                                rx.cond(
+                                    ProjectState.current_service.description != "",
+                                    rx.text(
+                                        ProjectState.current_service.description,
+                                        size="4",
+                                        color=rx.color("gray", 11),
+                                    ),
+                                ),
+                                spacing="2",
+                                align="start",
+                            ),
+                            rx.spacer(),
+                            rx.link(
+                                rx.button(
+                                    "To load testing",
+                                    size="2",
+                                    variant="soft",
+                                    color_scheme="blue",
+                                ),
+                                href=ProjectState.load_test_url,
+                                underline="none",
+                            ),
+                            rx.tooltip(
+                                rx.button(
+                                    "History Runs",
+                                    size="2",
+                                    variant="soft",
+                                    color_scheme="gray",
+                                    disabled=True,
+                                ),
+                                content="Coming soon",
+                            ),
+                            align="start",
+                            width="100%",
+                        ),
+                        rx.divider(),
+                        # Sections
+                        rx.cond(
+                            ProjectState.service_has_http,
+                            _http_urls_section(),
+                        ),
+                        rx.cond(
+                            ProjectState.service_has_grpc,
+                            _grpc_methods_section(),
+                        ),
+                        rx.cond(
+                            ProjectState.service_has_nothing,
+                            rx.vstack(
+                                rx.icon("server", size=36, color=rx.color("gray", 7)),
+                                rx.text(
+                                    "No endpoints or methods defined.",
+                                    size="3",
+                                    color=rx.color("gray", 10),
+                                ),
+                                spacing="3",
+                                align="center",
+                                min_height="30vh",
+                                justify="center",
+                            ),
+                        ),
+                        # HTTP Base URL display
+                        rx.cond(
+                            ProjectState.current_service.http_base_url != "",
+                            rx.vstack(
+                                rx.heading("HTTP Configuration", size="4", weight="bold"),
+                                rx.box(
+                                    rx.hstack(
+                                        rx.text("Base URL:", size="2", weight="bold"),
+                                        rx.code(ProjectState.current_service.http_base_url, size="2"),
+                                        width="100%",
+                                        align="center",
+                                        spacing="3",
+                                    ),
+                                    padding="1rem",
+                                    border=f"1px solid {rx.color('gray', 5)}",
+                                    border_radius="0.5rem",
+                                    width="100%",
+                                ),
+                                spacing="3",
+                                width="100%",
+                            ),
+                        ),
+                        # gRPC Base URL display
+                        rx.cond(
+                            ProjectState.current_service.grpc_base_url != "",
+                            rx.vstack(
+                                rx.heading("gRPC Configuration", size="4", weight="bold"),
+                                rx.box(
+                                    rx.hstack(
+                                        rx.text("Base URL:", size="2", weight="bold"),
+                                        rx.code(ProjectState.current_service.grpc_base_url, size="2"),
+                                        width="100%",
+                                        align="center",
+                                        spacing="3",
+                                    ),
+                                    padding="1rem",
+                                    border=f"1px solid {rx.color('gray', 5)}",
+                                    border_radius="0.5rem",
+                                    width="100%",
+                                ),
+                                spacing="3",
+                                width="100%",
+                            ),
+                        ),
+                        # Edit service dialog
+                        rx.dialog.root(
+                        rx.dialog.content(
+                            rx.vstack(
+                                rx.dialog.title("Edit Service"),
+                                rx.divider(),
+                                rx.vstack(
+                                    rx.vstack(
+                                        rx.text("Name", size="3", weight="bold"),
+                                        rx.input(
+                                            value=ProjectState.se_name,
+                                            on_change=ProjectState.set_se_name,
+                                            placeholder="Service name",
+                                            size="3",
+                                            width="100%",
+                                        ),
+                                        spacing="2",
+                                        width="100%",
+                                    ),
+                                    rx.vstack(
+                                        rx.text("Description", size="3", weight="bold"),
+                                        rx.text_area(
+                                            value=ProjectState.se_description,
+                                            on_change=ProjectState.set_se_description,
+                                            placeholder="Service description (optional)",
+                                            size="3",
+                                            width="100%",
+                                            rows="2",
+                                        ),
+                                        spacing="2",
+                                        width="100%",
+                                    ),
+                                    rx.vstack(
+                                        rx.text("Protocol", size="3", weight="bold"),
+                                        rx.select(
+                                            ["http", "grpc", "both"],
+                                            value=ProjectState.se_protocol,
+                                            on_change=ProjectState.set_se_protocol,
+                                            size="3",
+                                            width="100%",
+                                        ),
+                                        spacing="2",
+                                        width="100%",
+                                    ),
+                                    rx.vstack(
+                                        rx.text("HTTP Base URL", size="3", weight="bold"),
+                                        rx.input(
+                                            value=ProjectState.se_http_base_url,
+                                            on_change=ProjectState.set_se_http_base_url,
+                                            placeholder="https://api.example.com",
+                                            size="3",
+                                            width="100%",
+                                        ),
+                                        spacing="2",
+                                        width="100%",
+                                    ),
+                                    rx.vstack(
+                                        rx.text("gRPC Base URL", size="3", weight="bold"),
+                                        rx.input(
+                                            value=ProjectState.se_grpc_base_url,
+                                            on_change=ProjectState.set_se_grpc_base_url,
+                                            placeholder="grpc-server:50051",
+                                            size="3",
+                                            width="100%",
+                                        ),
+                                        spacing="2",
+                                        width="100%",
+                                    ),
+                                    rx.divider(),
+                                    rx.vstack(
+                                        rx.hstack(
+                                            rx.text("Routes & Methods", size="3", weight="bold"),
+                                            rx.spacer(),
+                                            rx.button(
+                                                "Edit",
+                                                size="1",
+                                                on_click=ProjectState.open_routes_edit_dialog,
+                                            ),
+                                            width="100%",
+                                            align="center",
+                                        ),
+                                        spacing="2",
+                                        width="100%",
+                                    ),
+                                    rx.divider(),
+                                    rx.hstack(
+                                        rx.text("Identifier", size="2", color=rx.color("gray", 11)),
+                                        rx.code(ProjectState.current_service.iid),
+                                        width="100%",
+                                    ),
+                                    rx.hstack(
+                                        rx.text("Created", size="2", color=rx.color("gray", 11)),
+                                        rx.text(ProjectState.current_service.created_at),
+                                        width="100%",
+                                    ),
+                                    rx.divider(),
+                                    rx.box(
+                                        rx.button(
+                                            "Delete Service",
+                                            size="3",
+                                            variant="solid",
+                                            color_scheme="red",
+                                            width="100%",
+                                            on_click=ProjectState.open_service_delete_dialog,
+                                        ),
+                                        width="100%",
+                                    ),
+                                    rx.cond(
+                                        ProjectState.error_message != "",
+                                        rx.box(
+                                            rx.text(
+                                                ProjectState.error_message,
+                                                size="2",
+                                                color="red",
+                                            ),
+                                            padding="1rem",
+                                            border=f"1px solid red",
+                                            border_radius="0.5rem",
+                                            bg="rgba(255, 0, 0, 0.05)",
+                                            width="100%",
+                                        ),
+                                    ),
+                                    rx.hstack(
+                                        rx.button(
+                                            "Save",
+                                            size="3",
+                                            on_click=ProjectState.submit_service_edit,
+                                            disabled=ProjectState.is_submitting,
+                                        ),
+                                        rx.button(
+                                            "Cancel",
+                                            size="3",
+                                            variant="soft",
+                                            color_scheme="gray",
+                                            on_click=ProjectState.close_service_edit_dialog,
+                                            disabled=ProjectState.is_submitting,
+                                        ),
+                                        spacing="3",
+                                        justify="end",
+                                        width="100%",
+                                    ),
+                                    spacing="4",
+                                    width="100%",
+                                ),
+                                spacing="4",
+                                width="100%",
+                            ),
+                            padding="2rem",
+                        ),
+                        open=ProjectState.show_service_edit_dialog,
+                        on_open_change=ProjectState.close_service_edit_dialog,
+                    ),
+                    # Delete confirmation dialog
+                    rx.alert_dialog.root(
+                        rx.alert_dialog.content(
+                            rx.vstack(
+                                rx.alert_dialog.title("Delete Service"),
+                                rx.alert_dialog.description(
+                                    "This will delete the service and all its configuration. This action cannot be undone.",
+                                ),
+                                rx.hstack(
+                                    rx.alert_dialog.cancel(
+                                        rx.button("Cancel", variant="soft", color_scheme="gray"),
+                                    ),
+                                    rx.alert_dialog.action(
+                                        rx.button(
+                                            "Delete",
+                                            size="3",
+                                            color_scheme="red",
+                                            on_click=ProjectState.confirm_delete_service,
+                                            disabled=ProjectState.is_submitting,
+                                        ),
+                                    ),
+                                    spacing="3",
+                                    justify="end",
+                                    width="100%",
+                                ),
+                                spacing="4",
+                                width="100%",
+                            ),
+                            padding="2rem",
+                        ),
+                        open=ProjectState.show_service_delete_dialog,
+                        on_open_change=ProjectState.close_service_delete_dialog,
+                    ),
+                    # Routes & Methods edit dialog (simplified - full editing coming soon)
+                    rx.dialog.root(
+                        rx.dialog.content(
+                            rx.vstack(
+                                rx.dialog.title("Edit Routes & Methods"),
+                                rx.divider(),
+                                rx.text(
+                                    "Full endpoint and method editing is coming soon.",
+                                    size="3",
+                                ),
+                                rx.text(
+                                    "For now, please recreate the service to modify routes and methods.",
+                                    size="2",
+                                    color=rx.color("gray", 11),
+                                ),
+                                rx.hstack(
+                                    rx.button(
+                                        "Close",
+                                        size="3",
+                                        variant="soft",
+                                        color_scheme="gray",
+                                        on_click=ProjectState.close_routes_edit_dialog,
+                                    ),
+                                    spacing="3",
+                                    justify="end",
+                                    width="100%",
+                                ),
+                                spacing="4",
+                                width="100%",
+                            ),
+                            padding="2rem",
+                        ),
+                        open=ProjectState.show_routes_edit_dialog,
+                        on_open_change=ProjectState.close_routes_edit_dialog,
+                    ),
+                    spacing="6",
+                    width="100%",
+                ),
+                # Error/loading state (FALSE component of main cond)
+                rx.vstack(
+                    rx.cond(
+                        ProjectState.error_message != "",
+                            rx.box(
+                                rx.text(
+                                    ProjectState.error_message,
+                                    size="2",
+                                    color="red",
+                                ),
+                                padding="1rem",
+                                border=f"1px solid red",
+                                border_radius="0.5rem",
+                                bg="rgba(255, 0, 0, 0.05)",
+                                width="100%",
+                            ),
+                            rx.text("Loading…", color=rx.color("gray", 10)),
+                        ),
+                        align="center",
+                        min_height="40vh",
+                        justify="center",
+                    ),
+                ),
+                width="100%",
+                max_width="1380px",
+            ),
+            width="100%",
+            min_height="100vh",
+            spacing="0",
+            padding="2rem",
+            on_mount=ProjectState.on_mount_service_detail,
+        )
+    )

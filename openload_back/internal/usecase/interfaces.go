@@ -12,6 +12,19 @@ type AnalyticsRepository interface {
 	CountRuns() (int64, error)
 }
 
+type ProjectRepository interface {
+	ListProjects() ([]entity.Project, error)
+	GetProject(iid string) (*entity.Project, error)
+	CreateProject(project *entity.Project) error
+	UpdateProject(iid string, updates *entity.Project) (*entity.Project, error)
+	DeleteProject(iid string) error
+	ListServices(projectID uint) ([]entity.Service, error)
+	GetService(projectID uint, iid string) (*entity.Service, error)
+	CreateService(service *entity.Service) error
+	UpdateService(projectID uint, serviceIID string, updates *entity.Service) (*entity.Service, error)
+	DeleteService(projectID uint, serviceIID string) error
+}
+
 type TimeSeriesRepository interface {
 	GetRunHistory(runID string) ([]entity.HistoryData, error)
 	HasHistory(runID string) (bool, error)

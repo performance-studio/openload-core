@@ -10,6 +10,7 @@ import (
 	"openload-backend/config"
 	"openload-backend/internal/app"
 	analyticshandler "openload-backend/internal/controller/http/handlers/analytics"
+	projecthandler "openload-backend/internal/controller/http/handlers/project"
 	httpserver "openload-backend/internal/controller/http/server"
 	"openload-backend/internal/database"
 	"openload-backend/internal/usecase"
@@ -43,14 +44,20 @@ func main() {
 	analyticsUsecase := usecase.NewAnalytics(analyticsRepo, chHistoryRepo)
 	analyticsHTTPHandler := analyticshandler.New(analyticsUsecase)
 
+	projectRepo := gormrepo.NewProject(db)
+	projectUsecase := usecase.NewProject(projectRepo)
+	projectHTTPHandler := projecthandler.New(projectUsecase)
+
 	application := &app.Application{
 		Config:           cfg,
 		DB:               db,
 		AnalyticsUsecase: analyticsUsecase,
 		AnalyticsHandler: analyticsHTTPHandler,
+		ProjectUsecase:   projectUsecase,
+		ProjectHandler:   projectHTTPHandler,
 	}
 
-	server := httpserver.New(application.AnalyticsHandler)
+	server := httpserver.New(application.AnalyticsHandler, application.ProjectHandler)
 
 	go func() {
 		if listenErr := server.Listen(cfg.Address); listenErr != nil {
