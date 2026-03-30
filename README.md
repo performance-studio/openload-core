@@ -13,30 +13,83 @@ OpenLoad is a modern load-testing analytics tool designed to:
 
 ## Quick Start
 
-### With Docker (Recommended)
+### Option 1: Docker Compose (Recommended for QAs)
+
+The easiest way to get everything running locally:
+
 ```bash
 cd deployment/
 docker compose up -d
 ```
 
-Then open your browser:
-- **Frontend**: http://localhost:8180
-- **Backend Health**: http://localhost:8182/health
+Services will be available at:
 
-### Local Development (Manual)
+- **Frontend**: [http://localhost:8180](http://localhost:8180) (Reflex UI)
+- **Backend API**: [http://localhost:8182](http://localhost:8182) (Fiber server)
+- **Backend Health Check**: [http://localhost:8182/health](http://localhost:8182/health)
+- **PostgreSQL**: localhost:5432
+- **ClickHouse**: localhost:9000
 
-**Backend** (from `openload_back/`):
+The frontend auto-migrates the database schema and loads sample data on first run.
+
+**Stop services**:
 ```bash
-make run  # Starts Fiber server with live reloading
+docker compose down
 ```
 
-**Frontend** (from `openload_front/`):
+**Rebuild after code changes**:
+```bash
+docker compose build --no-cache
+docker compose up -d
+```
+
+---
+
+### Option 2: Local Development (For Backend/Frontend Changes)
+
+#### Backend (Go)
+From `openload_back/`:
+```bash
+make build       # Compile binary
+make run         # Run with live reloading
+make test        # Run all tests
+make clean       # Clean build artifacts
+```
+
+The Fiber server listens on [http://localhost:8182](http://localhost:8182).
+
+#### Frontend (Python/Reflex)
+
+From `openload_front/`:
+
 ```bash
 pip install -r requirements.txt
-reflex run  # Starts Reflex dev server (auto-compiles on change)
+reflex init      # One-time setup
+reflex run       # Start dev server (auto-compiles on change)
 ```
 
-See [CLAUDE.md](CLAUDE.md) for detailed build/test commands.
+The Reflex dev server listens on [http://localhost:8180](http://localhost:8180) and auto-reloads when you save code.
+
+---
+
+### Option 3: Docker with Local Code Changes
+For developing while using containerized databases:
+
+```bash
+# Start only databases
+cd deployment/
+docker compose up -d postgres clickhouse
+
+# Then run backend/frontend locally as in Option 2
+```
+
+---
+
+### Verify Everything Works
+
+1. Open [http://localhost:8180](http://localhost:8180) in your browser
+2. Create a test project
+3. Check Backend health: [http://localhost:8182/health](http://localhost:8182/health) should return `{"status": "ok"}`
 
 ---
 
@@ -133,7 +186,7 @@ openload/
 │   ├── service/           # API client layer
 │   └── components/        # Reusable UI
 │
-└── CLAUDE.md              # Detailed dev guide
+└── docs/                  # Documentation & notes
 ```
 
 ---
@@ -200,35 +253,9 @@ reflex run      # Start dev server
 
 ---
 
-## API Overview
-
-**Base URL**: `http://localhost:8182/api/v1`
-
-| Endpoint | Method | Purpose |
-|----------|--------|---------|
-| `/projects` | GET/POST | List or create projects |
-| `/projects/:id` | GET/PUT/DELETE | Get, update, or delete a project |
-| `/projects/:id/services` | GET/POST | List or create services |
-| `/projects/:id/services/:sid` | GET/PUT/DELETE | Manage a service |
-| `/runs` | GET/POST | List or create test runs |
-| `/runs/:id` | GET | Get run details |
-| `/runs/:id/request-stats` | GET | Get detailed request statistics |
-
-See [CLAUDE.md](CLAUDE.md) for full API contract.
-
----
-
 ## Contributing
 
-1. Read [CLAUDE.md](CLAUDE.md) for architecture and coding patterns
-2. Follow the clean architecture structure (entity → usecase → repo → handler)
-3. Write tests for new features
-4. Use Docker Compose for local testing
-
----
-
-## Support
-
-For detailed architectural decisions, patterns, and troubleshooting, see [CLAUDE.md](CLAUDE.md).
-
-For build issues and fixes, check `docs/` directory.
+1. Follow the clean architecture structure (entity → usecase → repo → handler)
+2. Write tests for new features
+3. Use Docker Compose for local integration testing
+4. Format your code before committing
