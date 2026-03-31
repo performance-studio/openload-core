@@ -79,9 +79,21 @@ func (u *ProjectUsecase) UpdateProject(iid string, req entity.UpdateProjectReque
 		return nil, entity.ValidationError{Detail: "name is required"}
 	}
 
+	// Validate new IID if provided
+	if req.IID != "" && req.IID != iid {
+		if err := validateIID(req.IID); err != nil {
+			return nil, err
+		}
+	}
+
 	project := &entity.Project{
 		Name:        strings.TrimSpace(req.Name),
 		Description: strings.TrimSpace(req.Description),
+	}
+
+	// Update IID if provided
+	if req.IID != "" {
+		project.IID = req.IID
 	}
 
 	if req.Meta != nil {
@@ -94,6 +106,9 @@ func (u *ProjectUsecase) UpdateProject(iid string, req entity.UpdateProjectReque
 
 	updated, err := u.repo.UpdateProject(iid, project)
 	if err != nil {
+		if isDuplicateError(err) {
+			return nil, entity.ValidationError{Detail: "project with this iid already exists"}
+		}
 		return nil, err
 	}
 
@@ -202,12 +217,24 @@ func (u *ProjectUsecase) UpdateService(projectIID, serviceIID string, req entity
 		return nil, entity.ValidationError{Detail: "protocol must be http, grpc, or both"}
 	}
 
+	// Validate new IID if provided
+	if req.IID != "" && req.IID != serviceIID {
+		if err := validateIID(req.IID); err != nil {
+			return nil, err
+		}
+	}
+
 	service := &entity.Service{
 		Name:        strings.TrimSpace(req.Name),
 		Description: strings.TrimSpace(req.Description),
 		Protocol:    req.Protocol,
 		HTTPBaseURL: strings.TrimSpace(req.HTTPBaseURL),
 		GRPCBaseURL: strings.TrimSpace(req.GRPCBaseURL),
+	}
+
+	// Update IID if provided
+	if req.IID != "" {
+		service.IID = req.IID
 	}
 
 	if len(req.HTTPURLs) > 0 {
@@ -227,6 +254,9 @@ func (u *ProjectUsecase) UpdateService(projectIID, serviceIID string, req entity
 
 	updated, err := u.repo.UpdateService(project.ID, serviceIID, service)
 	if err != nil {
+		if isDuplicateError(err) {
+			return nil, entity.ValidationError{Detail: "service with this iid already exists in project"}
+		}
 		return nil, err
 	}
 

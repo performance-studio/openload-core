@@ -43,6 +43,7 @@ type CreateProjectRequest struct {
 }
 
 type UpdateProjectRequest struct {
+	IID         string `json:"iid,omitempty"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Meta        any    `json:"meta,omitempty"`
@@ -60,6 +61,7 @@ type CreateServiceRequest struct {
 }
 
 type UpdateServiceRequest struct {
+	IID         string              `json:"iid,omitempty"`
 	Name        string              `json:"name"`
 	Description string              `json:"description,omitempty"`
 	Protocol    string              `json:"protocol"`

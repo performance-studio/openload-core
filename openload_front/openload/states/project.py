@@ -154,6 +154,8 @@ class ProjectState(rx.State):
     se_grpc_base_url: str = ""
     se_http_urls: list[dict] = []
     se_grpc_methods: list[dict] = []
+    editing_se_iid: bool = False
+    se_edit_iid: str = ""
 
     # ---- routes/methods edit dialog ----
     show_routes_edit_dialog: bool = False
@@ -169,6 +171,8 @@ class ProjectState(rx.State):
     show_delete_dialog: bool = False
     p_edit_name: str = ""
     p_edit_description: str = ""
+    editing_p_iid: bool = False
+    p_edit_iid: str = ""
 
     # ---------- computed vars (pure — no side effects) ----------
 
@@ -425,6 +429,8 @@ class ProjectState(rx.State):
         """Open the edit project dialog."""
         self.p_edit_name = self.current_project.name
         self.p_edit_description = self.current_project.description
+        self.p_edit_iid = self.current_project.iid
+        self.editing_p_iid = False
         self.show_edit_dialog = True
         self.error_message = ""
 
@@ -440,7 +446,7 @@ class ProjectState(rx.State):
         self.is_submitting = True
         self.error_message = ""
         from ..service.project_service import update_project
-        result = update_project(self.current_project.iid, self.p_edit_name, self.p_edit_description)
+        result = update_project(self.current_project.iid, self.p_edit_name, self.p_edit_description, self.p_edit_iid)
         self.is_submitting = False
         if result.get("ok"):
             self.current_project = _parse_project(result["data"])
@@ -448,6 +454,24 @@ class ProjectState(rx.State):
             self.error_message = ""
         else:
             self.error_message = _extract_error(result)
+
+    def start_edit_p_iid(self):
+        """Start editing project IID."""
+        self.p_edit_iid = self.current_project.iid
+        self.editing_p_iid = True
+
+    def close_edit_p_iid(self):
+        """Close IID edit mode (keeping the value for save)."""
+        self.editing_p_iid = False
+
+    def cancel_edit_p_iid(self):
+        """Cancel editing project IID."""
+        self.editing_p_iid = False
+        self.p_edit_iid = self.current_project.iid
+
+    def set_p_edit_iid(self, value: str):
+        """Update the IID being edited."""
+        self.p_edit_iid = value
 
     def open_delete_dialog(self):
         """Open the delete project confirmation dialog."""
@@ -495,6 +519,8 @@ class ProjectState(rx.State):
         self.se_protocol = self.current_service.protocol
         self.se_http_base_url = self.current_service.http_base_url
         self.se_grpc_base_url = self.current_service.grpc_base_url
+        self.se_edit_iid = self.current_service.iid
+        self.editing_se_iid = False
         # Convert Pydantic models to dicts for editing
         self.se_http_urls = [u.model_dump() if hasattr(u, "model_dump") else dict(u) for u in self.current_service.http_urls]
         self.se_grpc_methods = [m.model_dump() if hasattr(m, "model_dump") else dict(m) for m in self.current_service.grpc_methods]
@@ -523,6 +549,7 @@ class ProjectState(rx.State):
             self.se_grpc_base_url,
             self.se_http_urls,
             self.se_grpc_methods,
+            self.se_edit_iid,
         )
         self.is_submitting = False
         if result.get("ok"):
@@ -531,6 +558,24 @@ class ProjectState(rx.State):
             self.error_message = ""
         else:
             self.error_message = _extract_error(result)
+
+    def start_edit_se_iid(self):
+        """Start editing service IID."""
+        self.se_edit_iid = self.current_service.iid
+        self.editing_se_iid = True
+
+    def close_edit_se_iid(self):
+        """Close IID edit mode (keeping the value for save)."""
+        self.editing_se_iid = False
+
+    def cancel_edit_se_iid(self):
+        """Cancel editing service IID."""
+        self.editing_se_iid = False
+        self.se_edit_iid = self.current_service.iid
+
+    def set_se_edit_iid(self, value: str):
+        """Update the service IID being edited."""
+        self.se_edit_iid = value
 
     def open_service_delete_dialog(self):
         """Open the delete service confirmation dialog."""
@@ -636,6 +681,10 @@ class ProjectState(rx.State):
         self.is_submitting = False
         if result.get("ok"):
             self.current_service = _parse_service(result["data"])
+            # Sync se_http_urls and se_grpc_methods so Edit Service dialog has the latest
+            import copy
+            self.se_http_urls = copy.deepcopy([u.model_dump() if hasattr(u, "model_dump") else dict(u) for u in self.current_service.http_urls])
+            self.se_grpc_methods = copy.deepcopy([m.model_dump() if hasattr(m, "model_dump") else dict(m) for m in self.current_service.grpc_methods])
             self.show_routes_edit_dialog = False
             self.error_message = ""
         else:
@@ -702,6 +751,14 @@ class ProjectState(rx.State):
     @rx.var
     def show_grpc_section(self) -> bool:
         return self.s_protocol in ("grpc", "both")
+
+    @rx.var
+    def re_show_http_section(self) -> bool:
+        return self.current_service.protocol in ("http", "both")
+
+    @rx.var
+    def re_show_grpc_section(self) -> bool:
+        return self.current_service.protocol in ("grpc", "both")
 
 
 def _extract_error(result: dict) -> str:

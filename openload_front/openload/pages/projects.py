@@ -11,7 +11,6 @@ def _project_card(project: rx.Var) -> rx.Component:
                 rx.hstack(
                     rx.vstack(
                         rx.text(project["name"], size="4", weight="bold"),
-                        rx.badge(project["iid"], variant="soft", color_scheme="gray"),
                         spacing="1",
                         align="start",
                     ),

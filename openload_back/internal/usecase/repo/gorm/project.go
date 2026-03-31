@@ -18,7 +18,7 @@ func NewProject(db *gorm.DB) *ProjectRepository {
 
 func (r *ProjectRepository) ListProjects() ([]entity.Project, error) {
 	var projects []entity.Project
-	if err := r.db.Order("id desc").Find(&projects).Error; err != nil {
+	if err := r.db.Preload("Services").Order("id desc").Find(&projects).Error; err != nil {
 		return nil, err
 	}
 	return projects, nil
@@ -49,11 +49,20 @@ func (r *ProjectRepository) UpdateProject(iid string, updates *entity.Project) (
 	}
 
 	// Update only specific fields
-	if err := r.db.Model(&project).Updates(map[string]interface{}{
+	fields := map[string]interface{}{
 		"name":        updates.Name,
 		"description": updates.Description,
 		"meta_json":   updates.MetaJSON,
-	}).Error; err != nil {
+	}
+	if updates.IID != "" {
+		fields["iid"] = updates.IID
+	}
+	if err := r.db.Model(&project).Updates(fields).Error; err != nil {
+		return nil, err
+	}
+
+	// Reload to get the updated record (IID may have changed)
+	if err := r.db.Where("id = ?", project.ID).First(&project).Error; err != nil {
 		return nil, err
 	}
 
@@ -104,15 +113,24 @@ func (r *ProjectRepository) UpdateService(projectID uint, serviceIID string, upd
 	}
 
 	// Update only specific fields
-	if err := r.db.Model(&service).Updates(map[string]interface{}{
-		"name":                 updates.Name,
-		"description":          updates.Description,
-		"protocol":             updates.Protocol,
-		"http_base_url":        updates.HTTPBaseURL,
-		"grpc_base_url":        updates.GRPCBaseURL,
-		"http_urls_json":       updates.HTTPURLsJSON,
-		"grpc_methods_json":    updates.GRPCMethodsJSON,
-	}).Error; err != nil {
+	fields := map[string]interface{}{
+		"name":              updates.Name,
+		"description":       updates.Description,
+		"protocol":          updates.Protocol,
+		"http_base_url":     updates.HTTPBaseURL,
+		"grpc_base_url":     updates.GRPCBaseURL,
+		"http_urls_json":    updates.HTTPURLsJSON,
+		"grpc_methods_json": updates.GRPCMethodsJSON,
+	}
+	if updates.IID != "" {
+		fields["iid"] = updates.IID
+	}
+	if err := r.db.Model(&service).Updates(fields).Error; err != nil {
+		return nil, err
+	}
+
+	// Reload to get the updated record (IID may have changed)
+	if err := r.db.Where("id = ?", service.ID).First(&service).Error; err != nil {
 		return nil, err
 	}
 

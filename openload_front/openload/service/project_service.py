@@ -59,9 +59,12 @@ def create_service(
     return ProjectAPIClient.create_service(project_iid, payload)
 
 
-def update_project(iid: str, name: str, description: str = "") -> dict:
+def update_project(iid: str, name: str, description: str = "", new_iid: str = "") -> dict:
     """Update an existing project."""
-    return ProjectAPIClient.update_project(iid, {"name": name, "description": description})
+    payload: dict = {"name": name, "description": description}
+    if new_iid and new_iid != iid:
+        payload["iid"] = new_iid
+    return ProjectAPIClient.update_project(iid, payload)
 
 
 def delete_project(iid: str) -> dict:
@@ -79,6 +82,7 @@ def update_service(
     grpc_base_url: str,
     http_urls: list[dict],
     grpc_methods: list[dict],
+    new_iid: str = "",
 ) -> dict:
     """Update an existing service."""
     payload: dict = {
@@ -86,6 +90,8 @@ def update_service(
         "description": description,
         "protocol": protocol,
     }
+    if new_iid and new_iid != service_iid:
+        payload["iid"] = new_iid
     if http_base_url:
         payload["http_base_url"] = http_base_url
     if grpc_base_url:

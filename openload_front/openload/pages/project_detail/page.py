@@ -20,7 +20,6 @@ def _service_card(service: rx.Var) -> rx.Component:
                 rx.hstack(
                     rx.vstack(
                         rx.text(service["name"], size="4", weight="bold"),
-                        rx.badge(service["iid"], variant="soft", color_scheme="gray"),
                         spacing="1",
                         align="start",
                     ),
@@ -168,11 +167,6 @@ def project_detail() -> rx.Component:
                                         size="7",
                                         weight="bold",
                                     ),
-                                    rx.badge(
-                                        ProjectState.current_project.iid,
-                                        variant="outline",
-                                        color_scheme="gray",
-                                    ),
                                     spacing="3",
                                     align="center",
                                 ),
@@ -263,7 +257,46 @@ def project_detail() -> rx.Component:
                             ),
                             rx.hstack(
                                 rx.text("Identifier", size="2", color=rx.color("gray", 11)),
-                                rx.code(ProjectState.current_project.iid),
+                                rx.cond(
+                                    ProjectState.editing_p_iid,
+                                    rx.hstack(
+                                        rx.input(
+                                            value=ProjectState.p_edit_iid,
+                                            on_change=ProjectState.set_p_edit_iid,
+                                            size="1",
+                                            width="100%",
+                                        ),
+                                        rx.icon_button(
+                                            rx.icon("check", size=16),
+                                            size="1",
+                                            variant="soft",
+                                            color_scheme="green",
+                                            on_click=ProjectState.close_edit_p_iid,
+                                        ),
+                                        rx.icon_button(
+                                            rx.icon("x", size=16),
+                                            size="1",
+                                            variant="soft",
+                                            color_scheme="red",
+                                            on_click=ProjectState.cancel_edit_p_iid,
+                                        ),
+                                        width="100%",
+                                        spacing="1",
+                                        align="center",
+                                    ),
+                                    rx.hstack(
+                                        rx.code(ProjectState.p_edit_iid),
+                                        rx.icon_button(
+                                            rx.icon("pencil", size=14),
+                                            size="1",
+                                            variant="ghost",
+                                            on_click=ProjectState.start_edit_p_iid,
+                                        ),
+                                        width="100%",
+                                        spacing="2",
+                                        align="center",
+                                    ),
+                                ),
                                 width="100%",
                             ),
                             rx.hstack(

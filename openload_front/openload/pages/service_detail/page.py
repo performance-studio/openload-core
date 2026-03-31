@@ -155,11 +155,6 @@ def service_detail() -> rx.Component:
                                         weight="bold",
                                     ),
                                     rx.badge(
-                                        ProjectState.current_service.iid,
-                                        variant="outline",
-                                        color_scheme="gray",
-                                    ),
-                                    rx.badge(
                                         ProjectState.current_service.protocol.upper(),
                                         variant="soft",
                                         color_scheme=rx.cond(
@@ -320,6 +315,10 @@ def service_detail() -> rx.Component:
                                             size="3",
                                             width="100%",
                                         ),
+                                        rx.cond(
+                                            ProjectState.se_protocol == "both",
+                                            rx.badge("http & grpc", color_scheme="blue", size="1"),
+                                        ),
                                         spacing="2",
                                         width="100%",
                                     ),
@@ -366,7 +365,46 @@ def service_detail() -> rx.Component:
                                     rx.divider(),
                                     rx.hstack(
                                         rx.text("Identifier", size="2", color=rx.color("gray", 11)),
-                                        rx.code(ProjectState.current_service.iid),
+                                        rx.cond(
+                                            ProjectState.editing_se_iid,
+                                            rx.hstack(
+                                                rx.input(
+                                                    value=ProjectState.se_edit_iid,
+                                                    on_change=ProjectState.set_se_edit_iid,
+                                                    size="1",
+                                                    width="100%",
+                                                ),
+                                                rx.icon_button(
+                                                    rx.icon("check", size=16),
+                                                    size="1",
+                                                    variant="soft",
+                                                    color_scheme="green",
+                                                    on_click=ProjectState.close_edit_se_iid,
+                                                ),
+                                                rx.icon_button(
+                                                    rx.icon("x", size=16),
+                                                    size="1",
+                                                    variant="soft",
+                                                    color_scheme="red",
+                                                    on_click=ProjectState.cancel_edit_se_iid,
+                                                ),
+                                                width="100%",
+                                                spacing="1",
+                                                align="center",
+                                            ),
+                                            rx.hstack(
+                                                rx.code(ProjectState.se_edit_iid),
+                                                rx.icon_button(
+                                                    rx.icon("pencil", size=14),
+                                                    size="1",
+                                                    variant="ghost",
+                                                    on_click=ProjectState.start_edit_se_iid,
+                                                ),
+                                                width="100%",
+                                                spacing="2",
+                                                align="center",
+                                            ),
+                                        ),
                                         width="100%",
                                     ),
                                     rx.hstack(
@@ -464,28 +502,203 @@ def service_detail() -> rx.Component:
                         open=ProjectState.show_service_delete_dialog,
                         on_open_change=ProjectState.close_service_delete_dialog,
                     ),
-                    # Routes & Methods edit dialog (simplified - full editing coming soon)
+                    # Routes & Methods edit dialog
                     rx.dialog.root(
                         rx.dialog.content(
                             rx.vstack(
                                 rx.dialog.title("Edit Routes & Methods"),
                                 rx.divider(),
-                                rx.text(
-                                    "Full endpoint and method editing is coming soon.",
-                                    size="3",
+                                # HTTP endpoints section
+                                rx.vstack(
+                                    rx.hstack(
+                                        rx.vstack(
+                                            rx.text("HTTP Endpoints", size="3", weight="bold"),
+                                            spacing="1",
+                                            align="start",
+                                        ),
+                                        rx.spacer(),
+                                        rx.button(
+                                            rx.icon("plus", size=14),
+                                            "Add URL",
+                                            size="2",
+                                            variant="soft",
+                                            on_click=ProjectState.add_http_url_edit,
+                                        ),
+                                        width="100%",
+                                        align="center",
+                                    ),
+                                    rx.cond(
+                                        ProjectState.re_http_urls.length() > 0,
+                                        rx.vstack(
+                                            rx.foreach(
+                                                ProjectState.re_http_urls,
+                                                lambda url, idx: rx.hstack(
+                                                    rx.select(
+                                                        ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"],
+                                                        value=url.method,
+                                                        on_change=lambda v: ProjectState.update_http_url_edit(idx, "method", v),
+                                                        size="2",
+                                                        width="100px",
+                                                    ),
+                                                    rx.input(
+                                                        placeholder="/api/endpoint",
+                                                        value=url.path,
+                                                        on_change=lambda v: ProjectState.update_http_url_edit(idx, "path", v),
+                                                        size="2",
+                                                        width="100%",
+                                                    ),
+                                                    rx.input(
+                                                        placeholder="optional description",
+                                                        value=url.description,
+                                                        on_change=lambda v: ProjectState.update_http_url_edit(idx, "description", v),
+                                                        size="2",
+                                                        width="100%",
+                                                    ),
+                                                    rx.icon_button(
+                                                        rx.icon("trash-2"),
+                                                        size="2",
+                                                        variant="soft",
+                                                        color_scheme="red",
+                                                        on_click=lambda: ProjectState.remove_http_url_edit(idx),
+                                                    ),
+                                                    width="100%",
+                                                    spacing="2",
+                                                    align="center",
+                                                ),
+                                            ),
+                                            spacing="2",
+                                            width="100%",
+                                        ),
+                                        rx.box(
+                                            rx.text("No URLs added yet.", size="2", color=rx.color("gray", 10)),
+                                            width="100%",
+                                            padding="0.75rem",
+                                            border=f"1px dashed {rx.color('gray', 6)}",
+                                            border_radius="0.75rem",
+                                        ),
+                                    ),
+                                    spacing="3",
+                                    width="100%",
                                 ),
-                                rx.text(
-                                    "For now, please recreate the service to modify routes and methods.",
-                                    size="2",
-                                    color=rx.color("gray", 11),
+                                # gRPC methods section
+                                rx.vstack(
+                                    rx.hstack(
+                                        rx.vstack(
+                                            rx.text("gRPC Methods", size="3", weight="bold"),
+                                            spacing="1",
+                                            align="start",
+                                        ),
+                                        rx.spacer(),
+                                        rx.button(
+                                            rx.icon("plus", size=14),
+                                            "Add Method",
+                                            size="2",
+                                            variant="soft",
+                                            on_click=ProjectState.add_grpc_method_edit,
+                                        ),
+                                        width="100%",
+                                        align="center",
+                                    ),
+                                    rx.cond(
+                                        ProjectState.re_grpc_methods.length() > 0,
+                                        rx.vstack(
+                                            rx.foreach(
+                                                ProjectState.re_grpc_methods,
+                                                lambda method, idx: rx.hstack(
+                                                    rx.input(
+                                                        placeholder="e.g. GetUser",
+                                                        value=method.name,
+                                                        on_change=lambda v: ProjectState.update_grpc_method_edit(idx, "name", v),
+                                                        size="2",
+                                                        width="150px",
+                                                    ),
+                                                    rx.input(
+                                                        placeholder="Request type",
+                                                        value=method.request_type,
+                                                        on_change=lambda v: ProjectState.update_grpc_method_edit(idx, "request_type", v),
+                                                        size="2",
+                                                        width="100%",
+                                                    ),
+                                                    rx.input(
+                                                        placeholder="Response type",
+                                                        value=method.response_type,
+                                                        on_change=lambda v: ProjectState.update_grpc_method_edit(idx, "response_type", v),
+                                                        size="2",
+                                                        width="100%",
+                                                    ),
+                                                    rx.input(
+                                                        placeholder="optional description",
+                                                        value=method.description,
+                                                        on_change=lambda v: ProjectState.update_grpc_method_edit(idx, "description", v),
+                                                        size="2",
+                                                        width="100%",
+                                                    ),
+                                                    rx.icon_button(
+                                                        rx.icon("trash-2"),
+                                                        size="2",
+                                                        variant="soft",
+                                                        color_scheme="red",
+                                                        on_click=lambda: ProjectState.remove_grpc_method_edit(idx),
+                                                    ),
+                                                    width="100%",
+                                                    spacing="2",
+                                                    align="center",
+                                                ),
+                                            ),
+                                            spacing="2",
+                                            width="100%",
+                                        ),
+                                        rx.box(
+                                            rx.text("No methods added yet.", size="2", color=rx.color("gray", 10)),
+                                            width="100%",
+                                            padding="0.75rem",
+                                            border=f"1px dashed {rx.color('gray', 6)}",
+                                            border_radius="0.75rem",
+                                        ),
+                                    ),
+                                    spacing="3",
+                                    width="100%",
                                 ),
+                                # Error message
+                                rx.cond(
+                                    ProjectState.error_message != "",
+                                    rx.box(
+                                        rx.text(
+                                            ProjectState.error_message,
+                                            size="2",
+                                            color="red",
+                                        ),
+                                        padding="1rem",
+                                        border=f"1px solid red",
+                                        border_radius="0.5rem",
+                                        bg="rgba(255, 0, 0, 0.05)",
+                                        width="100%",
+                                    ),
+                                ),
+                                # Action buttons
                                 rx.hstack(
                                     rx.button(
-                                        "Close",
+                                        rx.cond(
+                                            ProjectState.is_submitting,
+                                            rx.spinner(size="2"),
+                                            rx.icon("save", size=16),
+                                        ),
+                                        rx.cond(
+                                            ProjectState.is_submitting,
+                                            "Saving…",
+                                            "Save Changes",
+                                        ),
+                                        size="3",
+                                        on_click=ProjectState.submit_routes_edit,
+                                        disabled=ProjectState.is_submitting,
+                                    ),
+                                    rx.button(
+                                        "Cancel",
                                         size="3",
                                         variant="soft",
                                         color_scheme="gray",
                                         on_click=ProjectState.close_routes_edit_dialog,
+                                        disabled=ProjectState.is_submitting,
                                     ),
                                     spacing="3",
                                     justify="end",
@@ -495,6 +708,7 @@ def service_detail() -> rx.Component:
                                 width="100%",
                             ),
                             padding="2rem",
+                            max_width="700px",
                         ),
                         open=ProjectState.show_routes_edit_dialog,
                         on_open_change=ProjectState.close_routes_edit_dialog,
