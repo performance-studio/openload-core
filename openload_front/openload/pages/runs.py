@@ -1,6 +1,6 @@
 import reflex as rx
 
-from ..components import base_page
+from ..shared.components import base_page
 from ..states import AnalyticsState
 
 

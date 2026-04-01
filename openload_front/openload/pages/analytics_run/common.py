@@ -1,6 +1,6 @@
 import reflex as rx
 
-from ...components.charts import (
+from ...shared.components.charts import (
     analytics_chart,
     response_time_chart,
 )

@@ -115,16 +115,18 @@ graph TB
     style CH fill:#e8f5e9
 ```
 
-### Backend (Go)
+### Backend (Go) — Clean Architecture with DDD
 - **Framework**: Fiber v3 HTTP server
 - **Database**: PostgreSQL for metadata, ClickHouse for analytics
-- **Architecture**: Clean architecture (entity → usecase → repository → handler)
+- **Architecture**: 4-layer clean architecture (domain → application → infrastructure → delivery)
+- **Extensibility**: Plugin registry pattern for protocol runners (HTTP, gRPC, more can be added)
 - **Location**: `openload_back/`
 
-### Frontend (Python/Reflex)
+### Frontend (Python/Reflex) — Feature-Based Modular Architecture
 - **Framework**: Reflex (reactive Python web framework)
-- **State Management**: Centralized state classes in `states/`
-- **API Client**: Synchronous httpx wrapper for backend endpoints
+- **Architecture**: Feature modules own state + API + components (projects, services, analytics, load_test)
+- **Shared Layer**: Common UI components, utilities, constants
+- **Plugins**: Protocol plugins for HTTP, gRPC (extensible for GraphQL, SOAP, etc.)
 - **Location**: `openload_front/`
 
 ### Data Flow
@@ -171,22 +173,41 @@ sequenceDiagram
 
 ```
 openload/
-├── deployment/            # Docker Compose setup
-├── openload_back/         # Go backend (Fiber API)
-│   ├── cmd/main/          # Entry point
+├── deployment/                 # Docker Compose setup
+│
+├── openload_back/              # Go backend (Fiber + Clean Architecture)
+│   ├── cmd/main/               # Entry point
 │   ├── internal/
-│   │   ├── entity/        # Domain models
-│   │   ├── usecase/       # Business logic
-│   │   └── controller/    # HTTP handlers & routes
-│   └── Makefile           # Build commands
+│   │   ├── domain/             # Pure business logic (no external deps)
+│   │   ├── application/        # Use cases, DTOs, orchestration
+│   │   ├── infrastructure/     # Repos, runners, persistence
+│   │   │   ├── execution/      # Protocol runners (HTTP, gRPC, pluggable)
+│   │   │   └── persistence/    # PostgreSQL, ClickHouse repos
+│   │   └── delivery/http/      # HTTP handlers, router, thin adapter
+│   └── Makefile                # Build, test, run commands
 │
-├── openload_front/        # Python frontend (Reflex)
-│   ├── states/            # State management
-│   ├── pages/             # Routed pages
-│   ├── service/           # API client layer
-│   └── components/        # Reusable UI
+├── openload_front/             # Python frontend (Reflex + Feature Modules)
+│   ├── openload/
+│   │   ├── core/               # Shared infrastructure
+│   │   │   ├── entities/       # Data models
+│   │   │   ├── api/            # HTTP clients
+│   │   │   └── services/       # Service layer
+│   │   ├── shared/             # Shared across features
+│   │   │   ├── components/     # Common UI (base_page, sidebar, charts)
+│   │   │   ├── utils/          # Helpers (format_date, etc.)
+│   │   │   └── constants/      # Routes, colors, sizes
+│   │   ├── features/           # Feature modules
+│   │   │   ├── projects/       # Project management
+│   │   │   ├── services/       # Service management
+│   │   │   ├── analytics/      # Analytics & runs
+│   │   │   └── load_test/      # Load testing (with protocol plugins)
+│   │   └── pages/              # Thin routing layer
+│   └── requirements.txt        # Python dependencies
 │
-└── docs/                  # Documentation & notes
+└── docs/                       # Documentation
+    ├── BACKEND_REFACTOR_COMPLETE.md    # Backend architecture details
+    ├── FRONTEND_REFACTOR_COMPLETE.md   # Frontend architecture details
+    └── FRONTEND_REFACTOR_PLAN.md       # Frontend refactor design
 ```
 
 ---
@@ -204,11 +225,14 @@ openload/
 
 ## Roadmap
 
-### Current State (MVP)
+### Completed (v1.0)
 - ✅ Project and service management
-- ✅ Basic load test creation and execution
-- ✅ Response time analytics with percentiles
-- ✅ Single-run metrics dashboard
+- ✅ Load test creation and execution (HTTP, gRPC protocols)
+- ✅ Response time analytics with percentiles (p50, p75, p95, p99)
+- ✅ Single-run metrics dashboard and charts
+- ✅ **Backend refactored** to clean architecture with DDD (domain → application → infrastructure → delivery)
+- ✅ **Frontend refactored** to modular feature-based architecture (core → shared → features)
+- ✅ **Protocol plugin system** for extensible protocol support
 
 ### In Progress / Planned
 - 🚧 **Run History**: Browse and compare past test executions
@@ -218,6 +242,7 @@ openload/
 - 🔐 **Authentication**: User accounts and team management
 - 📤 **Data Export**: CSV/JSON export of analytics
 - 🔄 **Scheduled Tests**: Automated periodic load testing
+- 🔌 **New Protocols**: GraphQL, SOAP, WebSocket (plugin system ready)
 
 ---
 
@@ -255,7 +280,19 @@ reflex run      # Start dev server
 
 ## Contributing
 
-1. Follow the clean architecture structure (entity → usecase → repo → handler)
-2. Write tests for new features
-3. Use Docker Compose for local integration testing
-4. Format your code before committing
+### Backend (Go)
+1. Follow clean architecture: Domain → Application → Infrastructure → Delivery
+2. Keep domain layer free of external dependencies
+3. Implement repository interfaces in infrastructure layer
+4. Add protocol runners to `internal/infrastructure/execution/` (implement `domain.execution.Runner`)
+5. Write tests for domain and application logic
+6. Run `make test` before committing; ensure `go build ./...` passes
+
+### Frontend (Python/Reflex)
+1. Keep features self-contained: each has state + API + components
+2. Add new features under `openload/features/` following the established pattern
+3. Add new protocols via `features/load_test/protocols/` (implement `ProtocolPlugin`)
+4. Use `shared/` for truly shared components (not feature-specific)
+5. Run `reflex compile` before committing; must pass with no errors
+6. Follow copy-mutate-reassign pattern for list state mutations
+

@@ -1,12 +1,14 @@
-"""Data services for OpenLoad frontend."""
+"""Data services for OpenLoad frontend.
 
-from .analytics_service import (
+DEPRECATED: This module re-exports from core.services for backward compatibility.
+New code should import directly from openload.core.services.
+"""
+
+from ..core.services import (
     get_history_data,
     get_request_stats,
     get_run,
     get_runs,
-)
-from .project_service import (
     get_projects,
     get_project,
     create_project,

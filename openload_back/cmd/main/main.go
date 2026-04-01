@@ -8,56 +8,60 @@ import (
 	"time"
 
 	"openload-backend/config"
-	"openload-backend/internal/app"
-	analyticshandler "openload-backend/internal/controller/http/handlers/analytics"
-	projecthandler "openload-backend/internal/controller/http/handlers/project"
-	httpserver "openload-backend/internal/controller/http/server"
+	appanalytics "openload-backend/internal/application/analytics"
+	appproj "openload-backend/internal/application/project"
 	"openload-backend/internal/database"
-	"openload-backend/internal/usecase"
-	clickhouserepo "openload-backend/internal/usecase/repo/clickhouse"
-	gormrepo "openload-backend/internal/usecase/repo/gorm"
+	"openload-backend/internal/delivery/http"
+	"openload-backend/internal/delivery/http/handlers"
+	infraexec "openload-backend/internal/infrastructure/execution"
+	httprunner "openload-backend/internal/infrastructure/execution/http"
+	infrapgres "openload-backend/internal/infrastructure/persistence/postgres"
+	infraclickhouse "openload-backend/internal/infrastructure/persistence/clickhouse"
 )
 
 func main() {
 	cfg := config.Load()
 
+	// PostgreSQL setup
 	db, err := database.Open(cfg.DatabaseURL)
 	if err != nil {
 		log.Fatalf("open database: %v", err)
 	}
 
-	if err := database.Migrate(db); err != nil {
+	if err := infrapgres.Migrate(db); err != nil {
 		log.Fatalf("migrate database: %v", err)
 	}
 
+	// ClickHouse setup
 	chDB, err := database.OpenClickHouse(cfg.ClickHouseURL)
 	if err != nil {
 		log.Fatalf("open clickhouse database: %v", err)
 	}
 
-	if err := database.MigrateClickHouse(chDB); err != nil {
+	if err := infraclickhouse.Migrate(chDB); err != nil {
 		log.Fatalf("migrate clickhouse database: %v", err)
 	}
 
-	analyticsRepo := gormrepo.NewAnalytics(db)
-	chHistoryRepo := clickhouserepo.NewHistory(chDB)
-	analyticsUsecase := usecase.NewAnalytics(analyticsRepo, chHistoryRepo)
-	analyticsHTTPHandler := analyticshandler.New(analyticsUsecase)
+	// Build runner registry
+	runners := infraexec.NewRegistry()
+	runners.Register("http", httprunner.New())
+	// Register more runners here as they're implemented: gRPC, GraphQL, etc.
 
-	projectRepo := gormrepo.NewProject(db)
-	projectUsecase := usecase.NewProject(projectRepo)
-	projectHTTPHandler := projecthandler.New(projectUsecase)
+	// Repositories
+	projectRepo := infrapgres.NewProjectRepository(db)
+	analyticsRepo := infrapgres.NewAnalyticsRepository(db)
+	historyRepo := infraclickhouse.NewHistoryRepository(chDB)
 
-	application := &app.Application{
-		Config:           cfg,
-		DB:               db,
-		AnalyticsUsecase: analyticsUsecase,
-		AnalyticsHandler: analyticsHTTPHandler,
-		ProjectUsecase:   projectUsecase,
-		ProjectHandler:   projectHTTPHandler,
-	}
+	// Use cases
+	projectUsecase := appproj.New(projectRepo)
+	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners)
 
-	server := httpserver.New(application.AnalyticsHandler, application.ProjectHandler)
+	// HTTP handlers
+	projectHandler := handlers.NewProjectHandler(projectUsecase)
+	analyticsHandler := handlers.NewAnalyticsHandler(analyticsUsecase)
+
+	// HTTP server
+	server := http.NewServer(analyticsHandler, projectHandler)
 
 	go func() {
 		if listenErr := server.Listen(cfg.Address); listenErr != nil {

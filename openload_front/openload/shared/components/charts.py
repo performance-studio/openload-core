@@ -1,0 +1,147 @@
+import reflex as rx
+
+from ...states.run_analytics_state import RunAnalyticsState
+
+
+def performance_chart() -> rx.Component:
+    """Performance chart showing requests and failures over time."""
+    return rx.recharts.composed_chart(
+        rx.cond(
+            RunAnalyticsState.performance_series["requests"],
+            rx.recharts.area(
+                data_key="requests",
+                stroke=rx.color("green", 9),
+                fill=rx.color("green", 4),
+                name="Requests/s",
+                type_=RunAnalyticsState.chart_type,
+            ),
+            rx.recharts.area(
+                data_key="requests",
+                stroke="none",
+                fill="none",
+                name="Requests/s",
+                type_=RunAnalyticsState.chart_type,
+            ),
+        ),
+        rx.cond(
+            RunAnalyticsState.performance_series["failures"],
+            rx.recharts.area(
+                data_key="failures",
+                stroke=rx.color("red", 9),
+                fill=rx.color("red", 4),
+                name="Failures/s",
+                type_=RunAnalyticsState.chart_type,
+            ),
+            rx.recharts.area(
+                data_key="failures",
+                stroke="none",
+                fill="none",
+                name="Failures/s",
+                type_=RunAnalyticsState.chart_type,
+            ),
+        ),
+        rx.recharts.x_axis(data_key="name"),
+        rx.recharts.y_axis(),
+        rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
+        rx.recharts.legend(cursor="pointer"),
+        rx.recharts.graphing_tooltip(),
+        rx.recharts.brush(
+            data_key="name",
+            height=30,
+            stroke=rx.color("accent", 6),
+        ),
+        data=RunAnalyticsState.chart_display_data,
+        width="100%",
+        height=430,
+    )
+
+
+def analytics_chart() -> rx.Component:
+    return performance_chart()
+
+
+def response_time_chart() -> rx.Component:
+    """Response time chart showing p50, p75, p95, p99 percentiles in ms."""
+    return rx.recharts.composed_chart(
+        rx.cond(
+            RunAnalyticsState.response_time_series["p50"],
+            rx.recharts.line(
+                data_key="p50",
+                stroke=rx.color("blue", 9),
+                name="p50 (ms)",
+                type_=RunAnalyticsState.response_time_chart_type,
+                dot=False,
+            ),
+            rx.recharts.line(
+                data_key="p50",
+                stroke="none",
+                name="p50 (ms)",
+                type_=RunAnalyticsState.response_time_chart_type,
+                dot=False,
+            ),
+        ),
+        rx.cond(
+            RunAnalyticsState.response_time_series["p75"],
+            rx.recharts.line(
+                data_key="p75",
+                stroke=rx.color("cyan", 9),
+                name="p75 (ms)",
+                type_=RunAnalyticsState.response_time_chart_type,
+                dot=False,
+            ),
+            rx.recharts.line(
+                data_key="p75",
+                stroke="none",
+                name="p75 (ms)",
+                type_=RunAnalyticsState.response_time_chart_type,
+                dot=False,
+            ),
+        ),
+        rx.cond(
+            RunAnalyticsState.response_time_series["p95"],
+            rx.recharts.line(
+                data_key="p95",
+                stroke=rx.color("green", 9),
+                name="p95 (ms)",
+                type_=RunAnalyticsState.response_time_chart_type,
+                dot=False,
+            ),
+            rx.recharts.line(
+                data_key="p95",
+                stroke="none",
+                name="p95 (ms)",
+                type_=RunAnalyticsState.response_time_chart_type,
+                dot=False,
+            ),
+        ),
+        rx.cond(
+            RunAnalyticsState.response_time_series["p99"],
+            rx.recharts.line(
+                data_key="p99",
+                stroke=rx.color("red", 9),
+                name="p99 (ms)",
+                type_=RunAnalyticsState.response_time_chart_type,
+                dot=False,
+            ),
+            rx.recharts.line(
+                data_key="p99",
+                stroke="none",
+                name="p99 (ms)",
+                type_=RunAnalyticsState.response_time_chart_type,
+                dot=False,
+            ),
+        ),
+        rx.recharts.x_axis(data_key="name"),
+        rx.recharts.y_axis(),
+        rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
+        rx.recharts.legend(cursor="pointer"),
+        rx.recharts.graphing_tooltip(),
+        rx.recharts.brush(
+            data_key="name",
+            height=30,
+            stroke=rx.color("accent", 6),
+        ),
+        data=RunAnalyticsState.chart_display_data,
+        width="100%",
+        height=430,
+    )

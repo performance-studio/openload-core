@@ -1,24 +1,15 @@
 import re
-from datetime import datetime
 import reflex as rx
 from pydantic import BaseModel
 
-from ..service.project_service import (
+from ..core.services.project_service import (
     create_project,
     create_service,
     get_project,
     get_projects,
     get_service,
 )
-
-
-def _format_date(date_str: str) -> str:
-    """Format ISO 8601 datetime to human-readable format like '26 May 2025'."""
-    try:
-        dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-        return dt.strftime("%-d %b %Y")
-    except Exception:
-        return date_str
+from ..shared.utils import format_date
 
 
 def _parse_service(data: dict) -> "ServiceModel":
@@ -33,8 +24,8 @@ def _parse_service(data: dict) -> "ServiceModel":
         grpc_base_url=data.get("grpc_base_url", ""),
         http_urls=[HTTPURLItem(**u) for u in (data.get("http_urls") or [])],
         grpc_methods=[GRPCMethodItem(**m) for m in (data.get("grpc_methods") or [])],
-        created_at=_format_date(data.get("created_at", "")),
-        updated_at=_format_date(data.get("updated_at", "")),
+        created_at=format_date(data.get("created_at", "")),
+        updated_at=format_date(data.get("updated_at", "")),
     )
 
 
@@ -46,8 +37,8 @@ def _parse_project(data: dict) -> "ProjectModel":
         description=data.get("description", ""),
         meta=data.get("meta") or {},
         services=[_parse_service(s) for s in (data.get("services") or [])],
-        created_at=_format_date(data.get("created_at", "")),
-        updated_at=_format_date(data.get("updated_at", "")),
+        created_at=format_date(data.get("created_at", "")),
+        updated_at=format_date(data.get("updated_at", "")),
     )
 
 
@@ -445,7 +436,7 @@ class ProjectState(rx.State):
             return
         self.is_submitting = True
         self.error_message = ""
-        from ..service.project_service import update_project
+        from ..core.services.project_service import update_project
         result = update_project(self.current_project.iid, self.p_edit_name, self.p_edit_description, self.p_edit_iid)
         self.is_submitting = False
         if result.get("ok"):
@@ -485,7 +476,7 @@ class ProjectState(rx.State):
         """Confirm and delete the project."""
         self.is_submitting = True
         self.error_message = ""
-        from ..service.project_service import delete_project
+        from ..core.services.project_service import delete_project
         result = delete_project(self.current_project.iid)
         self.is_submitting = False
         if result.get("ok"):
@@ -538,7 +529,7 @@ class ProjectState(rx.State):
             return
         self.is_submitting = True
         self.error_message = ""
-        from ..service.project_service import update_service
+        from ..core.services.project_service import update_service
         result = update_service(
             self.s_project_iid,
             self.current_service.iid,
@@ -589,7 +580,7 @@ class ProjectState(rx.State):
         """Confirm and delete the service."""
         self.is_submitting = True
         self.error_message = ""
-        from ..service.project_service import delete_service
+        from ..core.services.project_service import delete_service
         result = delete_service(self.s_project_iid, self.current_service.iid)
         self.is_submitting = False
         if result.get("ok"):
@@ -666,7 +657,7 @@ class ProjectState(rx.State):
         """Submit the routes/methods edits."""
         self.is_submitting = True
         self.error_message = ""
-        from ..service.project_service import update_service
+        from ..core.services.project_service import update_service
         result = update_service(
             self.s_project_iid,
             self.current_service.iid,

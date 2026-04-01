@@ -1,0 +1,35 @@
+package analytics
+
+// Request/response DTOs for the analytics application use case.
+
+type CreateRunRequest struct {
+	Name        string                   `json:"name"`
+	Kind        string                   `json:"kind"`
+	TargetURL   string                   `json:"target_url"`
+	LoadProfile string                   `json:"load_profile"`
+	LoadShape   LoadShapeRequest         `json:"load_shape"`
+	Routes      []RouteDefinitionRequest `json:"routes"`
+}
+
+type LoadShapeRequest struct {
+	Workers         int `json:"workers"`
+	RampUpSeconds   int `json:"ramp_up_seconds"`
+	DurationSeconds int `json:"duration_seconds"`
+}
+
+type RouteDefinitionRequest struct {
+	Method          string                      `json:"method"`
+	Path            string                      `json:"path"`
+	Scheme          *string                     `json:"scheme,omitempty"`
+	HTTPVersion     *string                     `json:"http_version,omitempty"`
+	Headers         map[string]any              `json:"headers,omitempty"`
+	QueryParams     map[string]any              `json:"query_params,omitempty"`
+	BodyPayload     map[string]any              `json:"body_payload,omitempty"`
+	Weight          int                         `json:"weight"`
+	SuccessCriteria RouteSuccessCriteriaRequest `json:"success_criteria"`
+}
+
+type RouteSuccessCriteriaRequest struct {
+	ExpectedStatusCode int `json:"expected_status_code"`
+	P95LatencyMS       int `json:"p95_latency_ms"`
+}

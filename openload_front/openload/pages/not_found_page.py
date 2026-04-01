@@ -1,6 +1,6 @@
 import reflex as rx
 
-from ..components import base_page
+from ..shared.components import base_page
 
 
 @rx.page(route="/404", title="404 - Not Found")

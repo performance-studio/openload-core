@@ -1,8 +1,8 @@
 import reflex as rx
 
-from ...components import base_page
+from ...shared.components import base_page
 from ...states import LoadTestState
-from ...components.tabs import TabButton
+from ...shared.components.tabs import TabButton
 from .http_tab import http_tab
 from .grpc_tab import grpc_tab
 

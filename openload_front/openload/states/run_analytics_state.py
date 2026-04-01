@@ -1,7 +1,7 @@
 import reflex as rx
 
-from ..entity import HistoryData, RequestStat, Run
-from ..service.analytics_service import (
+from ..core.entities import HistoryData, RequestStat, Run
+from ..core.services.analytics_service import (
     get_analytics_chart_data,
     get_history_data,
     get_request_stats,

@@ -1,0 +1,144 @@
+package postgres
+
+import (
+	"errors"
+
+	domproj "openload-backend/internal/domain/project"
+	"gorm.io/gorm"
+)
+
+type ProjectRepository struct {
+	db *gorm.DB
+}
+
+func NewProjectRepository(db *gorm.DB) *ProjectRepository {
+	return &ProjectRepository{db: db}
+}
+
+func (r *ProjectRepository) ListProjects() ([]domproj.Project, error) {
+	var projects []domproj.Project
+	if err := r.db.Preload("Services").Order("id desc").Find(&projects).Error; err != nil {
+		return nil, err
+	}
+	return projects, nil
+}
+
+func (r *ProjectRepository) GetProject(iid string) (*domproj.Project, error) {
+	var project domproj.Project
+	if err := r.db.Preload("Services").Where("iid = ?", iid).First(&project).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domproj.ErrNotFound
+		}
+		return nil, err
+	}
+	return &project, nil
+}
+
+func (r *ProjectRepository) CreateProject(project *domproj.Project) error {
+	return r.db.Create(project).Error
+}
+
+func (r *ProjectRepository) UpdateProject(iid string, updates *domproj.Project) (*domproj.Project, error) {
+	var project domproj.Project
+	if err := r.db.Where("iid = ?", iid).First(&project).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domproj.ErrNotFound
+		}
+		return nil, err
+	}
+
+	fields := map[string]interface{}{
+		"name":        updates.Name,
+		"description": updates.Description,
+		"meta_json":   updates.MetaJSON,
+	}
+	if updates.IID != "" {
+		fields["iid"] = updates.IID
+	}
+	if err := r.db.Model(&project).Updates(fields).Error; err != nil {
+		return nil, err
+	}
+
+	if err := r.db.Where("id = ?", project.ID).First(&project).Error; err != nil {
+		return nil, err
+	}
+
+	return &project, nil
+}
+
+func (r *ProjectRepository) DeleteProject(iid string) error {
+	result := r.db.Where("iid = ?", iid).Delete(&domproj.Project{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return domproj.ErrNotFound
+	}
+	return nil
+}
+
+func (r *ProjectRepository) ListServices(projectID uint) ([]domproj.Service, error) {
+	var services []domproj.Service
+	if err := r.db.Where("project_id = ?", projectID).Order("id asc").Find(&services).Error; err != nil {
+		return nil, err
+	}
+	return services, nil
+}
+
+func (r *ProjectRepository) GetService(projectID uint, iid string) (*domproj.Service, error) {
+	var service domproj.Service
+	if err := r.db.Where("project_id = ? AND iid = ?", projectID, iid).First(&service).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domproj.ErrServiceNotFound
+		}
+		return nil, err
+	}
+	return &service, nil
+}
+
+func (r *ProjectRepository) CreateService(service *domproj.Service) error {
+	return r.db.Create(service).Error
+}
+
+func (r *ProjectRepository) UpdateService(projectID uint, serviceIID string, updates *domproj.Service) (*domproj.Service, error) {
+	var service domproj.Service
+	if err := r.db.Where("project_id = ? AND iid = ?", projectID, serviceIID).First(&service).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domproj.ErrServiceNotFound
+		}
+		return nil, err
+	}
+
+	fields := map[string]interface{}{
+		"name":              updates.Name,
+		"description":       updates.Description,
+		"protocol":          updates.Protocol,
+		"http_base_url":     updates.HTTPBaseURL,
+		"grpc_base_url":     updates.GRPCBaseURL,
+		"http_urls_json":    updates.HTTPURLsJSON,
+		"grpc_methods_json": updates.GRPCMethodsJSON,
+	}
+	if updates.IID != "" {
+		fields["iid"] = updates.IID
+	}
+	if err := r.db.Model(&service).Updates(fields).Error; err != nil {
+		return nil, err
+	}
+
+	if err := r.db.Where("id = ?", service.ID).First(&service).Error; err != nil {
+		return nil, err
+	}
+
+	return &service, nil
+}
+
+func (r *ProjectRepository) DeleteService(projectID uint, serviceIID string) error {
+	result := r.db.Where("project_id = ? AND iid = ?", projectID, serviceIID).Delete(&domproj.Service{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return domproj.ErrServiceNotFound
+	}
+	return nil
+}
