@@ -95,6 +95,8 @@ func (u *Usecase) CreateRunDraft(request CreateRunRequest) (*domanalytics.Run, e
 		RampUpSeconds:   request.LoadShape.RampUpSeconds,
 		DurationSeconds: request.LoadShape.DurationSeconds,
 		ConfigJSON:      string(configBytes),
+		ProjectID:       request.ProjectID,
+		ServiceID:       request.ServiceID,
 	}
 
 	if err := u.repo.CreateRun(run); err != nil {

@@ -58,7 +58,7 @@ func main() {
 
 	// HTTP handlers
 	projectHandler := handlers.NewProjectHandler(projectUsecase)
-	analyticsHandler := handlers.NewAnalyticsHandler(analyticsUsecase)
+	analyticsHandler := handlers.NewAnalyticsHandler(analyticsUsecase, projectUsecase)
 
 	// HTTP server
 	server := http.NewServer(analyticsHandler, projectHandler)

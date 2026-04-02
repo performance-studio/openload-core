@@ -96,6 +96,13 @@ class LoadTestState(rx.State):
     submission_message: str = ""
     last_response: str = ""
 
+    # Project & service selection
+    projects_list: list[str] = []
+    selected_project_iid: str = ""
+    services_list: list[str] = []
+    selected_service_iid: str = ""
+    show_no_services_toast: bool = False
+
     def set_active_tab(self, value: str) -> None:
         self.active_tab = value
 
@@ -138,6 +145,42 @@ class LoadTestState(rx.State):
         self.workers = defaults["workers"]
         self.ramp_up_seconds = defaults["ramp_up_seconds"]
         self.duration_seconds = defaults["duration_seconds"]
+
+    def _load_projects(self) -> None:
+        """Load projects for the select on mount."""
+        from ...core.api import ProjectAPIClient
+        try:
+            projects = ProjectAPIClient.list_projects()
+            self.projects_list = [p.get("iid", "") for p in projects]
+        except Exception:
+            self.projects_list = []
+
+    def on_mount_combined(self) -> None:
+        """Combined on_mount to call both prefill and load projects."""
+        self.on_mount_prefill()
+        self._load_projects()
+
+    def on_select_project(self, iid: str) -> None:
+        """Load services when a project is selected."""
+        self.selected_project_iid = iid
+        self.selected_service_iid = ""
+        self.services_list = []
+
+        if iid:
+            from ...core.api import ProjectAPIClient
+            try:
+                project = ProjectAPIClient.get_project(iid)
+                services = project.get("services", [])
+                self.services_list = [s.get("iid", "") for s in services]
+                # Show toast if no services
+                if not self.services_list:
+                    self.show_no_services_toast = True
+            except Exception:
+                self.services_list = []
+
+    def on_select_service(self, iid: str) -> None:
+        """Update selected service."""
+        self.selected_service_iid = iid
 
     def add_http_route(self) -> None:
         routes = deepcopy(self.http_routes)
@@ -346,6 +389,8 @@ class LoadTestState(rx.State):
                 ),
             },
             "routes": routes,
+            "project_iid": self.selected_project_iid,
+            "service_iid": self.selected_service_iid,
         }
 
     @rx.var
@@ -359,6 +404,10 @@ class LoadTestState(rx.State):
 
     @rx.var
     def can_submit_http(self) -> bool:
+        # Project and service must be selected
+        if not self.selected_project_iid or not self.selected_service_iid:
+            return False
+
         if not self.target_url.strip():
             return False
 

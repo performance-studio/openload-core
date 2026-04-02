@@ -29,10 +29,10 @@ def index() -> rx.Component:
                     ),
                     rx.hstack(
                         action_card(
-                            "Runs",
+                            "Analytics",
                             "View all load test runs and results",
-                            "list",
-                            "/runs",
+                            "bar-chart-4",
+                            "/analytics",
                         ),
                         action_card(
                             "Help",

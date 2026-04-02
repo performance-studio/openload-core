@@ -20,17 +20,47 @@ func (r *AnalyticsRepository) ListRuns() ([]domanalytics.Run, error) {
 	if err := r.db.Order("id desc").Find(&runs).Error; err != nil {
 		return nil, err
 	}
+	// Populate ProjectIID and ServiceIID for each run
+	for i := range runs {
+		r.populateProjectServiceIID(&runs[i])
+	}
 	return runs, nil
+}
+
+func (r *AnalyticsRepository) populateProjectServiceIID(run *domanalytics.Run) {
+	if run.ProjectID != nil {
+		var projectIID string
+		if err := r.db.Table("projects").
+			Where("id = ?", *run.ProjectID).
+			Select("iid").
+			Scan(&projectIID).Error; err == nil {
+			run.ProjectIID = projectIID
+		}
+	}
+	if run.ServiceID != nil {
+		var serviceIID string
+		if err := r.db.Table("services").
+			Where("id = ?", *run.ServiceID).
+			Select("iid").
+			Scan(&serviceIID).Error; err == nil {
+			run.ServiceIID = serviceIID
+		}
+	}
 }
 
 func (r *AnalyticsRepository) GetRun(runID string) (*domanalytics.Run, error) {
 	var run domanalytics.Run
-	if err := r.db.Preload("RequestStats").Where("run_id = ?", runID).First(&run).Error; err != nil {
+	if err := r.db.
+		Preload("RequestStats").
+		Where("run_id = ?", runID).
+		First(&run).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, domanalytics.ErrRunNotFound
 		}
 		return nil, err
 	}
+	// Populate ProjectIID and ServiceIID
+	r.populateProjectServiceIID(&run)
 	return &run, nil
 }
 

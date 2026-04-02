@@ -181,6 +181,40 @@ def http_config_card() -> rx.Component:
                         on_change=LoadTestState.set_test_name,
                     ),
                 ),
+                columns="1",
+                spacing="4",
+                width="100%",
+            ),
+            rx.grid(
+                top_field(
+                    "Project *",
+                    "Select the project for this test (required).",
+                    rx.select(
+                        LoadTestState.projects_list,
+                        value=LoadTestState.selected_project_iid,
+                        on_change=lambda iid: LoadTestState.on_select_project(iid),
+                        placeholder="Choose project",
+                    ),
+                ),
+                rx.cond(
+                    LoadTestState.selected_project_iid != "",
+                    top_field(
+                        "Service *",
+                        "Select the service for this test (required).",
+                        rx.select(
+                            LoadTestState.services_list,
+                            value=LoadTestState.selected_service_iid,
+                            on_change=lambda iid: LoadTestState.on_select_service(iid),
+                            placeholder="Choose service",
+                        ),
+                    ),
+                    rx.box(),
+                ),
+                columns="2",
+                spacing="4",
+                width="100%",
+            ),
+            rx.grid(
                 top_field(
                     "Load Profile",
                     "Generic presets for common load shapes. Changing the shape "

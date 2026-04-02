@@ -192,15 +192,15 @@ def service_detail() -> rx.Component:
                                 href=ProjectState.load_test_url,
                                 underline="none",
                             ),
-                            rx.tooltip(
+                            rx.link(
                                 rx.button(
                                     "History Runs",
                                     size="2",
                                     variant="soft",
-                                    color_scheme="gray",
-                                    disabled=True,
+                                    color_scheme="green",
                                 ),
-                                content="Coming soon",
+                                href="/analytics?project_iid=" + ProjectState.current_project.iid + "&service_iid=" + ProjectState.current_service.iid,
+                                underline="none",
                             ),
                             align="start",
                             width="100%",

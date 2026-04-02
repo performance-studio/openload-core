@@ -9,6 +9,10 @@ type CreateRunRequest struct {
 	LoadProfile string                   `json:"load_profile"`
 	LoadShape   LoadShapeRequest         `json:"load_shape"`
 	Routes      []RouteDefinitionRequest `json:"routes"`
+	ProjectIID  string                   `json:"project_iid,omitempty"`
+	ServiceIID  string                   `json:"service_iid,omitempty"`
+	ProjectID   *uint                    `json:"-"`
+	ServiceID   *uint                    `json:"-"`
 }
 
 type LoadShapeRequest struct {

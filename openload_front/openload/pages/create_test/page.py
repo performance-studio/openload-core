@@ -75,6 +75,6 @@ def create_test() -> rx.Component:
             align="start",
             width="100%",
             padding="2rem",
-            on_mount=LoadTestState.on_mount_prefill,
+            on_mount=LoadTestState.on_mount_combined,
         )
     )

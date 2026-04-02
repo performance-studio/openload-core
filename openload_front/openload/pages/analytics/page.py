@@ -5,6 +5,107 @@ from ...states import AnalyticsState
 from .common import run_card
 
 
+def sidebar_filters() -> rx.Component:
+    """Sidebar with filters and controls."""
+    return rx.box(
+        rx.vstack(
+            # Search
+            rx.input(
+                placeholder="Search tests...",
+                value=AnalyticsState.search_query,
+                on_change=AnalyticsState.set_search_query,
+                width="100%",
+                size="2",
+            ),
+            rx.divider(),
+            # Project select
+            rx.vstack(
+                rx.text("Project", size="2", weight="bold"),
+                rx.select(
+                    AnalyticsState.projects_list,
+                    value=AnalyticsState.filter_project_iid,
+                    on_change=lambda iid: AnalyticsState.on_filter_project(iid),
+                    placeholder="All projects",
+                    width="100%",
+                    size="2",
+                ),
+                width="100%",
+                spacing="2",
+            ),
+            # Service select (appears when project selected)
+            rx.cond(
+                AnalyticsState.filter_project_iid != "all",
+                rx.vstack(
+                    rx.text("Service", size="2", weight="bold"),
+                    rx.select(
+                        AnalyticsState.services_list,
+                        value=AnalyticsState.filter_service_iid,
+                        on_change=lambda iid: AnalyticsState.on_filter_service(iid),
+                        width="100%",
+                        size="2",
+                    ),
+                    width="100%",
+                    spacing="2",
+                ),
+                rx.box(),
+            ),
+            rx.divider(),
+            # Status select
+            rx.vstack(
+                rx.text("Status", size="2", weight="bold"),
+                rx.select(
+                    ["all", "queued", "running", "completed", "failed"],
+                    value=AnalyticsState.filter_status,
+                    on_change=AnalyticsState.set_filter_status,
+                    width="100%",
+                    size="2",
+                ),
+                width="100%",
+                spacing="2",
+            ),
+            rx.divider(),
+            # Sort by
+            rx.vstack(
+                rx.text("Sort by", size="2", weight="bold"),
+                rx.select(
+                    ["created_at", "name", "status"],
+                    value=AnalyticsState.sort_by,
+                    on_change=AnalyticsState.set_sort_by,
+                    placeholder="Date Created",
+                    width="100%",
+                    size="2",
+                ),
+                width="100%",
+                spacing="2",
+            ),
+            # Order
+            rx.vstack(
+                rx.text("Order", size="2", weight="bold"),
+                rx.select(
+                    ["desc", "asc"],
+                    value=AnalyticsState.sort_order,
+                    on_change=AnalyticsState.set_sort_order,
+                    placeholder="Descending",
+                    width="100%",
+                    size="2",
+                ),
+                width="100%",
+                spacing="2",
+            ),
+            spacing="4",
+            width="100%",
+        ),
+        width="18%",
+        position="sticky",
+        top="0",
+        height="100vh",
+        padding="4",
+        border_right="1px solid",
+        border_color=rx.color("gray", 6),
+        overflow_y="auto",
+    )
+
+
 @rx.page(route="/analytics", title="Analytics")
 def analytics() -> rx.Component:
     return base_page(
@@ -13,27 +114,33 @@ def analytics() -> rx.Component:
                 rx.heading("Analytics", size="7", weight="bold"),
                 rx.text("View and analyze load test results", size="4", color=rx.color("gray", 11)),
                 rx.divider(),
-                rx.input(
-                    placeholder="Search tests...",
-                    value=AnalyticsState.search_query,
-                    on_change=AnalyticsState.set_search_query,
-                    width="100%",
-                    size="3",
-                ),
-                rx.spacer(),
-                rx.vstack(
-                    rx.foreach(
-                        AnalyticsState.filtered_runs_var,
-                        run_card,
-                    ),
-                    width="100%",
-                ),
-                spacing="6",
                 width="100%",
             ),
+            # Split panel: sidebar + cards
+            rx.hstack(
+                sidebar_filters(),
+                # Cards panel
+                rx.box(
+                    rx.vstack(
+                        rx.foreach(
+                            AnalyticsState.filtered_runs_var,
+                            run_card,
+                        ),
+                        width="100%",
+                        spacing="4",
+                    ),
+                    width="100%",
+                    height="calc(100vh - 100px)",
+                    padding="4",
+                    overflow_y="auto",
+                    overflow_x="hidden",
+                ),
+                width="100%",
+                spacing="0",
+            ),
             width="100%",
-            min_height="100vh",
-            spacing="0",
+            min_height="calc(100vh - 100px)",
+            spacing="6",
             on_mount=AnalyticsState.on_mount,
         )
     )

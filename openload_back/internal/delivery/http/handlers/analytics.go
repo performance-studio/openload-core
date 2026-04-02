@@ -2,15 +2,17 @@ package handlers
 
 import (
 	appanalytics "openload-backend/internal/application/analytics"
+	appproj "openload-backend/internal/application/project"
 	"github.com/gofiber/fiber/v3"
 )
 
 type AnalyticsHandler struct {
-	usecase *appanalytics.Usecase
+	usecase        *appanalytics.Usecase
+	projectUsecase *appproj.Usecase
 }
 
-func NewAnalyticsHandler(usecase *appanalytics.Usecase) *AnalyticsHandler {
-	return &AnalyticsHandler{usecase: usecase}
+func NewAnalyticsHandler(usecase *appanalytics.Usecase, projectUsecase *appproj.Usecase) *AnalyticsHandler {
+	return &AnalyticsHandler{usecase: usecase, projectUsecase: projectUsecase}
 }
 
 func (h *AnalyticsHandler) Health(c fiber.Ctx) error {
@@ -59,6 +61,23 @@ func (h *AnalyticsHandler) CreateRun(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(
 			fiber.Map{"detail": "invalid request body"},
 		)
+	}
+
+	// Resolve project and service IDs from IIDs
+	if request.ProjectIID != "" {
+		project, err := h.projectUsecase.GetProject(request.ProjectIID)
+		if err != nil {
+			return WriteError(c, err)
+		}
+		request.ProjectID = &project.ID
+
+		if request.ServiceIID != "" {
+			service, err := h.projectUsecase.GetService(request.ProjectIID, request.ServiceIID)
+			if err != nil {
+				return WriteError(c, err)
+			}
+			request.ServiceID = &service.ID
+		}
 	}
 
 	run, err := h.usecase.CreateRunDraft(request)

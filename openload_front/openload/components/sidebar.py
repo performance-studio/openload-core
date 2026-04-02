@@ -33,7 +33,6 @@ def sidebar_items() -> rx.Component:
         sidebar_item("Projects", "square-library", "/projects"),
         sidebar_item("Analytics", "bar-chart-4", "/analytics"),
         sidebar_item("Create Test", "test_tube_diagonal", "/create-test"),
-        sidebar_item("Runs", "list-checks", "/runs"),
         spacing="1",
         width="100%",
     )

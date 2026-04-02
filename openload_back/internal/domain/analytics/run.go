@@ -28,6 +28,10 @@ type Run struct {
 	MinTime         float64       `json:"min_time"`
 	MaxTime         float64       `json:"max_time"`
 	CreatedAt       time.Time     `json:"-"`
+	ProjectID       *uint         `gorm:"index" json:"-"`
+	ServiceID       *uint         `gorm:"index" json:"-"`
+	ProjectIID      string        `gorm:"-" json:"project_iid,omitempty"`
+	ServiceIID      string        `gorm:"-" json:"service_iid,omitempty"`
 	RequestStats    []RequestStat `json:"request_stats,omitempty"`
 	History         []HistoryData `json:"history,omitempty"`
 	HasReport       bool          `gorm:"-" json:"has_report"`
