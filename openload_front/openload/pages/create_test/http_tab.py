@@ -313,13 +313,6 @@ def contract_and_payload_cards() -> rx.Component:
         rx.card(
             rx.vstack(
                 rx.heading("Execution Contract", size="5"),
-                rx.text(
-                    "This UI is no longer tied to the copied scenario-based Locust "
-                    "inputs. It now captures generic HTTP test intent for a future "
-                    "route-driven executor.",
-                    size="3",
-                    color=rx.color("gray", 11),
-                ),
                 rx.hstack(
                     rx.badge(
                         f"Profile: {LoadTestState.load_profile}",

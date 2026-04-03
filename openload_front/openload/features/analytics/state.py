@@ -136,4 +136,34 @@ class AnalyticsState(rx.State):
         else:  # created_at (use ID as proxy, higher ID = newer)
             result.sort(key=lambda r: r.get("id", 0), reverse=reverse)
 
-        return result
+        # Format numeric values and timestamp for display
+        formatted_result = []
+        for r in result:
+            formatted_run = r.copy()
+            # Format time values to 2 decimal places
+            for key in ["median_time", "avg_time", "min_time", "max_time"]:
+                if key in formatted_run and formatted_run[key] is not None:
+                    try:
+                        value = float(formatted_run[key])
+                        formatted_run[key] = f"{value:.2f}"
+                    except (ValueError, TypeError):
+                        pass
+
+            # Format created_at timestamp
+            if "created_at" in formatted_run and formatted_run[
+                "created_at"
+            ]:
+                try:
+                    from datetime import datetime
+                    dt = datetime.fromisoformat(
+                        formatted_run["created_at"].replace("Z", "+00:00")
+                    )
+                    formatted_run["created_at"] = (
+                        dt.strftime("%H:%M:%S %-d %b %Y").lower()
+                    )
+                except Exception:
+                    pass
+
+            formatted_result.append(formatted_run)
+
+        return formatted_result

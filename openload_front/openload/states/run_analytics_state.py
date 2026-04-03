@@ -125,6 +125,13 @@ class RunAnalyticsState(rx.State):
         return ""
 
     @rx.var
+    def run_name(self) -> str:
+        """Get the test run name from loaded run data."""
+        if self.run_data is not None:
+            return self.run_data.name
+        return ""
+
+    @rx.var
     def total_requests(self) -> int:
         if self.run_data is not None:
             return self.run_data.total_requests
@@ -184,6 +191,43 @@ class RunAnalyticsState(rx.State):
     @rx.var
     def loading(self) -> bool:
         return self._loading
+
+    @rx.var
+    def median_time_formatted(self) -> str:
+        """Return median time formatted to 2 decimal places."""
+        return f"{self.median_time:.2f}"
+
+    @rx.var
+    def avg_time_formatted(self) -> str:
+        """Return average time formatted to 2 decimal places."""
+        return f"{self.avg_time:.2f}"
+
+    @rx.var
+    def min_time_formatted(self) -> str:
+        """Return min time formatted to 2 decimal places."""
+        return f"{self.min_time:.2f}"
+
+    @rx.var
+    def max_time_formatted(self) -> str:
+        """Return max time formatted to 2 decimal places."""
+        return f"{self.max_time:.2f}"
+
+    @rx.var
+    def created_at_formatted(self) -> str:
+        """Return created_at formatted as 'HH:MM:SS DD mon YYYY'."""
+        if (
+            self.run_data is None
+            or not self.run_data.created_at
+        ):
+            return ""
+        try:
+            from datetime import datetime
+            dt = datetime.fromisoformat(
+                self.run_data.created_at.replace("Z", "+00:00")
+            )
+            return dt.strftime("%H:%M:%S %-d %b %Y").lower()
+        except Exception:
+            return self.run_data.created_at
 
     def toggle_series(self, series_name: str) -> None:
         """Toggle visibility of a series in the performance chart."""

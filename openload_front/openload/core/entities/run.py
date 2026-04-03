@@ -8,24 +8,32 @@ class Run:
     """Run entity representing a single load test execution."""
 
     run_id: str
+    name: str
     total_requests: int
     failures: int
     median_time: float
     avg_time: float
     min_time: float
     max_time: float
+    project_iid: str = ""
+    service_iid: str = ""
+    created_at: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> "Run":
         """Create a Run from API response dictionary."""
         return cls(
             run_id=data.get("run_id", ""),
+            name=data.get("name", ""),
             total_requests=int(data.get("total_requests", 0) or 0),
             failures=int(data.get("failures", 0) or 0),
             median_time=float(data.get("median_time", 0) or 0),
             avg_time=float(data.get("avg_time", 0) or 0),
             min_time=float(data.get("min_time", 0) or 0),
             max_time=float(data.get("max_time", 0) or 0),
+            project_iid=data.get("project_iid", ""),
+            service_iid=data.get("service_iid", ""),
+            created_at=data.get("created_at", ""),
         )
 
 

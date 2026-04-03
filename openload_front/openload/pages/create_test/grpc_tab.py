@@ -14,9 +14,7 @@ def grpc_tab() -> rx.Component:
                 align="center",
             ),
             rx.text(
-                "This tab is intentionally non-executable in Phase 1. It is here to "
-                "reserve the user flow and surface the configuration fields that "
-                "Phase 2 will need.",
+                "NOT YET IMPLEMENTED: This tab is a placeholder for gRPC load test configuration.",
                 size="3",
                 color=rx.color("gray", 11),
             ),

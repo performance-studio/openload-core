@@ -21,12 +21,6 @@ def create_test() -> rx.Component:
                                 weight="bold",
                                 align="left",
                             ),
-                            rx.text(
-                                "Phase 1 now captures a generic run definition "
-                                "instead of legacy perf_locust scenario presets.",
-                                size="4",
-                                color=rx.color("gray", 11),
-                            ),
                             spacing="2",
                             align="start",
                         ),

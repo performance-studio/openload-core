@@ -27,7 +27,7 @@ type Run struct {
 	AvgTime         float64       `json:"avg_time"`
 	MinTime         float64       `json:"min_time"`
 	MaxTime         float64       `json:"max_time"`
-	CreatedAt       time.Time     `json:"-"`
+	CreatedAt       time.Time     `json:"created_at"`
 	ProjectID       *uint         `gorm:"index" json:"-"`
 	ServiceID       *uint         `gorm:"index" json:"-"`
 	ProjectIID      string        `gorm:"-" json:"project_iid,omitempty"`

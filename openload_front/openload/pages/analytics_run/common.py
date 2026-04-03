@@ -4,6 +4,7 @@ from ...shared.components.charts import (
     analytics_chart,
     response_time_chart,
 )
+from ...shared.utils.formatting import format_datetime
 from ...states import RunAnalyticsState
 
 
@@ -173,24 +174,105 @@ def run_info_grid() -> rx.Component:
     """General information grid for run analytics."""
     return rx.cond(
         RunAnalyticsState.loaded_run_data,
-        rx.grid(
-            info_stat("Run ID", RunAnalyticsState.run_id),
-            info_stat("Total Requests", RunAnalyticsState.total_requests),
-            info_stat("Failures", RunAnalyticsState.failures),
-            info_stat("Median", RunAnalyticsState.median_time),
-            info_stat("Avg", RunAnalyticsState.avg_time),
-            info_stat("Min", RunAnalyticsState.min_time),
-            info_stat("Max", RunAnalyticsState.max_time),
+        rx.vstack(
+            # Project and Service row
+            rx.hstack(
+                rx.cond(
+                    RunAnalyticsState.run_data.project_iid != "",
+                    rx.vstack(
+                        rx.text(
+                            "Project",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        rx.link(
+                            rx.text(
+                                RunAnalyticsState.run_data.project_iid,
+                                size="4",
+                                weight="bold",
+                                color=rx.color("blue", 11),
+                            ),
+                            href=f"/project/{RunAnalyticsState.run_data.project_iid}",
+                        ),
+                    ),
+                    rx.box(),
+                ),
+                rx.cond(
+                    RunAnalyticsState.run_data.service_iid != "",
+                    rx.vstack(
+                        rx.text(
+                            "Service",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        rx.link(
+                            rx.text(
+                                RunAnalyticsState.run_data.service_iid,
+                                size="4",
+                                weight="bold",
+                                color=rx.color("blue", 11),
+                            ),
+                            href=f"/service/{RunAnalyticsState.run_data.project_iid}/{RunAnalyticsState.run_data.service_iid}",
+                        ),
+                    ),
+                    rx.box(),
+                ),
+                width="100%",
+                spacing="6",
+            ),
+            rx.divider(),
+            # Stats grid
+            rx.grid(
+                info_stat("Test Run Name", RunAnalyticsState.run_name),
+                info_stat(
+                    "Total Requests",
+                    RunAnalyticsState.total_requests,
+                ),
+                info_stat("Failures", RunAnalyticsState.failures),
+                info_stat(
+                    "Median",
+                    RunAnalyticsState.median_time_formatted + "ms",
+                ),
+                info_stat(
+                    "Avg",
+                    RunAnalyticsState.avg_time_formatted + "ms",
+                ),
+                info_stat(
+                    "Min",
+                    RunAnalyticsState.min_time_formatted + "ms",
+                ),
+                info_stat(
+                    "Max",
+                    RunAnalyticsState.max_time_formatted + "ms",
+                ),
+                rx.vstack(
+                    rx.text("Unit", size="2", color=rx.color("gray", 11)),
+                    rx.text(
+                        "ms",
+                        size="4",
+                        weight="bold",
+                        color=rx.color("gray", 11),
+                    ),
+                ),
+                columns="4",
+                spacing="4",
+                width="100%",
+            ),
+            rx.divider(),
+            # Created At timestamp
             rx.vstack(
-                rx.text("Unit", size="2", color=rx.color("gray", 11)),
                 rx.text(
-                    "ms",
-                    size="4",
-                    weight="bold",
+                    "Started At",
+                    size="2",
                     color=rx.color("gray", 11),
                 ),
+                rx.text(
+                    RunAnalyticsState.created_at_formatted,
+                    size="3",
+                    weight="bold",
+                ),
+                width="100%",
             ),
-            columns="4",
             spacing="4",
             width="100%",
         ),
@@ -216,13 +298,29 @@ def request_stats_section() -> rx.Component:
                 RunAnalyticsState.request_stats,
                 lambda stat: rx.grid(
                     rx.text(stat.type, size="3", weight="bold"),
-                    rx.text(stat.name, size="2", color=rx.color("gray", 11)),
+                    rx.text(
+                        stat.name,
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
                     rx.text(f"Requests: {stat.requests}", size="2"),
                     rx.text(f"Failures: {stat.failures}", size="2"),
-                    rx.text(f"Median: {stat.median}ms", size="2"),
-                    rx.text(f"Avg: {stat.avg}ms", size="2"),
-                    rx.text(f"Min: {stat.min}ms", size="2"),
-                    rx.text(f"Max: {stat.max}ms", size="2"),
+                    rx.text(
+                        f"Median: {stat.median:.2f}ms",
+                        size="2",
+                    ),
+                    rx.text(
+                        f"Avg: {stat.avg:.2f}ms",
+                        size="2",
+                    ),
+                    rx.text(
+                        f"Min: {stat.min:.2f}ms",
+                        size="2",
+                    ),
+                    rx.text(
+                        f"Max: {stat.max:.2f}ms",
+                        size="2",
+                    ),
                     columns="4",
                     spacing="2",
                     width="100%",
@@ -323,17 +421,24 @@ def run_analytics_loaded_view() -> rx.Component:
                 ),
                 width="100%",
             ),
-            rx.box(padding_y="0.5rem"),
+            spacing="6",
+            width="100%",
+        ),
+        rx.box(
             rx.link(
                 rx.button("Back to Analytics", size="3"),
                 href="/analytics",
             ),
-            spacing="6",
-            width="100%",
+            position="sticky",
+            bottom="1rem",
+            z_index="40",
+            padding_left="1rem",
+            padding_top="1rem",
         ),
         width="100%",
         min_height="100vh",
         spacing="0",
+        position="relative",
     )
 
 
