@@ -18,6 +18,7 @@ type RouteDefinition struct {
 	HTTPVersion *string
 	Headers     map[string]any
 	QueryParams map[string]any
+	PathParams  map[string]any
 	BodyPayload map[string]any
 	Weight      int
 	SLA         RouteSLA

@@ -62,6 +62,31 @@ func (u *Usecase) GetRun(runID string) (*domanalytics.Run, error) {
 	return run, nil
 }
 
+func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string) ([]domanalytics.Run, error) {
+	// Get all run IDs executed by this scheduled run
+	runIDs, err := u.tsRepo.GetRunsByScheduledRunID(scheduledRunID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Fetch full run data for each run ID
+	runs := make([]domanalytics.Run, 0, len(runIDs))
+	for _, runID := range runIDs {
+		run, err := u.repo.GetRun(runID)
+		if err != nil {
+			continue
+		}
+		hasHistory, err := u.tsRepo.HasHistory(runID)
+		if err == nil {
+			run.HasReport = hasHistory
+		}
+		normalizeRunStatus(run)
+		runs = append(runs, *run)
+	}
+
+	return runs, nil
+}
+
 func (u *Usecase) GetRunHistory(runID string) ([]domanalytics.HistoryData, error) {
 	return u.tsRepo.GetRunHistory(runID)
 }
@@ -74,7 +99,7 @@ func (u *Usecase) CountRuns() (int64, error) {
 	return u.repo.CountRuns()
 }
 
-func (u *Usecase) CreateRunDraft(request CreateRunRequest) (*domanalytics.Run, error) {
+func (u *Usecase) CreateRunDraft(request CreateRunRequest, scheduledRunID *string) (*domanalytics.Run, error) {
 	if err := validateCreateRunRequest(request); err != nil {
 		return nil, err
 	}
@@ -97,6 +122,7 @@ func (u *Usecase) CreateRunDraft(request CreateRunRequest) (*domanalytics.Run, e
 		ConfigJSON:      string(configBytes),
 		ProjectID:       request.ProjectID,
 		ServiceID:       request.ServiceID,
+		ScheduledRunID:  scheduledRunID,
 	}
 
 	if err := u.repo.CreateRun(run); err != nil {
@@ -220,6 +246,7 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 			P75:            percentile(point.ResponseTimesMS, 75),
 			P95:            percentile(point.ResponseTimesMS, 95),
 			P99:            percentile(point.ResponseTimesMS, 99),
+			ScheduledRunID: run.ScheduledRunID,
 		})
 	}
 
@@ -260,6 +287,7 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) domexec.Plan {
 			HTTPVersion: r.HTTPVersion,
 			Headers:     r.Headers,
 			QueryParams: r.QueryParams,
+			PathParams:  r.PathParams,
 			BodyPayload: r.BodyPayload,
 			Weight:      r.Weight,
 			SLA: domexec.RouteSLA{

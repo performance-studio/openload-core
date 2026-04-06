@@ -20,8 +20,19 @@ def format_metric(value: float, decimals: int = 2) -> str:
         return str(value)
 
 
-def run_card(run: rx.Var[dict]) -> rx.Component:
-    """Individual run card for analytics list."""
+def run_card(run: rx.Var[dict], back_url=None) -> rx.Component:
+    """Individual run card for analytics list.
+
+    Args:
+        run: Run data as Reflex Var
+        back_url: Optional back URL (already URL-encoded), can be string or Reflex Var
+    """
+    # Build href with optional back_url parameter (back_url should already be encoded)
+    if back_url is not None:
+        href = f"/analytics/run/?run_id={run['run_id']}&back_url={back_url}"
+    else:
+        href = f"/analytics/run/?run_id={run['run_id']}"
+
     return rx.card(
         rx.link(
             rx.box(
@@ -128,7 +139,7 @@ def run_card(run: rx.Var[dict]) -> rx.Component:
                 ),
                 width="100%",
             ),
-            href=f"/analytics/run/?run_id={run['run_id']}",
+            href=href,
             underline="none",
             _hover={"text_decoration": "none"},
         ),

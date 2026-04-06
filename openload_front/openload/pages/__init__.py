@@ -8,6 +8,7 @@ from .create_test import create_test
 from .not_found_page import not_found
 from .analytics import analytics
 from .analytics_run import run_analytics  # imports from package/module
+from .scheduled_runs import scheduled_runs, scheduled_run_detail
 
 
 __all__ = [
@@ -21,4 +22,6 @@ __all__ = [
     "not_found",
     "analytics",
     "run_analytics",
+    "scheduled_runs",
+    "scheduled_run_detail",
 ]

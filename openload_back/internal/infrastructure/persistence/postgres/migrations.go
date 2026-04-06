@@ -3,6 +3,7 @@ package postgres
 import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domproj "openload-backend/internal/domain/project"
+	domscheduled "openload-backend/internal/domain/scheduled"
 	"gorm.io/gorm"
 )
 
@@ -14,5 +15,6 @@ func Migrate(db *gorm.DB) error {
 		&domproj.Service{},
 		&domanalytics.Run{},
 		&domanalytics.RequestStat{},
+		&domscheduled.ScheduledRun{},
 	)
 }

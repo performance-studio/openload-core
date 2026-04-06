@@ -32,6 +32,7 @@ type Run struct {
 	ServiceID       *uint         `gorm:"index" json:"-"`
 	ProjectIID      string        `gorm:"-" json:"project_iid,omitempty"`
 	ServiceIID      string        `gorm:"-" json:"service_iid,omitempty"`
+	ScheduledRunID  *string       `gorm:"index" json:"scheduled_run_id,omitempty"`
 	RequestStats    []RequestStat `json:"request_stats,omitempty"`
 	History         []HistoryData `json:"history,omitempty"`
 	HasReport       bool          `gorm:"-" json:"has_report"`
@@ -85,6 +86,7 @@ type HistoryData struct {
 	P75            float64 `json:"p75"`
 	P95            float64 `json:"p95"`
 	P99            float64 `json:"p99"`
+	ScheduledRunID *string `json:"scheduled_run_id,omitempty"`
 }
 
 func (HistoryData) TableName() string { return "history_data" }

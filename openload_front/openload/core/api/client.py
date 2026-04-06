@@ -250,3 +250,115 @@ def create_run_safe(payload: dict) -> dict:
         }
     except httpx.HTTPError as exc:
         return {"ok": False, "error": str(exc)}
+
+
+class ScheduledAPIClient:
+    """Client for scheduled runs API."""
+
+    _base_url: str | None = None
+    _client: httpx.Client | None = None
+
+    @classmethod
+    def _get_base_url(cls) -> str:
+        """Get or cache the base URL."""
+        if cls._base_url is None:
+            cls._base_url = os.getenv(
+                "BACKEND_URL",
+                "http://openload-backend:8182",
+            )
+        return cls._base_url
+
+    @classmethod
+    def _get_client(cls) -> httpx.Client:
+        """Get or create shared HTTP client."""
+        if cls._client is None:
+            cls._client = httpx.Client(timeout=30.0)
+        return cls._client
+
+    @classmethod
+    def list_scheduled_runs(cls, **filters) -> list[dict]:
+        """List scheduled runs. Returns empty list on error."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.get(f"{base_url}/api/v1/scheduled-runs", params=filters)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return []
+
+    @classmethod
+    def get_scheduled_run(cls, scheduled_run_id: str) -> dict:
+        """Get a specific scheduled run."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.get(
+                f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}"
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return {}
+
+    @classmethod
+    def create_scheduled_run(cls, payload: dict) -> dict:
+        """Create a new scheduled run."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.post(f"{base_url}/api/v1/scheduled-runs", json=payload)
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            return {
+                "ok": False,
+                "status_code": response.status_code if response else None,
+                "error": response.text if response else str(exc),
+            }
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def delete_scheduled_run(cls, scheduled_run_id: str) -> dict:
+        """Delete a scheduled run."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.delete(
+                f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}"
+            )
+            response.raise_for_status()
+            return {"ok": True}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def toggle_scheduled_run(cls, scheduled_run_id: str, is_active: bool) -> dict:
+        """Toggle a scheduled run's active status."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.put(
+                f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}/toggle",
+                json={"is_active": is_active},
+            )
+            response.raise_for_status()
+            return {"ok": True}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def get_scheduled_run_executions(cls, scheduled_run_id: str) -> list[dict]:
+        """Get all runs executed by a scheduled run."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.get(
+                f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}/executions"
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return []

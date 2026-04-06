@@ -16,6 +16,7 @@ func NewHistoryRepository(db *gorm.DB) *HistoryRepository {
 // historyRow represents the ClickHouse table schema
 type historyRow struct {
 	RunID          string  `gorm:"column:run_id" json:"run_id"`
+	ScheduledRunID *string `gorm:"column:scheduled_run_id" json:"scheduled_run_id"`
 	Timestamp      int32   `gorm:"column:timestamp" json:"timestamp"`
 	UserCount      int32   `gorm:"column:user_count" json:"user_count"`
 	ReqPerSec      float64 `gorm:"column:req_per_sec" json:"req_per_sec"`
@@ -69,6 +70,19 @@ func (r *HistoryRepository) HasHistory(runID string) (bool, error) {
 	return count > 0, nil
 }
 
+// GetRunsByScheduledRunID retrieves all distinct runs executed by a scheduled run
+func (r *HistoryRepository) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+	var runIDs []string
+	if err := r.db.Model(&historyRow{}).
+		Where("scheduled_run_id = ?", scheduledRunID).
+		Distinct("run_id").
+		Order("run_id desc").
+		Pluck("run_id", &runIDs).Error; err != nil {
+		return nil, err
+	}
+	return runIDs, nil
+}
+
 func (r *HistoryRepository) CreateHistory(runID string, history []domanalytics.HistoryData) error {
 	if len(history) == 0 {
 		return nil
@@ -78,6 +92,7 @@ func (r *HistoryRepository) CreateHistory(runID string, history []domanalytics.H
 	for i, h := range history {
 		rows[i] = historyRow{
 			RunID:          runID,
+			ScheduledRunID: h.ScheduledRunID,
 			Timestamp:      int32(h.Timestamp),
 			UserCount:      int32(h.UserCount),
 			ReqPerSec:      h.ReqPerSec,
@@ -97,9 +112,20 @@ func (r *HistoryRepository) CreateHistory(runID string, history []domanalytics.H
 }
 
 func Migrate(db *gorm.DB) error {
+	// Try to add the scheduled_run_id column if it doesn't exist
+	// ClickHouse doesn't support standard ALTER TABLE, so we use a migration pattern
+	alterSQL := `
+	ALTER TABLE history_data ADD COLUMN IF NOT EXISTS scheduled_run_id Nullable(String)
+	`
+
+	// Attempt to add the column (will silently fail if table doesn't exist yet)
+	_ = db.Exec(alterSQL).Error
+
+	// Create table with all columns if it doesn't exist
 	sql := `
 	CREATE TABLE IF NOT EXISTS history_data (
 		run_id          String,
+		scheduled_run_id Nullable(String),
 		timestamp       UInt32,
 		user_count      Int32,
 		req_per_sec     Float64,

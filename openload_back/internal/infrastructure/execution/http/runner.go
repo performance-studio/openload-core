@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -353,14 +354,27 @@ func buildRouteURL(targetURL string, route domexec.RouteDefinition) (string, err
 		return "", err
 	}
 
-	parsedURL.Path = strings.TrimRight(parsedURL.Path, "/") + route.Path
+	// Substitute path parameters: keys are like "{id}" or "id", values replace {key} in path.
+	resolvedPath := route.Path
+	for key, val := range route.PathParams {
+		placeholder := key
+		// Support both "{id}" and bare "id" as the map key.
+		if !strings.HasPrefix(placeholder, "{") {
+			placeholder = "{" + placeholder + "}"
+		}
+		stableKey := route.Method + " " + route.Path + "|path|" + key
+		resolvedPath = strings.ReplaceAll(resolvedPath, placeholder, resolveParamValue(val, stableKey))
+	}
+
+	parsedURL.Path = strings.TrimRight(parsedURL.Path, "/") + resolvedPath
 	if route.Scheme != nil && strings.TrimSpace(*route.Scheme) != "" {
 		parsedURL.Scheme = strings.TrimSpace(*route.Scheme)
 	}
 
 	queryValues := parsedURL.Query()
 	for key, value := range route.QueryParams {
-		queryValues.Set(key, fmt.Sprint(value))
+		stableKey := route.Method + " " + route.Path + "|query|" + key
+		queryValues.Set(key, resolveParamValue(value, stableKey))
 	}
 	parsedURL.RawQuery = queryValues.Encode()
 	return parsedURL.String(), nil
@@ -444,6 +458,82 @@ func percentile(values []float64, percent float64) float64 {
 		position = len(sorted) - 1
 	}
 	return sorted[position]
+}
+
+// autoDetectType parses a string value and returns the most specific Go type:
+// boolean → bool, integer → int64, float → float64, otherwise the original string.
+func autoDetectType(s string) any {
+	t := strings.TrimSpace(s)
+	// Boolean
+	switch strings.ToLower(t) {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	// Integer (no decimal point, no exponent-only notation)
+	if !strings.ContainsAny(t, ".eE") {
+		if n, err := strconv.ParseInt(t, 10, 64); err == nil {
+			return n
+		}
+	}
+	// Float
+	if f, err := strconv.ParseFloat(t, 64); err == nil {
+		return f
+	}
+	return s
+}
+
+// resolveParamValue extracts a typed value from a param.
+// The frontend sends either a plain string or a structured map:
+//
+//	{"values": ["1","2","3"], "strategy": "round-robin"}
+//
+// stableKey must uniquely identify the param across requests (e.g. "GET /pet/{id}|path|{id}")
+// so that the round-robin counter persists correctly across goroutine invocations.
+// The returned string is used for URL substitution; type detection happens at JSON body level.
+var roundRobinCounters sync.Map // stableKey → *atomic.Int64
+
+func resolveParamValue(val any, stableKey string) string {
+	m, ok := val.(map[string]any)
+	if !ok {
+		// Plain value — auto-detect type then convert to string for URL use
+		return fmt.Sprint(autoDetectType(fmt.Sprint(val)))
+	}
+
+	rawValues, hasValues := m["values"]
+	if !hasValues {
+		return fmt.Sprint(val)
+	}
+
+	var values []string
+	switch v := rawValues.(type) {
+	case []any:
+		for _, item := range v {
+			values = append(values, fmt.Sprint(item))
+		}
+	case []string:
+		values = v
+	}
+	if len(values) == 0 {
+		return ""
+	}
+	if len(values) == 1 {
+		return values[0]
+	}
+
+	strategy, _ := m["strategy"].(string)
+	switch strategy {
+	case "random":
+		return values[rand.Intn(len(values))]
+	case "round-robin":
+		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
+		counter := actual.(*atomic.Int64)
+		idx := int(counter.Add(1)-1) % len(values)
+		return values[idx]
+	default: // "single" or anything else
+		return values[0]
+	}
 }
 
 func routeKey(route domexec.RouteDefinition) string {

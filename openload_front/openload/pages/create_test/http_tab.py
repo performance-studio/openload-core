@@ -1,7 +1,7 @@
 import reflex as rx
 
 from ...states import LoadTestState
-from .common import top_field, key_value_editor
+from .common import top_field, key_value_editor, body_payload_editor, import_dialog
 
 
 def route_change(index: int, field: str):
@@ -37,6 +37,13 @@ def route_row(route: rx.Var[dict], index: int) -> rx.Component:
                     size="3",
                     on_change=route_change(index, "path"),
                 ),
+            ),
+            key_value_editor(
+                index,
+                "path_params",
+                "Path Parameters",
+                "Test values for path parameters like {petId}.",
+                route.path_params,
             ),
             rx.grid(
                 top_field(
@@ -125,13 +132,9 @@ def route_row(route: rx.Var[dict], index: int) -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-            key_value_editor(
-                index,
-                "body_payload_fields",
-                "Body Payload",
-                "Optional body fields for POST, PUT, or PATCH requests.",
-                route.body_payload_fields,
-            ),
+            body_payload_editor(index, route.body_payload),
+            rx.divider(),
+            import_dialog(index),
             spacing="4",
             width="100%",
         ),
@@ -367,6 +370,64 @@ def contract_and_payload_cards() -> rx.Component:
     )
 
 
+def run_type_card() -> rx.Component:
+    """Card for selecting run type (single or scheduled)."""
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.vstack(
+                    rx.heading("Run Type", size="5"),
+                    rx.text(
+                        "Choose between a single run now or a scheduled recurring run.",
+                        size="3",
+                        color=rx.color("gray", 11),
+                    ),
+                    spacing="1",
+                    align="start",
+                ),
+                rx.spacer(),
+                width="100%",
+                align="center",
+            ),
+            rx.divider(),
+            rx.grid(
+                top_field(
+                    "Execution Type",
+                    "Single: Run once immediately. Scheduled: Run on a cron schedule.",
+                    rx.select(
+                        ["single", "scheduled"],
+                        value=LoadTestState.run_type,
+                        on_change=LoadTestState.set_run_type,
+                    ),
+                ),
+                rx.cond(
+                    LoadTestState.run_type == "scheduled",
+                    top_field(
+                        "Cron Expression",
+                        "Standard cron syntax (5 fields: minute hour day month weekday). See https://docs.gitlab.com/topics/cron/",
+                        rx.input(
+                            value=LoadTestState.cron_expression,
+                            placeholder="0 0 * * * (daily at midnight)",
+                            on_change=LoadTestState.set_cron_expression,
+                            border_color=rx.cond(
+                                LoadTestState.cron_valid,
+                                rx.color("gray", 7),
+                                rx.color("red", 7),
+                            ),
+                        ),
+                    ),
+                ),
+                columns="2",
+                spacing="4",
+                width="100%",
+            ),
+            spacing="4",
+            width="100%",
+        ),
+        width="100%",
+    )
+
+
 def submission_card() -> rx.Component:
     return rx.card(
         rx.vstack(
@@ -427,6 +488,7 @@ def http_tab() -> rx.Component:
         http_config_card(),
         routes_card(),
         contract_and_payload_cards(),
+        run_type_card(),
         submission_card(),
         spacing="4",
         width="100%",

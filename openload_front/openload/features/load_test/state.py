@@ -47,11 +47,21 @@ LOAD_PROFILE_OPTIONS = [*LOAD_PROFILE_DEFAULTS.keys(), "custom"]
 HTTP_METHOD_OPTIONS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 PROTOCOL_OPTIONS = ["inherit", "http", "https"]
 HTTP_VERSION_OPTIONS = ["inherit", "1.1", "2"]
+BODY_CONTENT_TYPE_OPTIONS = ["none", "json", "text", "form-data", "urlencoded", "raw"]
 
 
 class KeyValueItem(BaseModel):
     key: str = ""
     value: str = ""
+    # Multi-value support for rotating/random parameter values
+    values: list[str] = Field(default_factory=list)  # Multiple values for rotation
+    strategy: str = "single"  # "single" | "round-robin" | "random"
+
+
+class BodyPayloadConfig(BaseModel):
+    content_type: str = "none"  # "none" | "json" | "text" | "form-data" | "urlencoded" | "raw"
+    text_body: str = ""  # for json, text, raw modes
+    fields: list[KeyValueItem] = Field(default_factory=list)  # for form-data, urlencoded modes
 
 
 class HTTPRouteConfig(BaseModel):
@@ -61,7 +71,8 @@ class HTTPRouteConfig(BaseModel):
     http_version: str = "inherit"
     headers: list[KeyValueItem] = Field(default_factory=list)
     query_params: list[KeyValueItem] = Field(default_factory=list)
-    body_payload_fields: list[KeyValueItem] = Field(default_factory=list)
+    path_params: list[KeyValueItem] = Field(default_factory=list)
+    body_payload: BodyPayloadConfig = Field(default_factory=BodyPayloadConfig)
     weight: str = "100"
     expected_status_code: str = "200"
     p95_latency_ms: str = "199"
@@ -72,11 +83,7 @@ def default_kv_item() -> KeyValueItem:
 
 
 def default_route() -> HTTPRouteConfig:
-    return HTTPRouteConfig(
-        headers=[],
-        query_params=[],
-        body_payload_fields=[],
-    )
+    return HTTPRouteConfig()
 
 
 class LoadTestState(rx.State):
@@ -102,6 +109,21 @@ class LoadTestState(rx.State):
     services_list: list[str] = []
     selected_service_iid: str = ""
     show_no_services_toast: bool = False
+
+    # Import dialog state (for headers/query params)
+    # -1 means closed; any other value is the route index whose dialog is open
+    import_dialog_for_route: int = -1
+    import_route_index: int = 0
+    import_collection: str = "path_params"  # "path_params" | "query_params" | "headers"
+    import_key: str = ""
+    import_strategy: str = "round-robin"
+    import_mode: str = "single"  # "single" | "multi"
+    import_text: str = ""
+
+    # Scheduled run settings
+    run_type: str = "single"  # "single" or "scheduled"
+    cron_expression: str = ""
+    cron_valid: bool = True
 
     def set_active_tab(self, value: str) -> None:
         self.active_tab = value
@@ -232,6 +254,157 @@ class LoadTestState(rx.State):
         )
         self.http_routes = routes
 
+    def set_body_content_type(self, route_index: int, value: str) -> None:
+        """Set body payload content type."""
+        routes = deepcopy(self.http_routes)
+        routes[route_index].body_payload.content_type = value
+        self.http_routes = routes
+
+    def set_body_text(self, route_index: int, value: str) -> None:
+        """Set body text for text-based payloads."""
+        routes = deepcopy(self.http_routes)
+        routes[route_index].body_payload.text_body = value
+        self.http_routes = routes
+
+    def add_body_field(self, route_index: int) -> None:
+        """Add a key-value field to body payload."""
+        routes = deepcopy(self.http_routes)
+        routes[route_index].body_payload.fields.append(default_kv_item())
+        self.http_routes = routes
+
+    def remove_body_field(self, route_index: int, field_index: int) -> None:
+        """Remove a key-value field from body payload."""
+        routes = deepcopy(self.http_routes)
+        if routes[route_index].body_payload.fields:
+            routes[route_index].body_payload.fields.pop(field_index)
+        self.http_routes = routes
+
+    def update_body_field(
+        self,
+        route_index: int,
+        field_index: int,
+        field_name: str,
+        value: str,
+    ) -> None:
+        """Update a key-value field in body payload."""
+        routes = deepcopy(self.http_routes)
+        setattr(
+            routes[route_index].body_payload.fields[field_index],
+            field_name,
+            value,
+        )
+        self.http_routes = routes
+
+    def open_import_dialog(self, route_index: int, collection: str) -> None:
+        """Open import dialog for a route."""
+        self.import_dialog_for_route = route_index
+        self.import_route_index = route_index
+        self.import_collection = collection
+        self.import_key = ""
+        self.import_strategy = "round-robin"
+        self.import_mode = "single"
+        self.import_text = ""
+
+    def close_import_dialog(self) -> None:
+        """Close import dialog."""
+        self.import_dialog_for_route = -1
+        self.import_text = ""
+
+    def set_import_key(self, value: str) -> None:
+        """Set import key."""
+        self.import_key = value
+
+    def set_import_strategy(self, value: str) -> None:
+        """Set import strategy."""
+        self.import_strategy = value
+
+    def set_import_text(self, value: str) -> None:
+        """Set import text."""
+        self.import_text = value
+
+    def set_import_collection(self, collection: str) -> None:
+        """Set import target collection (path_params, query_params, or headers)."""
+        self.import_collection = collection
+
+    def set_import_mode(self, mode: str) -> None:
+        self.import_mode = mode
+
+    def set_run_type(self, value: str) -> None:
+        """Set run type (single or scheduled)."""
+        self.run_type = value
+
+    def set_cron_expression(self, value: str) -> None:
+        """Set cron expression."""
+        self.cron_expression = value
+        # Basic cron validation: should have 5 fields separated by spaces
+        fields = value.strip().split()
+        self.cron_valid = len(fields) == 5 or value == ""
+
+    def submit_import_items(self) -> None:
+        """Import items from text and add to route."""
+        if not self.import_text.strip():
+            return
+
+        # Guard: ensure collection is set and route index is valid
+        if not self.import_collection or self.import_route_index < 0 or self.import_route_index >= len(self.http_routes):
+            return
+
+        routes = deepcopy(self.http_routes)
+
+        # Handle body_fields specially (nested under body_payload)
+        if self.import_collection == "body_fields":
+            items = routes[self.import_route_index].body_payload.fields
+        else:
+            items = getattr(routes[self.import_route_index], self.import_collection, [])
+
+        if self.import_mode == "multi":
+            # Multi mode: each line is key=value, adds one item per line
+            for line in self.import_text.splitlines():
+                line = line.strip()
+                if not line or "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                key = key.strip()
+                val = val.strip()
+                if not key:
+                    continue
+                new_item = KeyValueItem(
+                    key=key,
+                    value=val,
+                    values=[val],
+                    strategy="single",
+                )
+                existing_idx = next(
+                    (i for i, item in enumerate(items) if item.key == key), None
+                )
+                if existing_idx is not None:
+                    items[existing_idx] = new_item
+                else:
+                    items.append(new_item)
+        else:
+            # Single mode: one key, multiple values for rotation
+            if not self.import_key.strip():
+                return
+            lines = [l.strip() for l in self.import_text.splitlines() if l.strip()]
+            if not lines:
+                return
+            new_item = KeyValueItem(
+                key=self.import_key,
+                value=lines[0],
+                values=lines,
+                strategy=self.import_strategy,
+            )
+            existing_idx = next(
+                (i for i, item in enumerate(items) if item.key == self.import_key), None
+            )
+            if existing_idx is not None:
+                items[existing_idx] = new_item
+            else:
+                items.append(new_item)
+
+        self.http_routes = routes
+        self.close_import_dialog()
+
     def reset_http_form(self) -> None:
         self.test_name = ""
         self.target_url = ""
@@ -242,40 +415,67 @@ class LoadTestState(rx.State):
         self.last_response = ""
 
     def submit_http_test(self) -> None:
+        """Submit HTTP test (single or scheduled)."""
         self.is_submitting = True
         self.submission_error = False
         self.submission_message = ""
         self.last_response = ""
 
-        response = create_run_safe(self.http_payload)
-        self.is_submitting = False
+        # Validate cron expression if scheduled
+        if self.run_type == "scheduled":
+            if not self.cron_expression.strip():
+                self.submission_error = True
+                self.submission_message = "Cron expression is required for scheduled runs."
+                self.is_submitting = False
+                return
+            if not self.cron_valid:
+                self.submission_error = True
+                self.submission_message = "Cron expression is invalid. Use 5 space-separated fields."
+                self.is_submitting = False
+                return
 
-        if response.get("ok"):
-            data = response.get("data", {})
-            run_id = data.get("run_id")
-            if run_id:
+        # Create payload with run type
+        payload = deepcopy(self.http_payload)
+        payload["run_type"] = self.run_type
+        if self.run_type == "scheduled":
+            payload["cron_expression"] = self.cron_expression
+
+        # Choose endpoint based on run type
+        if self.run_type == "scheduled":
+            response = self._create_scheduled_run(payload)
+            scheduled_run_id = response.get("data", {}).get("scheduled_run_id")
+            if response.get("ok") and scheduled_run_id:
+                self.submission_message = f"Scheduled run created: {scheduled_run_id}"
+            else:
+                error = response.get("error", "Unknown error")
+                if "already exists" in error:
+                    self.submission_message = "A scheduled run already exists for this service with this cron expression."
+                else:
+                    self.submission_message = f"Scheduled run creation failed: {error}"
+        else:
+            response = create_run_safe(payload)
+            run_id = response.get("data", {}).get("run_id")
+            if response.get("ok") and run_id:
                 self.submission_message = f"Run request created for {run_id}."
             else:
-                self.submission_message = "Run request submitted successfully."
-            self.last_response = json.dumps(data, indent=2, ensure_ascii=True)
-            return
+                error = response.get("error", "Unknown error")
+                self.submission_message = f"Run request failed: {error}"
 
-        self.submission_error = True
-        status_code = response.get("status_code")
-        if status_code in {404, 405}:
-            self.submission_message = (
-                "The frontend payload is ready, but POST /api/v1/runs "
-                "is not implemented on the backend yet."
-            )
-        else:
-            error = response.get("error", "Unknown error")
-            self.submission_message = f"Run request failed: {error}"
-
+        self.is_submitting = False
+        self.submission_error = not response.get("ok")
         self.last_response = json.dumps(
-            self.http_payload,
+            response.get("data", {}),
             indent=2,
             ensure_ascii=True,
         )
+
+    def _create_scheduled_run(self, payload: dict) -> dict:
+        """Create a scheduled run via API."""
+        from ...core.api import ScheduledAPIClient
+        try:
+            return ScheduledAPIClient.create_scheduled_run(payload)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def on_mount_prefill(self) -> None:
         """Prefill form from URL query parameters when page mounts."""
@@ -288,11 +488,17 @@ class LoadTestState(rx.State):
             # Extract single-value parameters
             target_url = params.get("target_url", [None])[0]
             tab = params.get("tab", [None])[0]
+            project_iid = params.get("project_iid", [None])[0]
+            service_iid = params.get("service_iid", [None])[0]
 
             if target_url:
                 self.target_url = target_url
             if tab and tab in ("http", "grpc"):
                 self.active_tab = tab
+            if project_iid:
+                self.on_select_project(project_iid)
+            if service_iid:
+                self.selected_service_iid = service_iid
         except Exception:
             # If anything fails, just skip prefilling
             pass
@@ -316,10 +522,39 @@ class LoadTestState(rx.State):
             if not key:
                 continue
 
-            parsed_value = self._parse_value(item.value)
-            payload[key] = "" if parsed_value is None else parsed_value
+            # Multi-value items: send structured format; Go backend auto-detects types
+            if item.values and len(item.values) > 1:
+                payload[key] = {
+                    "values": item.values,
+                    "strategy": item.strategy,
+                }
+            else:
+                # Single value — Go auto-detects type from string
+                payload[key] = item.values[0] if item.values else item.value
 
         return payload
+
+    def _build_body_payload_for_request(self, body_config: BodyPayloadConfig) -> dict:
+        """Build body payload dict for API request based on content type."""
+        if body_config.content_type == "none":
+            return {}
+
+        if body_config.content_type in ("json", "text", "raw"):
+            # Text-based payloads
+            return {
+                "content_type": body_config.content_type,
+                "text_body": body_config.text_body,
+            }
+
+        if body_config.content_type in ("form-data", "urlencoded"):
+            # Key-value fields
+            return {
+                "content_type": body_config.content_type,
+                "fields": self._items_to_dict(body_config.fields),
+            }
+
+        # Default: return empty
+        return {}
 
     @rx.var
     def load_profile_options(self) -> list[str]:
@@ -357,9 +592,8 @@ class LoadTestState(rx.State):
                     ),
                     "headers": self._items_to_dict(route.headers),
                     "query_params": self._items_to_dict(route.query_params),
-                    "body_payload": self._items_to_dict(
-                        route.body_payload_fields
-                    ),
+                    "path_params": self._items_to_dict(route.path_params),
+                    "body_payload": self._build_body_payload_for_request(route.body_payload),
                     "weight": int(route.weight or "0"),
                     "success_criteria": {
                         "expected_status_code": int(

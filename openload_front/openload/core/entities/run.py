@@ -18,6 +18,7 @@ class Run:
     project_iid: str = ""
     service_iid: str = ""
     created_at: str = ""
+    scheduled_run_id: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> "Run":
@@ -34,6 +35,7 @@ class Run:
             project_iid=data.get("project_iid", ""),
             service_iid=data.get("service_iid", ""),
             created_at=data.get("created_at", ""),
+            scheduled_run_id=data.get("scheduled_run_id", ""),
         )
 
 

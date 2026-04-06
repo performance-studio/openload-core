@@ -29,6 +29,7 @@ class RunAnalyticsState(rx.State):
     chart_type: str = "basis"
     response_time_chart_type: str = "basis"
     selected_route: str = ""
+    back_url: str = "/analytics"  # Default back URL is analytics page
 
     @rx.var
     def query_run_id(self) -> str | None:
@@ -287,7 +288,26 @@ class RunAnalyticsState(rx.State):
             for d in self.analytics_chart_data
         ]
 
+    def _extract_back_url(self) -> str:
+        """Extract back_url from URL query params, default to /analytics."""
+        try:
+            url = getattr(self.router, "url", None)
+            if url and isinstance(url, str) and "back_url=" in url:
+                qs = url.split("?", 1)[1] if "?" in url else ""
+                for part in qs.split("&"):
+                    if part.startswith("back_url="):
+                        # URL decode the back_url (reverse of custom encoding)
+                        encoded = part.split("=", 1)[1]
+                        decoded = encoded.replace('%3F', '?').replace('%26', '&').replace('%2F', '/').replace('%3D', '=')
+                        return decoded
+        except Exception:
+            pass
+        return "/analytics"
+
     def on_mount(self):
+        # Extract back_url from params
+        self.back_url = self._extract_back_url()
+
         run_id = self.query_run_id
         if run_id:
             self.load_run_data(run_id)

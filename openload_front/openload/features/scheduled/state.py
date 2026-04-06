@@ -1,0 +1,339 @@
+"""State for scheduled runs management."""
+
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+
+import reflex as rx
+from pydantic import BaseModel, Field
+
+
+class ScheduledRunData(BaseModel):
+    """Scheduled run data model."""
+
+    id: int = 0
+    scheduled_run_id: str = ""
+    name: str = ""
+    kind: str = ""
+    target_url: str = ""
+    load_profile: str = ""
+    workers: int = 0
+    ramp_up_seconds: int = 0
+    duration_seconds: int = 0
+    cron_expression: str = ""
+    is_active: bool = True
+    project_iid: str = ""
+    service_iid: str = ""
+    last_run_at: str = ""
+    next_run_at: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class ScheduledRunsState(rx.State):
+    """State for scheduled runs feature."""
+
+    # List of scheduled runs
+    scheduled_runs: list[ScheduledRunData] = []
+    current_scheduled_run: ScheduledRunData = ScheduledRunData()
+
+    # Filters
+    search_query: str = ""
+    filter_project_iid: str = "all"
+    filter_service_iid: str = "all"
+    filter_active: str = "all"  # "all" | "active" | "inactive"
+    sort_by: str = "created_at"
+    sort_order: str = "desc"
+
+    # Filter options (dropdowns)
+    projects_list: list[str] = ["all"]
+    services_list: list[str] = ["all"]
+
+    # Related runs (for detail page)
+    related_runs: list[dict] = []
+    execution_sort_by: str = "created_at"  # Field to sort by
+    execution_sort_order: str = "desc"  # "asc" or "desc"
+
+    # UI state
+    is_loading: bool = False
+    error_message: str = ""
+    deletion_in_progress: bool = False
+    is_deleted: bool = False
+
+    def set_search_query(self, value: str) -> None:
+        """Set search query."""
+        self.search_query = value
+
+    def set_filter_project_iid(self, value: str) -> None:
+        """Set project filter."""
+        self.filter_project_iid = value
+        self.filter_service_iid = ""  # Reset service filter
+
+    def set_filter_service_iid(self, value: str) -> None:
+        """Set service filter."""
+        self.filter_service_iid = value
+
+    def set_filter_active(self, value: str) -> None:
+        """Set active filter."""
+        self.filter_active = value
+
+    def set_sort_by(self, value: str) -> None:
+        """Set sort field."""
+        self.sort_by = value
+
+    def set_sort_order(self, value: str) -> None:
+        """Set sort order."""
+        self.sort_order = value
+
+    def load_scheduled_runs(self) -> None:
+        """Load scheduled runs from API."""
+        from ...core.api import ScheduledAPIClient
+
+        self.is_loading = True
+        self.error_message = ""
+
+        try:
+            params = {}
+            # Only send project filter if not "all"
+            if self.filter_project_iid and self.filter_project_iid != "all":
+                params["project_iid"] = self.filter_project_iid
+            # Only send service filter if not "all"
+            if self.filter_service_iid and self.filter_service_iid != "all":
+                params["service_iid"] = self.filter_service_iid
+            if self.filter_active != "all":
+                params["is_active"] = self.filter_active == "active"
+
+            runs = ScheduledAPIClient.list_scheduled_runs(**params)
+            self.scheduled_runs = [ScheduledRunData(**r) for r in runs]
+        except Exception as e:
+            self.error_message = str(e)
+            self.scheduled_runs = []
+        finally:
+            self.is_loading = False
+
+    def load_scheduled_run_detail(self, scheduled_run_id: str) -> None:
+        """Load detail for a specific scheduled run."""
+        from ...core.api import ScheduledAPIClient
+
+        self.is_loading = True
+        self.error_message = ""
+
+        try:
+            run_data = ScheduledAPIClient.get_scheduled_run(scheduled_run_id)
+            self.current_scheduled_run = ScheduledRunData(**run_data)
+            # Load related runs (executions) for this scheduled run
+            self.load_scheduled_run_executions(scheduled_run_id)
+        except Exception as e:
+            self.error_message = str(e)
+            self.current_scheduled_run = ScheduledRunData()
+        finally:
+            self.is_loading = False
+
+    def load_scheduled_run_executions(self, scheduled_run_id: str) -> None:
+        """Load execution history for a scheduled run."""
+        from ...core.api import ScheduledAPIClient
+
+        try:
+            runs = ScheduledAPIClient.get_scheduled_run_executions(scheduled_run_id)
+            # Convert run dicts to proper format
+            self.related_runs = runs if isinstance(runs, list) else []
+        except Exception as e:
+            self.error_message = str(e)
+            self.related_runs = []
+
+    def toggle_scheduled_run(self, scheduled_run_id: str, is_active: bool) -> None:
+        """Toggle active status of a scheduled run."""
+        from ...core.api import ScheduledAPIClient
+
+        try:
+            response = ScheduledAPIClient.toggle_scheduled_run(scheduled_run_id, is_active)
+            # Only update local state if API call succeeded
+            if response.get("ok"):
+                for run in self.scheduled_runs:
+                    if run.scheduled_run_id == scheduled_run_id:
+                        run.is_active = is_active
+                        break
+            else:
+                self.error_message = response.get("error", "Failed to toggle scheduled run")
+        except Exception as e:
+            self.error_message = str(e)
+
+    def delete_scheduled_run(self, scheduled_run_id: str) -> None:
+        """Delete a scheduled run."""
+        from ...core.api import ScheduledAPIClient
+
+        try:
+            response = ScheduledAPIClient.delete_scheduled_run(scheduled_run_id)
+            # Only update local state if API call succeeded
+            if response.get("ok"):
+                self.scheduled_runs = [
+                    r for r in self.scheduled_runs if r.scheduled_run_id != scheduled_run_id
+                ]
+            else:
+                self.error_message = response.get("error", "Failed to delete scheduled run")
+        except Exception as e:
+            self.error_message = str(e)
+
+    def toggle_current_scheduled_run(self) -> None:
+        """Toggle the current scheduled run (enable/disable)."""
+        if self.current_scheduled_run.scheduled_run_id:
+            new_state = not self.current_scheduled_run.is_active
+            from ...core.api import ScheduledAPIClient
+            try:
+                response = ScheduledAPIClient.toggle_scheduled_run(
+                    self.current_scheduled_run.scheduled_run_id, new_state
+                )
+                # Only update UI if API call succeeded
+                if response.get("ok"):
+                    self.current_scheduled_run.is_active = new_state
+                else:
+                    self.error_message = response.get("error", "Failed to toggle scheduled run")
+            except Exception as e:
+                self.error_message = str(e)
+
+    def delete_current_scheduled_run(self) -> None:
+        """Delete the current scheduled run and redirect on success."""
+        if self.current_scheduled_run.scheduled_run_id:
+            self.deletion_in_progress = True
+            sched_id = self.current_scheduled_run.scheduled_run_id
+            from ...core.api import ScheduledAPIClient
+            try:
+                response = ScheduledAPIClient.delete_scheduled_run(sched_id)
+                # Only trigger redirect and clear state if deletion succeeded
+                if response.get("ok"):
+                    # Remove from the list too
+                    self.scheduled_runs = [
+                        r for r in self.scheduled_runs if r.scheduled_run_id != sched_id
+                    ]
+                    self.current_scheduled_run = ScheduledRunData()
+                    self.is_deleted = True
+                else:
+                    self.error_message = response.get("error", "Failed to delete scheduled run")
+            except Exception as e:
+                self.error_message = str(e)
+            finally:
+                self.deletion_in_progress = False
+
+    @rx.var
+    def _scheduled_run_id_from_params(self) -> str:
+        """Extract scheduled run ID from query parameters."""
+        try:
+            from urllib.parse import urlparse, parse_qs
+            url_str = str(self.router.url)
+            parsed = urlparse(url_str)
+            params = parse_qs(parsed.query)
+            return params.get("sched_id", [""])[0]
+        except Exception:
+            return ""
+
+    def on_mount_list(self) -> None:
+        """On mount for scheduled runs list page."""
+        self._load_projects()
+        self.load_scheduled_runs()
+
+    def _load_projects(self) -> None:
+        """Load projects list for filter dropdown."""
+        from ...core.api import ProjectAPIClient
+        try:
+            projects = ProjectAPIClient.list_projects()
+            self.projects_list = ["all"] + [p.get("iid", "") for p in projects if p.get("iid")]
+        except Exception:
+            self.projects_list = ["all"]
+
+    def on_filter_project(self, iid: str) -> None:
+        """When project filter changes, load its services."""
+        # Keep "all" as "all" for consistency
+        self.filter_project_iid = iid
+        # Reset service filter when project changes
+        self.filter_service_iid = "all"
+
+        # Load services for the selected project
+        if iid == "all":
+            # Show "all" when no project is selected
+            self.services_list = ["all"]
+        else:
+            # Load services for the specific project
+            from ...core.api import ProjectAPIClient
+            try:
+                project = ProjectAPIClient.get_project(iid)
+                services = project.get("services", [])
+                self.services_list = ["all"] + [s.get("iid", "") for s in services if s.get("iid")]
+            except Exception:
+                self.services_list = ["all"]
+
+        self.load_scheduled_runs()
+
+    def on_filter_service(self, iid: str) -> None:
+        """When service filter changes, reload."""
+        # Keep "all" as "all" for consistency
+        self.filter_service_iid = iid
+        self.load_scheduled_runs()
+
+    def set_execution_sort_by(self, field: str) -> None:
+        """Set execution history sort field."""
+        self.execution_sort_by = field
+
+    def set_execution_sort_order(self, order: str) -> None:
+        """Set execution history sort order."""
+        self.execution_sort_order = order
+
+    @rx.var
+    def detail_page_back_url_encoded(self) -> str:
+        """Returns the URL-encoded back URL pointing to this scheduled run's detail page."""
+        sched_id = self.current_scheduled_run.scheduled_run_id
+        # Encode '?' as '%3F' so it doesn't break URL query param parsing
+        return f"/scheduled-runs/scheduled-run%3Fsched_id={sched_id}"
+
+    @rx.var
+    def sorted_related_runs(self) -> list[dict]:
+        """Sort related runs by field and order."""
+        runs = self.related_runs[:]
+
+        # Sort by the selected field
+        reverse = self.execution_sort_order == "desc"
+
+        # Handle different field types
+        if self.execution_sort_by == "created_at":
+            # Dates are ISO strings, can be sorted directly
+            runs.sort(key=lambda r: r.get("created_at", ""), reverse=reverse)
+        elif self.execution_sort_by == "total_requests":
+            runs.sort(key=lambda r: r.get("total_requests", 0), reverse=reverse)
+        elif self.execution_sort_by == "avg_time":
+            runs.sort(key=lambda r: r.get("avg_time", 0), reverse=reverse)
+        elif self.execution_sort_by == "status":
+            runs.sort(key=lambda r: r.get("status", ""), reverse=reverse)
+
+        return runs
+
+    def on_mount_detail(self) -> None:
+        """On mount for scheduled run detail page."""
+        self.is_deleted = False
+        sched_id = self._scheduled_run_id_from_params
+        if sched_id:
+            self.load_scheduled_run_detail(sched_id)
+
+    @rx.var
+    def filtered_scheduled_runs(self) -> list[ScheduledRunData]:
+        """Filter and sort scheduled runs."""
+        runs = self.scheduled_runs
+
+        # Filter by search query
+        if self.search_query:
+            query = self.search_query.lower()
+            runs = [r for r in runs if query in r.name.lower()]
+
+        # Filter by active status
+        if self.filter_active == "active":
+            runs = [r for r in runs if r.is_active]
+        elif self.filter_active == "inactive":
+            runs = [r for r in runs if not r.is_active]
+
+        # Sort
+        reverse = self.sort_order == "desc"
+        if self.sort_by == "created_at":
+            runs = sorted(runs, key=lambda r: r.created_at, reverse=reverse)
+        elif self.sort_by == "name":
+            runs = sorted(runs, key=lambda r: r.name, reverse=reverse)
+
+        return runs

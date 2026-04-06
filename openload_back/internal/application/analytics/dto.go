@@ -28,6 +28,7 @@ type RouteDefinitionRequest struct {
 	HTTPVersion     *string                     `json:"http_version,omitempty"`
 	Headers         map[string]any              `json:"headers,omitempty"`
 	QueryParams     map[string]any              `json:"query_params,omitempty"`
+	PathParams      map[string]any              `json:"path_params,omitempty"`
 	BodyPayload     map[string]any              `json:"body_payload,omitempty"`
 	Weight          int                         `json:"weight"`
 	SuccessCriteria RouteSuccessCriteriaRequest `json:"success_criteria"`

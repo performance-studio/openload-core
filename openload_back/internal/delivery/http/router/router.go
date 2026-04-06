@@ -5,7 +5,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler) {
+func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler) {
 	app.Get("/health", analytics.Health)
 
 	v1 := app.Group("/api/v1")
@@ -26,4 +26,11 @@ func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *han
 	v1.Get("/projects/:project_iid/services/:service_iid", project.GetService)
 	v1.Put("/projects/:project_iid/services/:service_iid", project.UpdateService)
 	v1.Delete("/projects/:project_iid/services/:service_iid", project.DeleteService)
+
+	v1.Post("/scheduled-runs", scheduled.CreateScheduledRun)
+	v1.Get("/scheduled-runs", scheduled.ListScheduledRuns)
+	v1.Get("/scheduled-runs/:scheduled_run_id", scheduled.GetScheduledRun)
+	v1.Get("/scheduled-runs/:scheduled_run_id/executions", scheduled.GetScheduledRunExecutions)
+	v1.Delete("/scheduled-runs/:scheduled_run_id", scheduled.DeleteScheduledRun)
+	v1.Put("/scheduled-runs/:scheduled_run_id/toggle", scheduled.ToggleScheduledRun)
 }

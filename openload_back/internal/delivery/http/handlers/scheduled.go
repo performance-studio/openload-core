@@ -1,0 +1,146 @@
+package handlers
+
+import (
+	"net/http"
+	"strconv"
+
+	"github.com/gofiber/fiber/v3"
+	appanalytics "openload-backend/internal/application/analytics"
+	appscheduled "openload-backend/internal/application/scheduled"
+)
+
+// ScheduledHandler handles scheduled run endpoints.
+type ScheduledHandler struct {
+	uc         *appscheduled.UseCase
+	analyticsUC *appanalytics.Usecase
+}
+
+// NewScheduledHandler creates a new scheduled handler.
+func NewScheduledHandler(uc *appscheduled.UseCase, analyticsUC *appanalytics.Usecase) *ScheduledHandler {
+	return &ScheduledHandler{
+		uc:         uc,
+		analyticsUC: analyticsUC,
+	}
+}
+
+// CreateScheduledRun creates a new scheduled run.
+func (h *ScheduledHandler) CreateScheduledRun(c fiber.Ctx) error {
+	var req appscheduled.CreateScheduledRunRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "invalid request body"})
+	}
+
+	resp, err := h.uc.CreateScheduledRun(c.Context(), &req)
+	if err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	return c.Status(http.StatusCreated).JSON(resp)
+}
+
+// GetScheduledRun retrieves a scheduled run.
+func (h *ScheduledHandler) GetScheduledRun(c fiber.Ctx) error {
+	scheduledRunID := c.Params("scheduled_run_id")
+	if scheduledRunID == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "scheduled_run_id is required"})
+	}
+
+	resp, err := h.uc.GetScheduledRun(c.Context(), scheduledRunID)
+	if err != nil {
+		return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	return c.JSON(resp)
+}
+
+// ListScheduledRuns lists scheduled runs.
+func (h *ScheduledHandler) ListScheduledRuns(c fiber.Ctx) error {
+	limit := 50
+	offset := 0
+
+	if l := c.Query("limit"); l != "" {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 {
+			limit = val
+		}
+	}
+	if o := c.Query("offset"); o != "" {
+		if val, err := strconv.Atoi(o); err == nil && val >= 0 {
+			offset = val
+		}
+	}
+
+	req := &appscheduled.ListScheduledRunsRequest{
+		ProjectIID: c.Query("project_iid"),
+		ServiceIID: c.Query("service_iid"),
+		Limit:      limit,
+		Offset:     offset,
+	}
+
+	if isActive := c.Query("is_active"); isActive != "" {
+		if isActive == "true" {
+			trueVal := true
+			req.IsActive = &trueVal
+		} else if isActive == "false" {
+			falseVal := false
+			req.IsActive = &falseVal
+		}
+	}
+
+	resp, err := h.uc.ListScheduledRuns(c.Context(), req)
+	if err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	return c.JSON(resp)
+}
+
+// DeleteScheduledRun deletes a scheduled run.
+func (h *ScheduledHandler) DeleteScheduledRun(c fiber.Ctx) error {
+	scheduledRunID := c.Params("scheduled_run_id")
+	if scheduledRunID == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "scheduled_run_id is required"})
+	}
+
+	if err := h.uc.DeleteScheduledRunByID(c.Context(), scheduledRunID); err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	return c.JSON(fiber.Map{"message": "scheduled run deleted"})
+}
+
+// ToggleScheduledRun toggles a scheduled run's active status.
+func (h *ScheduledHandler) ToggleScheduledRun(c fiber.Ctx) error {
+	scheduledRunID := c.Params("scheduled_run_id")
+	if scheduledRunID == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "scheduled_run_id is required"})
+	}
+
+	var req appscheduled.ToggleScheduledRunRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "invalid request body"})
+	}
+
+	if err := h.uc.ToggleScheduledRunByID(c.Context(), scheduledRunID, req.IsActive); err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	return c.JSON(fiber.Map{
+		"message":   "scheduled run toggled",
+		"is_active": req.IsActive,
+	})
+}
+
+// GetScheduledRunExecutions retrieves all runs executed by a scheduled run.
+func (h *ScheduledHandler) GetScheduledRunExecutions(c fiber.Ctx) error {
+	scheduledRunID := c.Params("scheduled_run_id")
+	if scheduledRunID == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "scheduled_run_id is required"})
+	}
+
+	runs, err := h.analyticsUC.GetScheduledRunExecutions(scheduledRunID)
+	if err != nil {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	return c.JSON(runs)
+}

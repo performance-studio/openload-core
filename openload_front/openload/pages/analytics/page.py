@@ -122,7 +122,7 @@ def analytics() -> rx.Component:
                     rx.vstack(
                         rx.foreach(
                             AnalyticsState.filtered_runs_var,
-                            run_card,
+                            lambda run: run_card(run, back_url=AnalyticsState.current_page_url_encoded),
                         ),
                         width="100%",
                         spacing="4",

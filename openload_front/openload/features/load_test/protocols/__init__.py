@@ -2,10 +2,16 @@
 
 from .base import ProtocolPlugin
 from .http import HTTPProtocol
+from .graphql import GraphQLProtocol
+from .soap import SOAPProtocol
+from .websocket import WebSocketProtocol
 
 # Protocol registry
 PROTOCOL_REGISTRY = {
     "http": HTTPProtocol(),
+    "graphql": GraphQLProtocol(),
+    "soap": SOAPProtocol(),
+    "websocket": WebSocketProtocol(),
 }
 
 
@@ -19,4 +25,4 @@ def register_protocol(name: str, plugin: ProtocolPlugin) -> None:
     PROTOCOL_REGISTRY[name] = plugin
 
 
-__all__ = ["ProtocolPlugin", "HTTPProtocol", "PROTOCOL_REGISTRY", "get_protocol", "register_protocol"]
+__all__ = ["ProtocolPlugin", "HTTPProtocol", "GraphQLProtocol", "SOAPProtocol", "WebSocketProtocol", "PROTOCOL_REGISTRY", "get_protocol", "register_protocol"]

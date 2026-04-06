@@ -10,11 +10,16 @@ import (
 	"openload-backend/config"
 	appanalytics "openload-backend/internal/application/analytics"
 	appproj "openload-backend/internal/application/project"
+	appscheduled "openload-backend/internal/application/scheduled"
 	"openload-backend/internal/database"
 	"openload-backend/internal/delivery/http"
 	"openload-backend/internal/delivery/http/handlers"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	httprunner "openload-backend/internal/infrastructure/execution/http"
+	graphqlrunner "openload-backend/internal/infrastructure/execution/graphql"
+	soaprunner "openload-backend/internal/infrastructure/execution/soap"
+	websocketrunner "openload-backend/internal/infrastructure/execution/websocket"
+	infrascheduler "openload-backend/internal/infrastructure/scheduler"
 	infrapgres "openload-backend/internal/infrastructure/persistence/postgres"
 	infraclickhouse "openload-backend/internal/infrastructure/persistence/clickhouse"
 )
@@ -45,23 +50,32 @@ func main() {
 	// Build runner registry
 	runners := infraexec.NewRegistry()
 	runners.Register("http", httprunner.New())
-	// Register more runners here as they're implemented: gRPC, GraphQL, etc.
+	runners.Register("graphql", graphqlrunner.New())
+	runners.Register("soap", soaprunner.New())
+	runners.Register("websocket", websocketrunner.New())
 
 	// Repositories
 	projectRepo := infrapgres.NewProjectRepository(db)
 	analyticsRepo := infrapgres.NewAnalyticsRepository(db)
+	scheduledRepo := infrapgres.NewScheduledRunRepository(db)
 	historyRepo := infraclickhouse.NewHistoryRepository(chDB)
 
 	// Use cases
 	projectUsecase := appproj.New(projectRepo)
 	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners)
+	scheduledUsecase := appscheduled.NewUseCase(scheduledRepo, projectRepo, analyticsUsecase)
 
 	// HTTP handlers
 	projectHandler := handlers.NewProjectHandler(projectUsecase)
 	analyticsHandler := handlers.NewAnalyticsHandler(analyticsUsecase, projectUsecase)
+	scheduledHandler := handlers.NewScheduledHandler(scheduledUsecase, analyticsUsecase)
 
 	// HTTP server
-	server := http.NewServer(analyticsHandler, projectHandler)
+	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler)
+
+	// Scheduler for executing scheduled runs
+	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase)
+	scheduler.Start()
 
 	go func() {
 		if listenErr := server.Listen(cfg.Address); listenErr != nil {
@@ -75,6 +89,7 @@ func main() {
 	signal.Notify(interrupt, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 	<-interrupt
 
+	scheduler.Stop()
 	if err := server.ShutdownWithTimeout(5 * time.Second); err != nil {
 		log.Printf("shutdown error: %v", err)
 	}

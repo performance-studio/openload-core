@@ -354,7 +354,17 @@ def run_analytics_loaded_view() -> rx.Component:
             rx.divider(),
             rx.card(
                 rx.vstack(
-                    rx.heading("General Information", size="5"),
+                    rx.hstack(
+                        rx.heading("General Information", size="5"),
+                        rx.cond(
+                            RunAnalyticsState.run_data.scheduled_run_id != "",
+                            rx.badge("Scheduled Execution", color_scheme="blue"),
+                            rx.box(),
+                        ),
+                        rx.spacer(),
+                        width="100%",
+                        align="center",
+                    ),
                     run_info_grid(),
                     spacing="4",
                     width="100%",
@@ -426,8 +436,8 @@ def run_analytics_loaded_view() -> rx.Component:
         ),
         rx.box(
             rx.link(
-                rx.button("Back to Analytics", size="3"),
-                href="/analytics",
+                rx.button("Back", size="3"),
+                href=RunAnalyticsState.back_url,
             ),
             position="sticky",
             bottom="1rem",
@@ -450,7 +460,7 @@ def run_analytics_empty_view() -> rx.Component:
             rx.text("Loading...", size="4"),
             rx.text("Run data not found", size="4"),
         ),
-        rx.link(rx.button("Back to Analytics", size="3"), href="/analytics"),
+        rx.link(rx.button("Back", size="3"), href=RunAnalyticsState.back_url),
         spacing="5",
         align="center",
         min_height="100vh",

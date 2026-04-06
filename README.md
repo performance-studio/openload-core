@@ -5,7 +5,9 @@ A full-stack load-testing analytics platform that helps teams measure, visualize
 ## What is OpenLoad?
 
 OpenLoad is a modern load-testing analytics tool designed to:
-- **Create and manage load tests** for HTTP and gRPC services
+
+- **Create and manage load tests** for HTTP, gRPC, GraphQL, SOAP, and WebSocket services
+- **Schedule automated tests** with cron expressions for continuous performance monitoring
 - **Organize tests** by projects and services for better scalability tracking
 - **Capture detailed metrics** from test runs (response times, throughput, error rates)
 - **Visualize performance trends** with percentile-based analytics (p50, p75, p95, p99)
@@ -119,14 +121,15 @@ graph TB
 - **Framework**: Fiber v3 HTTP server
 - **Database**: PostgreSQL for metadata, ClickHouse for analytics
 - **Architecture**: 4-layer clean architecture (domain → application → infrastructure → delivery)
-- **Extensibility**: Plugin registry pattern for protocol runners (HTTP, gRPC, more can be added)
+- **Protocols**: HTTP, gRPC, GraphQL, SOAP, WebSocket (plugin registry pattern for extensibility)
+- **Scheduling**: Background cron scheduler for automated load test execution
 - **Location**: `openload_back/`
 
 ### Frontend (Python/Reflex) — Feature-Based Modular Architecture
 - **Framework**: Reflex (reactive Python web framework)
-- **Architecture**: Feature modules own state + API + components (projects, services, analytics, load_test)
+- **Architecture**: Feature modules own state + API + components (projects, services, analytics, load_test, scheduled)
 - **Shared Layer**: Common UI components, utilities, constants
-- **Plugins**: Protocol plugins for HTTP, gRPC (extensible for GraphQL, SOAP, etc.)
+- **Protocols**: Plugin system for HTTP, gRPC, GraphQL, SOAP, WebSocket (extensible)
 - **Location**: `openload_front/`
 
 ### Data Flow
@@ -147,7 +150,7 @@ sequenceDiagram
 ### 🏗️ Projects & Services
 - Organize load tests by **projects** (e.g., "Mobile API")
 - Define **services** within projects (e.g., "User Auth", "Payment Gateway")
-- Support for HTTP and gRPC testing protocols
+- Support for multiple testing protocols: HTTP, gRPC, GraphQL, SOAP, WebSocket
 
 ### 📊 Analytics & Metrics
 - **Response time percentiles**: p50, p75, p95, p99
@@ -165,7 +168,14 @@ sequenceDiagram
 - Create and configure load tests
 - Execute tests against multiple services
 - View detailed run history
-- Export analytics data
+- Link runs to projects and services for better organization
+
+### ⏰ Scheduled Testing
+
+- **Automated execution**: Schedule load tests with cron expressions
+- **Continuous monitoring**: Run tests automatically on defined schedules
+- **Execution history**: Track all triggered runs and their results
+- **Active/Inactive control**: Enable/disable scheduled tests without deleting configuration
 
 ---
 
@@ -181,8 +191,9 @@ openload/
 │   │   ├── domain/             # Pure business logic (no external deps)
 │   │   ├── application/        # Use cases, DTOs, orchestration
 │   │   ├── infrastructure/     # Repos, runners, persistence
-│   │   │   ├── execution/      # Protocol runners (HTTP, gRPC, pluggable)
-│   │   │   └── persistence/    # PostgreSQL, ClickHouse repos
+│   │   │   ├── execution/      # Protocol runners (HTTP, gRPC, GraphQL, SOAP, WebSocket)
+│   │   │   ├── persistence/    # PostgreSQL, ClickHouse repos
+│   │   │   └── scheduler/      # Cron-based scheduler for automated test execution
 │   │   └── delivery/http/      # HTTP handlers, router, thin adapter
 │   └── Makefile                # Build, test, run commands
 │
@@ -200,6 +211,7 @@ openload/
 │   │   │   ├── projects/       # Project management
 │   │   │   ├── services/       # Service management
 │   │   │   ├── analytics/      # Analytics & runs
+│   │   │   ├── scheduled/      # Scheduled runs management
 │   │   │   └── load_test/      # Load testing (with protocol plugins)
 │   │   └── pages/              # Thin routing layer
 │   └── requirements.txt        # Python dependencies
@@ -227,22 +239,27 @@ openload/
 
 ### Completed (v1.0)
 - ✅ Project and service management
-- ✅ Load test creation and execution (HTTP, gRPC protocols)
+- ✅ Load test creation and execution (HTTP, gRPC, GraphQL, SOAP, WebSocket protocols)
 - ✅ Response time analytics with percentiles (p50, p75, p95, p99)
 - ✅ Single-run metrics dashboard and charts
 - ✅ **Backend refactored** to clean architecture with DDD (domain → application → infrastructure → delivery)
 - ✅ **Frontend refactored** to modular feature-based architecture (core → shared → features)
-- ✅ **Protocol plugin system** for extensible protocol support
+- ✅ **Protocol plugin system** for extensible protocol support (HTTP, gRPC, GraphQL, SOAP, WebSocket)
+- ✅ **Run-Project-Service Linking**: Link test runs to projects and services for better organization and filtering
+- ✅ **Improved Analytics Page**: Split-panel layout with sidebar filters (search, project, service, status, sort)
+- ✅ **History Runs**: View test run history directly from service detail pages with prefilled filters
+- ✅ **Scheduled Tests**: Automated load testing with cron expressions and execution history tracking
+- ✅ **Numeric Formatting**: Response times and metrics displayed with 2 decimal place precision
+- ✅ **Timestamp Formatting**: Readable timestamp display (HH:MM:SS DD mon YYYY)
 
 ### In Progress / Planned
-- 🚧 **Run History**: Browse and compare past test executions
-- 📅 **Service URL Editing**: Modify HTTP URLs and gRPC methods without recreating services
+
+- 🚧 **Run Comparison**: Side-by-side comparison of multiple test runs
 - 📊 **Advanced Filtering**: Filter analytics by time range, error type, endpoint
 - 📈 **Trend Analysis**: Automatic anomaly detection and performance degradation alerts
 - 🔐 **Authentication**: User accounts and team management
 - 📤 **Data Export**: CSV/JSON export of analytics
-- 🔄 **Scheduled Tests**: Automated periodic load testing
-- 🔌 **New Protocols**: GraphQL, SOAP, WebSocket (plugin system ready)
+- 🔌 **Custom Protocols**: Template system for easy custom protocol implementation
 
 ---
 
@@ -285,14 +302,17 @@ reflex run      # Start dev server
 2. Keep domain layer free of external dependencies
 3. Implement repository interfaces in infrastructure layer
 4. Add protocol runners to `internal/infrastructure/execution/` (implement `domain.execution.Runner`)
-5. Write tests for domain and application logic
-6. Run `make test` before committing; ensure `go build ./...` passes
+5. For scheduled features, implement repos in `internal/domain/scheduled/` and use cases in `internal/application/scheduled/`
+6. Register new protocol runners in `cmd/main/main.go`
+7. Write tests for domain and application logic
+8. Run `make test` before committing; ensure `go build ./...` passes
 
 ### Frontend (Python/Reflex)
 1. Keep features self-contained: each has state + API + components
-2. Add new features under `openload/features/` following the established pattern
-3. Add new protocols via `features/load_test/protocols/` (implement `ProtocolPlugin`)
-4. Use `shared/` for truly shared components (not feature-specific)
-5. Run `reflex compile` before committing; must pass with no errors
-6. Follow copy-mutate-reassign pattern for list state mutations
+2. Add new features under `openload/features/` following the established pattern (e.g., `features/scheduled/`)
+3. Add new protocols via `features/load_test/protocols/` (implement `ProtocolPlugin` base class)
+4. For scheduled runs, implement list filtering, detail views, and execution history in state and components
+5. Use `shared/` for truly shared components (not feature-specific)
+6. Run `reflex compile` before committing; must pass with no errors
+7. Follow copy-mutate-reassign pattern for list state mutations (use `deepcopy` for nested structures)
 

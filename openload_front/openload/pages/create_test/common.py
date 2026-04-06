@@ -1,5 +1,6 @@
 import reflex as rx
 
+from ...features.load_test.state import BODY_CONTENT_TYPE_OPTIONS
 from ...states import LoadTestState
 
 
@@ -41,28 +42,82 @@ def key_value_editor(
     items: rx.Var[list[dict]],
 ) -> rx.Component:
     def item_row(item: rx.Var[dict], item_index: int) -> rx.Component:
-        return rx.hstack(
-            rx.input(
-                value=item.key,
-                placeholder="key",
-                on_change=route_item_change(route_index, collection, item_index, "key"),
+        # Multi-value items (imported): show compact badge with collapsible dropdown
+        # Single-value items: show editable input
+        return rx.vstack(
+            rx.hstack(
+                rx.input(
+                    value=item.key,
+                    placeholder="key",
+                    on_change=route_item_change(route_index, collection, item_index, "key"),
+                    flex="1",
+                ),
+                rx.cond(
+                    item.strategy != "single",
+                    # Multi-value: compact display with badge
+                    rx.hstack(
+                        rx.badge(
+                            rx.vstack(
+                                rx.text(item["values"].length().to_string() + " values", size="1"),
+                                rx.text(item.strategy, size="1", color=rx.color("gray", 11)),
+                                spacing="0",
+                            ),
+                            color_scheme="blue",
+                            variant="soft",
+                        ),
+                        align="center",
+                        flex="2",
+                    ),
+                    # Single-value: editable input
+                    rx.input(
+                        value=item.value,
+                        placeholder="value",
+                        on_change=route_item_change(route_index, collection, item_index, "value"),
+                        flex="2",
+                    ),
+                ),
+                rx.icon_button(
+                    rx.icon("trash-2"),
+                    size="2",
+                    variant="soft",
+                    color_scheme="red",
+                    on_click=LoadTestState.remove_http_route_item(
+                        route_index, collection, item_index
+                    ),
+                ),
+                width="100%",
+                align="center",
+                spacing="2",
             ),
-            rx.input(
-                value=item.value,
-                placeholder="value",
-                on_change=route_item_change(route_index, collection, item_index, "value"),
-            ),
-            rx.icon_button(
-                rx.icon("trash-2"),
-                size="2",
-                variant="soft",
-                color_scheme="red",
-                on_click=LoadTestState.remove_http_route_item(
-                    route_index, collection, item_index
+            # Expandable list of values (only shown for multi-value items)
+            rx.cond(
+                item.strategy != "single",
+                rx.box(
+                    rx.vstack(
+                        rx.foreach(
+                            item["values"],
+                            lambda val: rx.text(
+                                val,
+                                size="2",
+                                color=rx.color("gray", 10),
+                                padding="0.25rem 0.5rem",
+                                font_family="monospace",
+                            ),
+                        ),
+                        width="100%",
+                        spacing="0",
+                        max_height="200px",
+                        overflow_y="auto",
+                        padding="0.5rem",
+                        border=f"1px solid {rx.color('gray', 4)}",
+                        border_radius="0.375rem",
+                        bg=rx.color("gray", 2),
+                    ),
+                    width="100%",
                 ),
             ),
             width="100%",
-            align="center",
+            spacing="2",
         )
 
     return rx.vstack(
@@ -74,11 +129,21 @@ def key_value_editor(
                 align="start",
             ),
             rx.spacer(),
-            rx.button(
-                "Add",
-                size="2",
-                variant="soft",
-                on_click=LoadTestState.add_http_route_item(route_index, collection),
+            rx.hstack(
+                rx.button(
+                    "Import",
+                    size="2",
+                    variant="soft",
+                    color_scheme="blue",
+                    on_click=LoadTestState.open_import_dialog(route_index, collection),
+                ),
+                rx.button(
+                    "Add",
+                    size="2",
+                    variant="soft",
+                    on_click=LoadTestState.add_http_route_item(route_index, collection),
+                ),
+                spacing="2",
             ),
             width="100%",
             align="center",
@@ -86,7 +151,7 @@ def key_value_editor(
         rx.cond(
             items.length() > 0,
             rx.vstack(
-                rx.foreach(items, item_row),
+                rx.foreach(items, lambda item, item_index: item_row(item, item_index)),
                 spacing="2",
                 width="100%",
             ),
@@ -101,4 +166,250 @@ def key_value_editor(
         spacing="3",
         align="start",
         width="100%",
+    )
+
+
+def body_payload_editor(route_index: int, body_payload: rx.Var) -> rx.Component:
+    """Editor for body payload with content-type selector."""
+
+    def body_field_item_row(item: rx.Var[dict], item_index: int) -> rx.Component:
+        return rx.hstack(
+            rx.input(
+                value=item.key,
+                placeholder="key",
+                on_change=lambda val: LoadTestState.update_body_field(route_index, item_index, "key", val),
+            ),
+            rx.input(
+                value=item.value,
+                placeholder="value",
+                on_change=lambda val: LoadTestState.update_body_field(route_index, item_index, "value", val),
+            ),
+            rx.icon_button(
+                rx.icon("trash-2"),
+                size="2",
+                variant="soft",
+                color_scheme="red",
+                on_click=LoadTestState.remove_body_field(route_index, item_index),
+            ),
+            width="100%",
+            align="center",
+        )
+
+    return rx.vstack(
+        # Content-Type Selector
+        top_field(
+            "Body Content-Type",
+            "Select the format for the request body.",
+            rx.select(
+                BODY_CONTENT_TYPE_OPTIONS,
+                value=body_payload.content_type,
+                on_change=lambda val: LoadTestState.set_body_content_type(route_index, val),
+            ),
+        ),
+
+        # Text-based payloads (json, text, raw)
+        rx.cond(
+            (body_payload.content_type == "json") | (body_payload.content_type == "text") | (body_payload.content_type == "raw"),
+            rx.vstack(
+                top_field(
+                    f"{body_payload.content_type.to_string().upper()} Body",
+                    f"Paste your {body_payload.content_type.to_string()} content here.",
+                    rx.text_area(
+                        value=body_payload.text_body,
+                        min_height="180px",
+                        on_change=lambda val: LoadTestState.set_body_text(route_index, val),
+                        placeholder="Your content here...",
+                    ),
+                ),
+                spacing="3",
+                width="100%",
+            ),
+        ),
+
+        # Form-data and URL-encoded payloads
+        rx.cond(
+            (body_payload.content_type == "form-data") | (body_payload.content_type == "urlencoded"),
+            rx.vstack(
+                rx.hstack(
+                    rx.vstack(
+                        rx.text("Fields", size="3", weight="bold"),
+                        rx.text(
+                            f"Key-value pairs for {body_payload.content_type.to_string()}.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="1",
+                        align="start",
+                    ),
+                    rx.spacer(),
+                    rx.hstack(
+                        rx.button(
+                            "Import",
+                            size="2",
+                            variant="soft",
+                            color_scheme="blue",
+                            on_click=LoadTestState.open_import_dialog(route_index, "body_fields"),
+                        ),
+                        rx.button(
+                            "Add Field",
+                            size="2",
+                            variant="soft",
+                            on_click=LoadTestState.add_body_field(route_index),
+                        ),
+                        spacing="2",
+                    ),
+                    width="100%",
+                    align="center",
+                ),
+                rx.cond(
+                    body_payload.fields.length() > 0,
+                    rx.vstack(
+                        rx.foreach(body_payload.fields, body_field_item_row),
+                        spacing="2",
+                        width="100%",
+                    ),
+                    rx.box(
+                        rx.text("No fields yet.", size="2", color=rx.color("gray", 10)),
+                        width="100%",
+                        padding="0.75rem",
+                        border=f"1px dashed {rx.color('gray', 6)}",
+                        border_radius="0.75rem",
+                    ),
+                ),
+                spacing="3",
+                width="100%",
+            ),
+        ),
+
+        spacing="4",
+        width="100%",
+    )
+
+
+def import_dialog(route_index: int) -> rx.Component:
+    """Per-route import dialog (opened by Import buttons in each key_value_editor)."""
+    return rx.dialog(
+        rx.vstack(
+            rx.heading("Import from Text", size="4"),
+
+            # Row 1: Target collection + Mode (same line)
+            rx.grid(
+                rx.vstack(
+                    rx.text("Target Field", size="2", weight="bold", color=rx.color("gray", 11)),
+                    rx.hstack(
+                        rx.button(
+                            "Path Params",
+                            size="2",
+                            variant=rx.cond(LoadTestState.import_collection == "path_params", "solid", "soft"),
+                            on_click=LoadTestState.set_import_collection("path_params"),
+                        ),
+                        rx.button(
+                            "Query Params",
+                            size="2",
+                            variant=rx.cond(LoadTestState.import_collection == "query_params", "solid", "soft"),
+                            on_click=LoadTestState.set_import_collection("query_params"),
+                        ),
+                        rx.button(
+                            "Headers",
+                            size="2",
+                            variant=rx.cond(LoadTestState.import_collection == "headers", "solid", "soft"),
+                            on_click=LoadTestState.set_import_collection("headers"),
+                        ),
+                        spacing="2",
+                        wrap="wrap",
+                    ),
+                    spacing="2",
+                    width="100%",
+                ),
+                rx.vstack(
+                    rx.text("Mode", size="2", weight="bold", color=rx.color("gray", 11)),
+                    rx.select(
+                        ["single", "multi"],
+                        value=LoadTestState.import_mode,
+                        on_change=LoadTestState.set_import_mode,
+                    ),
+                    spacing="2",
+                    width="100%",
+                ),
+                columns="2",
+                spacing="4",
+                width="100%",
+            ),
+
+            rx.divider(),
+
+            # Single mode fields: Key Name + Strategy
+            rx.cond(
+                LoadTestState.import_mode == "single",
+                rx.grid(
+                    rx.vstack(
+                        rx.text("Key Name", size="3", weight="bold"),
+                        rx.input(
+                            value=LoadTestState.import_key,
+                            placeholder="{id}",
+                            on_change=LoadTestState.set_import_key,
+                        ),
+                        spacing="2",
+                        width="100%",
+                    ),
+                    rx.vstack(
+                        rx.text("Strategy", size="3", weight="bold"),
+                        rx.select(
+                            ["single", "round-robin", "random"],
+                            value=LoadTestState.import_strategy,
+                            on_change=LoadTestState.set_import_strategy,
+                        ),
+                        spacing="2",
+                        width="100%",
+                    ),
+                    columns="2",
+                    spacing="4",
+                    width="100%",
+                ),
+                rx.box(),
+            ),
+
+            # Text area — hint and placeholder change by mode
+            rx.vstack(
+                rx.text("Values", size="3", weight="bold"),
+                rx.text(
+                    rx.cond(
+                        LoadTestState.import_mode == "multi",
+                        "One param per line: {key}=value  (type auto-detected)",
+                        "One value per line — rotated per request. Type is auto-detected.",
+                    ),
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                rx.text_area(
+                    value=LoadTestState.import_text,
+                    min_height="180px",
+                    placeholder=rx.cond(
+                        LoadTestState.import_mode == "multi",
+                        "{id}=1\n{item}=book",
+                        "1\n2\n3",
+                    ),
+                    on_change=LoadTestState.set_import_text,
+                ),
+                spacing="2",
+                width="100%",
+            ),
+
+            rx.hstack(
+                rx.button(
+                    "Cancel",
+                    variant="soft",
+                    on_click=LoadTestState.close_import_dialog,
+                ),
+                rx.button(
+                    "Import",
+                    on_click=LoadTestState.submit_import_items,
+                ),
+                spacing="3",
+            ),
+            spacing="4",
+            width="100%",
+            padding="2rem",
+        ),
+        is_open=LoadTestState.import_dialog_for_route == route_index,
     )

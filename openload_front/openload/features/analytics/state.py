@@ -91,6 +91,34 @@ class AnalyticsState(rx.State):
         """Update sort order."""
         self.sort_order = order
 
+    def get_current_page_url(self) -> str:
+        """Build the current analytics page URL with all filters."""
+        params = []
+        if self.filter_project_iid and self.filter_project_iid != "all":
+            params.append(f"project_iid={self.filter_project_iid}")
+        if self.filter_service_iid and self.filter_service_iid != "all":
+            params.append(f"service_iid={self.filter_service_iid}")
+        if self.filter_status and self.filter_status != "all":
+            params.append(f"status={self.filter_status}")
+        if self.sort_by and self.sort_by != "created_at":
+            params.append(f"sort_by={self.sort_by}")
+        if self.sort_order and self.sort_order != "desc":
+            params.append(f"sort_order={self.sort_order}")
+        if self.search_query:
+            params.append(f"search={self.search_query}")
+
+        url = "/analytics"
+        if params:
+            url += "?" + "&".join(params)
+        return url
+
+    @rx.var
+    def current_page_url_encoded(self) -> str:
+        """Encoded version of current page URL for use as a query parameter."""
+        url = self.get_current_page_url()
+        # URL-encode special characters so the URL works as a query parameter
+        return url.replace('?', '%3F').replace('&', '%26').replace('/', '%2F').replace('=', '%3D')
+
     @rx.var
     def filtered_runs_var(self) -> list[dict]:
         """Filter and sort runs."""

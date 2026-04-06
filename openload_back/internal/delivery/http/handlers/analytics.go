@@ -80,7 +80,7 @@ func (h *AnalyticsHandler) CreateRun(c fiber.Ctx) error {
 		}
 	}
 
-	run, err := h.usecase.CreateRunDraft(request)
+	run, err := h.usecase.CreateRunDraft(request, nil)
 	if err != nil {
 		return WriteError(c, err)
 	}

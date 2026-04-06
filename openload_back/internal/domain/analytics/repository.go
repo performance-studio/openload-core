@@ -14,4 +14,5 @@ type TimeSeriesRepository interface {
 	GetRunHistory(runID string) ([]HistoryData, error)
 	HasHistory(runID string) (bool, error)
 	CreateHistory(runID string, history []HistoryData) error
+	GetRunsByScheduledRunID(scheduledRunID string) ([]string, error)
 }
