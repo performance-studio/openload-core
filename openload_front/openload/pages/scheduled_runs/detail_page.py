@@ -241,7 +241,7 @@ def scheduled_run_detail() -> rx.Component:
                                             rx.foreach(
                                                 ScheduledRunsState.sorted_related_runs,
                                                 lambda run: run_card(
-                                                    run,
+                                                    run=run,
                                                     back_url=ScheduledRunsState.detail_page_back_url_encoded,
                                                 ),
                                             ),

@@ -109,7 +109,7 @@ def scheduled_runs() -> rx.Component:
                             rx.vstack(
                                 rx.foreach(
                                     ScheduledRunsState.filtered_scheduled_runs,
-                                    lambda sr: scheduled_run_card(sr),
+                                    lambda sr: scheduled_run_card(scheduled_run=sr),
                                 ),
                                 spacing="3",
                                 width="100%",

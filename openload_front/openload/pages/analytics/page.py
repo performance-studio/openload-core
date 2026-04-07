@@ -124,7 +124,7 @@ def analytics() -> rx.Component:
                         rx.foreach(
                             AnalyticsState.paginated_runs_var,
                             lambda run: run_card(
-                                run,
+                                run=run,
                                 back_url=(
                                     AnalyticsState.current_page_url_encoded
                                 ),

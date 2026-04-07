@@ -224,9 +224,7 @@ openload/
 │   └── requirements.txt        # Python dependencies
 │
 └── docs/                       # Documentation
-    ├── BACKEND_REFACTOR_COMPLETE.md    # Backend architecture details
-    ├── FRONTEND_REFACTOR_COMPLETE.md   # Frontend architecture details
-    └── FRONTEND_REFACTOR_PLAN.md       # Frontend refactor design
+    ├── None yet
 ```
 
 ---
@@ -325,4 +323,35 @@ reflex run      # Start dev server
 5. Use `shared/` for truly shared components (not feature-specific)
 6. Run `reflex compile` before committing; must pass with no errors
 7. Follow copy-mutate-reassign pattern for list state mutations (use `deepcopy` for nested structures)
+
+---
+
+## Frontend Performance Optimizations
+
+### Memoization Strategy
+
+The frontend uses Reflex's `@rx.memo` decorator to prevent unnecessary re-renders of components. This is critical for performance, especially in lists and heavily-used components.
+
+**What is memoization?**
+- Caches component output based on input props
+- Skips re-renders when props haven't changed
+- Requires type annotations and keyword argument usage
+- ⚠️ Only beneficial for components with stable props; avoid for frequently-changing state
+
+**Memoized Components:**
+- `action_card()` - Index page cards (stable props)
+- `stat_cell()`, `run_card_header()`, `run_card_metadata()`, `run_card_stats_grid()` - Analytics list items
+- `formatted_time_cell()`, `main_title()`, `main_description()` - Text/helper components
+
+**Performance Impact:**
+- **Analytics List**: Prevents 48-64 stat cell re-renders per page (6-8 cells × 8 cards)
+- **Index Page**: Prevents 4 unnecessary card re-renders
+- **Note**: Sidebar components intentionally not memoized to avoid flickering (state changes frequently)
+
+**Future Optimizations:**
+1. **Strongly-typed Run models** - Would enable memoization of `run_card()` and `scheduled_run_card()`
+2. **Chart prop extraction** - Refactor charts to accept data props for memoization of expensive Recharts components
+3. **Sub-component extraction** - Further break down large components into independently memoizable pieces
+
+See `MEMOIZATION_OPTIMIZATION.md` for detailed technical documentation.
 

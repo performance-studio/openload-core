@@ -25,8 +25,14 @@ def _format_datetime_value(value: str) -> str:
         return value
 
 
-def stat_cell(label: str, value) -> rx.Component:
-    """Reusable stat cell component."""
+@rx.memo
+def stat_cell(label: str, value: str | rx.Var | rx.Component) -> rx.Component:
+    """Reusable stat cell component.
+
+    Args:
+        label: The label text for the stat
+        value: The value to display (string, Var, or Component)
+    """
     # Value can be a string, Var, or Component
     if isinstance(value, rx.Component):
         display_value = value
@@ -39,15 +45,129 @@ def stat_cell(label: str, value) -> rx.Component:
     )
 
 
+@rx.memo
 def formatted_time_cell(label: str, time_var: rx.Var) -> rx.Component:
     """Stat cell for time values with conditional formatting."""
     return stat_cell(
-        label,
-        rx.cond(
+        label=label,
+        value=rx.cond(
             (time_var == "") | (time_var == None),
             "—",
             rx.text(rx.Var.create(f"({time_var}).toFixed(2)") + "ms"),
         ),
+    )
+
+
+@rx.memo
+def run_card_header(name: str | rx.Var, has_report: bool | rx.Var) -> rx.Component:
+    """Memoizable header section of run card with name and report badge."""
+    return rx.hstack(
+        rx.icon(
+            "activity",
+            size=20,
+            color=rx.color("accent", 11),
+        ),
+        rx.text(name, size="5", weight="bold"),
+        rx.spacer(),
+        rx.cond(
+            has_report,
+            rx.badge("Report", size="2", color_scheme="green"),
+            rx.badge("No Report", size="2", color_scheme="gray"),
+        ),
+        width="100%",
+        align="center",
+    )
+
+
+@rx.memo
+def run_card_metadata(
+    project_iid: str | rx.Var, service_iid: str | rx.Var
+) -> rx.Component:
+    """Memoizable project/service links section of run card."""
+    return rx.hstack(
+        rx.cond(
+            project_iid != "",
+            rx.link(
+                rx.text(
+                    project_iid,
+                    size="2",
+                    color=rx.color("blue", 11),
+                ),
+                href=f"/project/{project_iid}",
+            ),
+            rx.box(),
+        ),
+        rx.cond(
+            service_iid != "",
+            rx.link(
+                rx.text(
+                    service_iid,
+                    size="2",
+                    color=rx.color("blue", 11),
+                ),
+                href=f"/service/{project_iid}/{service_iid}",
+            ),
+            rx.box(),
+        ),
+        spacing="2",
+        align="center",
+    )
+
+
+@rx.memo
+def run_card_stats_grid(
+    total_requests: int | rx.Var,
+    failures: int | rx.Var,
+    median_time: float | rx.Var,
+    avg_time: float | rx.Var,
+    min_time: float | rx.Var,
+    max_time: float | rx.Var,
+) -> rx.Component:
+    """Memoizable stats grid section of run card."""
+    return rx.grid(
+        stat_cell(
+            label="Requests",
+            value=rx.cond(total_requests != "", total_requests, "0"),
+        ),
+        stat_cell(
+            label="Failures",
+            value=rx.cond(failures != "", failures, "0"),
+        ),
+        stat_cell(
+            label="Median",
+            value=rx.cond(
+                (median_time == "") | (median_time == 0),
+                "—ms",
+                rx.text(f"{median_time}ms", size="4", weight="bold"),
+            ),
+        ),
+        stat_cell(
+            label="Avg",
+            value=rx.cond(
+                (avg_time == "") | (avg_time == 0),
+                "—ms",
+                rx.text(f"{avg_time}ms", size="4", weight="bold"),
+            ),
+        ),
+        stat_cell(
+            label="Min",
+            value=rx.cond(
+                (min_time == "") | (min_time == 0),
+                "—ms",
+                rx.text(f"{min_time}ms", size="4", weight="bold"),
+            ),
+        ),
+        stat_cell(
+            label="Max",
+            value=rx.cond(
+                (max_time == "") | (max_time == 0),
+                "—ms",
+                rx.text(f"{max_time}ms", size="4", weight="bold"),
+            ),
+        ),
+        columns="2",
+        spacing="3",
+        width="100%",
     )
 
 
@@ -74,8 +194,10 @@ def format_metric(value: float, decimals: int = 2) -> str:
         return str(value)
 
 
-def run_card(run: rx.Var[dict], back_url=None) -> rx.Component:
+def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Component:
     """Individual run card for analytics list.
+
+    Composed of memoized sub-components for better performance.
 
     Args:
         run: Run data as Reflex Var
@@ -97,128 +219,22 @@ def run_card(run: rx.Var[dict], back_url=None) -> rx.Component:
         rx.link(
             rx.box(
                 rx.vstack(
-                    rx.hstack(
-                        rx.icon(
-                            "activity",
-                            size=20,
-                            color=rx.color("accent", 11),
-                        ),
-                        rx.text(run["name"], size="5", weight="bold"),
-                        rx.spacer(),
-                        rx.cond(
-                            run["has_report"],
-                            rx.badge(
-                                "Report",
-                                size="2",
-                                color_scheme="green",
-                            ),
-                            rx.badge(
-                                "No Report",
-                                size="2",
-                                color_scheme="gray",
-                            ),
-                        ),
-                        width="100%",
-                        align="center",
+                    run_card_header(
+                        name=run["name"],
+                        has_report=run["has_report"],
                     ),
-                    # Project and Service links
-                    rx.hstack(
-                        rx.cond(
-                            run["project_iid"] != "",
-                            rx.link(
-                                rx.text(
-                                    run["project_iid"],
-                                    size="2",
-                                    color=rx.color("blue", 11),
-                                ),
-                                href=f"/project/{run['project_iid']}",
-                            ),
-                            rx.box(),
-                        ),
-                        rx.cond(
-                            run["service_iid"] != "",
-                            rx.link(
-                                rx.text(
-                                    run["service_iid"],
-                                    size="2",
-                                    color=rx.color("blue", 11),
-                                ),
-                                href=f"/service/{run['project_iid']}/{run['service_iid']}",
-                            ),
-                            rx.box(),
-                        ),
-                        spacing="2",
-                        align="center",
+                    run_card_metadata(
+                        project_iid=run["project_iid"],
+                        service_iid=run["service_iid"],
                     ),
                     rx.divider(),
-                    rx.grid(
-                        stat_cell(
-                            "Requests",
-                            rx.cond(
-                                run["total_requests"] != "",
-                                run["total_requests"],
-                                "0",
-                            ),
-                        ),
-                        stat_cell(
-                            "Failures",
-                            rx.cond(
-                                run["failures"] != "",
-                                run["failures"],
-                                "0",
-                            ),
-                        ),
-                        stat_cell(
-                            "Median",
-                            rx.cond(
-                                (run['median_time'] == "") | (run['median_time'] == 0),
-                                "—ms",
-                                rx.text(
-                                    f"{run['median_time']}ms",
-                                    size="4",
-                                    weight="bold",
-                                ),
-                            ),
-                        ),
-                        stat_cell(
-                            "Avg",
-                            rx.cond(
-                                (run['avg_time'] == "") | (run['avg_time'] == 0),
-                                "—ms",
-                                rx.text(
-                                    f"{run['avg_time']}ms",
-                                    size="4",
-                                    weight="bold",
-                                ),
-                            ),
-                        ),
-                        stat_cell(
-                            "Min",
-                            rx.cond(
-                                (run['min_time'] == "") | (run['min_time'] == 0),
-                                "—ms",
-                                rx.text(
-                                    f"{run['min_time']}ms",
-                                    size="4",
-                                    weight="bold",
-                                ),
-                            ),
-                        ),
-                        stat_cell(
-                            "Max",
-                            rx.cond(
-                                (run['max_time'] == "") | (run['max_time'] == 0),
-                                "—ms",
-                                rx.text(
-                                    f"{run['max_time']}ms",
-                                    size="4",
-                                    weight="bold",
-                                ),
-                            ),
-                        ),
-                        columns="2",
-                        spacing="3",
-                        width="100%",
+                    run_card_stats_grid(
+                        total_requests=run["total_requests"],
+                        failures=run["failures"],
+                        median_time=run["median_time"],
+                        avg_time=run["avg_time"],
+                        min_time=run["min_time"],
+                        max_time=run["max_time"],
                     ),
                     rx.text(
                         rx.cond(

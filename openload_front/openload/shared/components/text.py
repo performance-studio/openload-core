@@ -1,6 +1,7 @@
 import reflex as rx
 
 
+@rx.memo
 def main_title(text: str) -> rx.Component:
     return rx.text(
         text,
@@ -10,6 +11,7 @@ def main_title(text: str) -> rx.Component:
     )
 
 
+@rx.memo
 def main_description(text: str) -> rx.Component:
     return rx.text(
         text,
