@@ -42,6 +42,10 @@ func (s *analyticsRepoStub) CountRuns() (int64, error) {
 	return 0, nil
 }
 
+func (s *analyticsRepoStub) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
+	return &domanalytics.PaginatedRuns{}, nil
+}
+
 type timeSeriesRepoStub struct {
 }
 
@@ -57,21 +61,35 @@ func (s *timeSeriesRepoStub) CreateHistory(runID string, history []domanalytics.
 	return nil
 }
 
+func (s *timeSeriesRepoStub) HasHistoryBatch(runIDs []string) (map[string]bool, error) {
+	result := make(map[string]bool)
+	for _, id := range runIDs {
+		result[id] = false
+	}
+	return result, nil
+}
+
+func (s *timeSeriesRepoStub) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+	return nil, nil
+}
+
 func TestCreateRunDraft(t *testing.T) {
 	t.Parallel()
 
 	repo := &analyticsRepoStub{}
 	tsRepo := &timeSeriesRepoStub{}
 	runners := infraexec.NewRegistry()
-	usecase := New(repo, tsRepo, runners)
+	contextManager := infraexec.NewRunContextManager()
+	usecase := New(repo, tsRepo, runners, contextManager)
 
 	request := CreateRunRequest{
 		Name:        "Checkout smoke",
 		Kind:        "http",
 		TargetURL:   "https://api.example.com",
 		LoadProfile: "smoke",
+		LoadMode:    "workers",
 		LoadShape: LoadShapeRequest{
-			Workers:         1,
+			LoadValue:       1,
 			RampUpSeconds:   10,
 			DurationSeconds: 60,
 		},
@@ -85,13 +103,13 @@ func TestCreateRunDraft(t *testing.T) {
 				Weight:      100,
 				SuccessCriteria: RouteSuccessCriteriaRequest{
 					ExpectedStatusCode: 200,
-					P95LatencyMS:       199,
+					P99LatencyMS:       199,
 				},
 			},
 		},
 	}
 
-	run, err := usecase.CreateRunDraft(request)
+	run, err := usecase.CreateRunDraft(request, nil)
 	if err != nil {
 		t.Fatalf("CreateRunDraft returned error: %v", err)
 	}
@@ -123,13 +141,15 @@ func TestCreateRunDraftRejectsInvalidURL(t *testing.T) {
 	repo := &analyticsRepoStub{}
 	tsRepo := &timeSeriesRepoStub{}
 	runners := infraexec.NewRegistry()
-	usecase := New(repo, tsRepo, runners)
+	contextManager := infraexec.NewRunContextManager()
+	usecase := New(repo, tsRepo, runners, contextManager)
 
 	request := CreateRunRequest{
 		Kind:      "http",
 		TargetURL: "api.example.com",
+		LoadMode:  "workers",
 		LoadShape: LoadShapeRequest{
-			Workers:         1,
+			LoadValue:       1,
 			RampUpSeconds:   10,
 			DurationSeconds: 60,
 		},
@@ -140,13 +160,13 @@ func TestCreateRunDraftRejectsInvalidURL(t *testing.T) {
 				Weight: 100,
 				SuccessCriteria: RouteSuccessCriteriaRequest{
 					ExpectedStatusCode: 200,
-					P95LatencyMS:       199,
+					P99LatencyMS:       199,
 				},
 			},
 		},
 	}
 
-	_, err := usecase.CreateRunDraft(request)
+	_, err := usecase.CreateRunDraft(request, nil)
 	if err == nil {
 		t.Fatal("expected validation error")
 	}

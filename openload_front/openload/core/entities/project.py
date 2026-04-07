@@ -43,6 +43,8 @@ class Service:
     name: str
     description: str = ""
     protocol: str = "http"
+    http_base_url: str = ""
+    grpc_base_url: str = ""
     http_urls: list = field(default_factory=list)
     grpc_methods: list = field(default_factory=list)
     created_at: str = ""
@@ -63,6 +65,8 @@ class Service:
             name=data.get("name", ""),
             description=data.get("description", ""),
             protocol=data.get("protocol", "http"),
+            http_base_url=data.get("http_base_url", ""),
+            grpc_base_url=data.get("grpc_base_url", ""),
             http_urls=http_urls,
             grpc_methods=grpc_methods,
             created_at=data.get("created_at", ""),

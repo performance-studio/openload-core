@@ -1,7 +1,7 @@
 import reflex as rx
 
 from ..shared.components import base_page
-from ..states import ProjectState
+from ..features.projects.state import ProjectState
 
 
 def _project_card(project: rx.Var) -> rx.Component:
@@ -133,13 +133,64 @@ def projects() -> rx.Component:
                     rx.cond(
                         ProjectState.projects.length() > 0,
                         rx.flex(
-                            rx.foreach(ProjectState.projects, _project_card),
+                            rx.foreach(
+                                ProjectState.paginated_projects,
+                                _project_card,
+                            ),
                             spacing="5",
                             width="100%",
                             flex_wrap="wrap",
                             gap="1.25rem",
                         ),
                         _blank_state(),
+                    ),
+                    # Pagination controls
+                    rx.cond(
+                        ProjectState.projects.length() > 0,
+                        rx.box(
+                            rx.hstack(
+                                rx.button(
+                                    "← Previous",
+                                    on_click=(
+                                        ProjectState.projects_prev_page
+                                    ),
+                                    is_disabled=(
+                                        ~ProjectState.projects_has_prev
+                                    ),
+                                    size="1",
+                                ),
+                                rx.text(
+                                    rx.cond(
+                                        ProjectState.projects_total_pages
+                                        > 0,
+                                        f"Page "
+                                        f"{ProjectState.projects_page} / "
+                                        f"{ProjectState.projects_total_pages}",
+                                        "No projects",
+                                    ),
+                                    size="2",
+                                ),
+                                rx.button(
+                                    "Next →",
+                                    on_click=(
+                                        ProjectState.projects_next_page
+                                    ),
+                                    is_disabled=(
+                                        ~ProjectState.projects_has_next
+                                    ),
+                                    size="1",
+                                ),
+                                spacing="2",
+                                justify="center",
+                            ),
+                            position="sticky",
+                            bottom="1.5em",
+                            z_index="40",
+                            padding_y="1rem",
+                            width="100%",
+                            display="flex",
+                            justify_content="center",
+                        ),
                     ),
                     spacing="6",
                     width="100%",

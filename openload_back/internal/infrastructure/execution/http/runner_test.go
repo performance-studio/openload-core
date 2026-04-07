@@ -25,10 +25,11 @@ func TestExecuteHTTPRun(t *testing.T) {
 	defer server.Close()
 
 	plan := domexec.Plan{
-		Kind:            domexec.ProtocolHTTP,
+		Kind:            domexec.KindHTTP,
 		TargetURL:       server.URL,
 		LoadProfile:     "smoke",
-		Workers:         1,
+		LoadMode:        domexec.LoadModeWorkers,
+		LoadValue:       1,
 		RampUpSeconds:   1,
 		DurationSeconds: 1,
 		Routes: []domexec.RouteDefinition{
@@ -38,7 +39,7 @@ func TestExecuteHTTPRun(t *testing.T) {
 				Weight: 100,
 				SLA: domexec.RouteSLA{
 					ExpectedStatusCode: 200,
-					P95LatencyMS:       1000,
+					P99LatencyMS:       1000,
 				},
 			},
 		},

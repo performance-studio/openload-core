@@ -13,9 +13,13 @@ def scheduled_run_detail() -> rx.Component:
     """Scheduled run detail page."""
     return base_page(
         rx.vstack(
-            # Auto-redirect to list after deletion
+            # Auto-redirect to list after deletion or if no run is loaded
             rx.cond(
                 ScheduledRunsState.is_deleted,
+                rx.script("window.location.href = '/scheduled-runs'"),
+            ),
+            rx.cond(
+                (ScheduledRunsState.error_message != "") & (~ScheduledRunsState.is_loading),
                 rx.script("window.location.href = '/scheduled-runs'"),
             ),
             # Show spinner while loading
@@ -150,9 +154,13 @@ def scheduled_run_detail() -> rx.Component:
                                         rx.text("Next Run", size="2", weight="bold"),
                                         rx.text(
                                             rx.cond(
-                                                ScheduledRunsState.current_scheduled_run.next_run_at != "",
-                                                format_date(ScheduledRunsState.current_scheduled_run.next_run_at),
-                                                "Not scheduled",
+                                                ~ScheduledRunsState.current_scheduled_run.is_active,
+                                                "Test is inactive",
+                                                rx.cond(
+                                                    ScheduledRunsState.current_scheduled_run.next_run_at != "",
+                                                    format_date(ScheduledRunsState.current_scheduled_run.next_run_at),
+                                                    "Not scheduled",
+                                                ),
                                             ),
                                             size="2",
                                         ),
@@ -232,7 +240,10 @@ def scheduled_run_detail() -> rx.Component:
                                         rx.vstack(
                                             rx.foreach(
                                                 ScheduledRunsState.sorted_related_runs,
-                                                lambda run: run_card(run, back_url=ScheduledRunsState.detail_page_back_url_encoded),
+                                                lambda run: run_card(
+                                                    run,
+                                                    back_url=ScheduledRunsState.detail_page_back_url_encoded,
+                                                ),
                                             ),
                                             spacing="3",
                                             width="100%",

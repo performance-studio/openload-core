@@ -19,6 +19,7 @@ type Scheduler struct {
 	analyticsUC   *appanalytics.Usecase
 	ticker        *time.Ticker
 	done          chan bool
+	cronParser    cron.Parser
 }
 
 // NewScheduler creates a new scheduler.
@@ -32,6 +33,7 @@ func NewScheduler(
 		scheduledUC:   scheduledUC,
 		analyticsUC:   analyticsUC,
 		done:          make(chan bool),
+		cronParser:    cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
 	}
 }
 
@@ -72,11 +74,10 @@ func (s *Scheduler) tick(ctx context.Context) {
 	}
 
 	now := time.Now()
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
 	for _, run := range runs {
 		// Parse cron expression
-		schedule, err := parser.Parse(run.CronExpression)
+		schedule, err := s.cronParser.Parse(run.CronExpression)
 		if err != nil {
 			log.Printf("Scheduler: invalid cron expression '%s' for run %s: %v", run.CronExpression, run.ScheduledRunID, err)
 			continue
@@ -120,8 +121,9 @@ func (s *Scheduler) executeRun(ctx context.Context, sr *domscheduled.ScheduledRu
 			Kind:        sr.Kind,
 			TargetURL:   sr.TargetURL,
 			LoadProfile: sr.LoadProfile,
+			LoadMode:    sr.LoadMode,
 			LoadShape: appanalytics.LoadShapeRequest{
-				Workers:         sr.Workers,
+				LoadValue:       sr.LoadValue,
 				RampUpSeconds:   sr.RampUpSeconds,
 				DurationSeconds: sr.DurationSeconds,
 			},

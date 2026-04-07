@@ -1,7 +1,7 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...states import ProjectState
+from ...features.projects.state import ProjectState
 
 
 def _http_urls_section() -> rx.Component:

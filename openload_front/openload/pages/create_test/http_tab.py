@@ -1,3 +1,5 @@
+from typing import Any
+
 import reflex as rx
 
 from ...states import LoadTestState
@@ -5,10 +7,10 @@ from .common import top_field, key_value_editor, body_payload_editor, import_dia
 
 
 def route_change(index: int, field: str):
-    return lambda value: LoadTestState.update_http_route(index, field, value)
+    return lambda value: LoadTestState.update_http_route(index, field, value)  # type: ignore[reportCallIssue]
 
 
-def route_row(route: rx.Var[dict], index: int) -> rx.Component:
+def route_row(route: Any, index: int) -> rx.Component:
     return rx.card(
         rx.vstack(
             rx.hstack(
@@ -23,7 +25,7 @@ def route_row(route: rx.Var[dict], index: int) -> rx.Component:
                     size="2",
                     variant="soft",
                     color_scheme="red",
-                    on_click=LoadTestState.remove_http_route(index),
+                    on_click=LoadTestState.remove_http_route(index),  # type: ignore[reportCallIssue]
                 ),
                 width="100%",
                 align="center",
@@ -100,13 +102,13 @@ def route_row(route: rx.Var[dict], index: int) -> rx.Component:
                     ),
                 ),
                 top_field(
-                    "P95 Max RT (ms)",
-                    "Test passes this route if p95 stays below the value.",
+                    "P99 Max RT (ms)",
+                    "Test passes this route if p99 stays below the value.",
                     rx.input(
-                        value=route.p95_latency_ms,
+                        value=route.p99_latency_ms,
                         type="number",
                         min="1",
-                        on_change=route_change(index, "p95_latency_ms"),
+                        on_change=route_change(index, "p99_latency_ms"),
                     ),
                 ),
                 columns="2",
@@ -170,7 +172,7 @@ def http_config_card() -> rx.Component:
                     value=LoadTestState.target_url,
                     placeholder="https://api.example.com",
                     size="3",
-                    on_change=LoadTestState.set_target_url,
+                    on_change=LoadTestState.set_target_url,  # type: ignore[reportArgumentType]
                     width="100%",
                 ),
             ),
@@ -181,7 +183,7 @@ def http_config_card() -> rx.Component:
                     rx.input(
                         value=LoadTestState.test_name,
                         placeholder="Checkout smoke",
-                        on_change=LoadTestState.set_test_name,
+                        on_change=LoadTestState.set_test_name,  # type: ignore[reportArgumentType]
                     ),
                 ),
                 columns="1",
@@ -195,7 +197,7 @@ def http_config_card() -> rx.Component:
                     rx.select(
                         LoadTestState.projects_list,
                         value=LoadTestState.selected_project_iid,
-                        on_change=lambda iid: LoadTestState.on_select_project(iid),
+                        on_change=LoadTestState.on_select_project,  # type: ignore[reportArgumentType]
                         placeholder="Choose project",
                     ),
                 ),
@@ -207,7 +209,7 @@ def http_config_card() -> rx.Component:
                         rx.select(
                             LoadTestState.services_list,
                             value=LoadTestState.selected_service_iid,
-                            on_change=lambda iid: LoadTestState.on_select_service(iid),
+                            on_change=LoadTestState.on_select_service,  # type: ignore[reportArgumentType]
                             placeholder="Choose service",
                         ),
                     ),
@@ -225,27 +227,44 @@ def http_config_card() -> rx.Component:
                     rx.select(
                         LoadTestState.load_profile_options,
                         value=LoadTestState.load_profile,
-                        on_change=LoadTestState.set_load_profile,
+                        on_change=LoadTestState.set_load_profile,  # type: ignore[reportArgumentType]
                     ),
                 ),
                 top_field(
-                    "Workers",
-                    "Concurrent users or workers for the run.",
+                    "Load Mode",
+                    "How to apply load: Workers (concurrent) or RPS (rate-based).",
+                    rx.select(
+                        ["workers", "rps"],
+                        value=LoadTestState.load_mode,
+                        on_change=LoadTestState.set_load_mode,  # type: ignore[reportArgumentType]
+                    ),
+                ),
+                top_field(
+                    rx.cond(
+                        LoadTestState.load_mode == "rps",
+                        "Target RPS",
+                        "Workers",
+                    ),
+                    rx.cond(
+                        LoadTestState.load_mode == "rps",
+                        "Target requests per second.",
+                        "Concurrent users or workers for the run.",
+                    ),
                     rx.input(
-                        value=LoadTestState.workers,
+                        value=LoadTestState.load_value,
                         type="number",
                         min="0",
-                        on_change=LoadTestState.set_workers,
+                        on_change=LoadTestState.set_load_value,  # type: ignore[reportArgumentType]
                     ),
                 ),
                 top_field(
                     "Ramp-Up Seconds",
-                    "Time budget to reach the configured concurrency.",
+                    "Time budget to reach the configured load.",
                     rx.input(
                         value=LoadTestState.ramp_up_seconds,
                         type="number",
                         min="0",
-                        on_change=LoadTestState.set_ramp_up_seconds,
+                        on_change=LoadTestState.set_ramp_up_seconds,  # type: ignore[reportArgumentType]
                     ),
                 ),
                 top_field(
@@ -255,7 +274,7 @@ def http_config_card() -> rx.Component:
                         value=LoadTestState.duration_seconds,
                         type="number",
                         min="0",
-                        on_change=LoadTestState.set_duration_seconds,
+                        on_change=LoadTestState.set_duration_seconds,  # type: ignore[reportArgumentType]
                     ),
                 ),
                 columns="5",
@@ -277,7 +296,7 @@ def routes_card() -> rx.Component:
                     rx.heading("Routes", size="5"),
                     rx.text(
                         "Each route captures request shape and a small SLA: "
-                        "expected status plus a p95 response-time target.",
+                        "expected status plus a p99 response-time target.",
                         size="3",
                         color=rx.color("gray", 11),
                     ),
@@ -293,7 +312,7 @@ def routes_card() -> rx.Component:
                 rx.button(
                     "Add Route",
                     size="2",
-                    on_click=LoadTestState.add_http_route,
+                    on_click=LoadTestState.add_http_route,  # type: ignore[reportArgumentType]
                 ),
                 width="100%",
                 align="center",
@@ -370,6 +389,76 @@ def contract_and_payload_cards() -> rx.Component:
     )
 
 
+def warmup_settings_card() -> rx.Component:
+    """Card for warmup phase configuration."""
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.vstack(
+                    rx.heading("Warmup Settings", size="5"),
+                    rx.text(
+                        "Execute requests at a low rate to establish connections before tracking metrics.",
+                        size="3",
+                        color=rx.color("gray", 11),
+                    ),
+                    spacing="1",
+                    align="start",
+                ),
+                rx.spacer(),
+                width="100%",
+                align="center",
+            ),
+            rx.divider(),
+            rx.grid(
+                top_field(
+                    "Enable Warmup",
+                    "Establish connection pool before measuring test metrics.",
+                    rx.checkbox(
+                        checked=LoadTestState.enable_warmup,
+                        on_change=LoadTestState.set_enable_warmup,  # type: ignore[reportArgumentType]
+                    ),
+                ),
+                rx.cond(
+                    LoadTestState.enable_warmup,
+                    top_field(
+                        "Warmup Duration (seconds)",
+                        "How long to warm up before starting measurements.",
+                        rx.input(
+                            value=LoadTestState.warmup_duration_seconds,
+                            placeholder="5",
+                            type="number",
+                            size="3",
+                            on_change=LoadTestState.set_warmup_duration_seconds,  # type: ignore[reportArgumentType]
+                        ),
+                    ),
+                    rx.box(),
+                ),
+                rx.cond(
+                    LoadTestState.enable_warmup,
+                    top_field(
+                        "Warmup RPS (optional)",
+                        "Requests per second during warmup. Leave blank for auto (min 2 or 10% of main load).",
+                        rx.input(
+                            value=LoadTestState.warmup_rps,
+                            placeholder="auto",
+                            type="number",
+                            size="3",
+                            on_change=LoadTestState.set_warmup_rps,  # type: ignore[reportArgumentType]
+                        ),
+                    ),
+                    rx.box(),
+                ),
+                columns="2",
+                spacing="2",
+                width="100%",
+            ),
+            spacing="4",
+            width="100%",
+        ),
+        width="100%",
+    )
+
+
 def run_type_card() -> rx.Component:
     """Card for selecting run type (single or scheduled)."""
     return rx.card(
@@ -397,7 +486,7 @@ def run_type_card() -> rx.Component:
                     rx.select(
                         ["single", "scheduled"],
                         value=LoadTestState.run_type,
-                        on_change=LoadTestState.set_run_type,
+                        on_change=LoadTestState.set_run_type,  # type: ignore[reportArgumentType]
                     ),
                 ),
                 rx.cond(
@@ -408,7 +497,7 @@ def run_type_card() -> rx.Component:
                         rx.input(
                             value=LoadTestState.cron_expression,
                             placeholder="0 0 * * * (daily at midnight)",
-                            on_change=LoadTestState.set_cron_expression,
+                            on_change=LoadTestState.set_cron_expression,  # type: ignore[reportArgumentType]
                             border_color=rx.cond(
                                 LoadTestState.cron_valid,
                                 rx.color("gray", 7),
@@ -435,11 +524,11 @@ def submission_card() -> rx.Component:
                 rx.button(
                     "Reset",
                     variant="soft",
-                    on_click=LoadTestState.reset_http_form,
+                    on_click=LoadTestState.reset_http_form,  # type: ignore[reportArgumentType]
                 ),
                 rx.button(
                     "Create Run Draft",
-                    on_click=LoadTestState.submit_http_test,
+                    on_click=LoadTestState.submit_http_test,  # type: ignore[reportArgumentType]
                     disabled=~LoadTestState.can_submit_http,
                 ),
                 spacing="3",
@@ -488,6 +577,7 @@ def http_tab() -> rx.Component:
         http_config_card(),
         routes_card(),
         contract_and_payload_cards(),
+        warmup_settings_card(),
         run_type_card(),
         submission_card(),
         spacing="4",

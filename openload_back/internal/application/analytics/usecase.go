@@ -16,16 +16,18 @@ import (
 )
 
 type Usecase struct {
-	repo      domanalytics.Repository
-	tsRepo    domanalytics.TimeSeriesRepository
-	runners   *infraexec.Registry
+	repo           domanalytics.Repository
+	tsRepo         domanalytics.TimeSeriesRepository
+	runners        *infraexec.Registry
+	contextManager *infraexec.RunContextManager
 }
 
-func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry) *Usecase {
+func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager) *Usecase {
 	return &Usecase{
-		repo:    repo,
-		tsRepo:  tsRepo,
-		runners: runners,
+		repo:           repo,
+		tsRepo:         tsRepo,
+		runners:        runners,
+		contextManager: contextManager,
 	}
 }
 
@@ -35,13 +37,21 @@ func (u *Usecase) ListRuns() ([]domanalytics.Run, error) {
 		return nil, err
 	}
 
+	// Batch check history for all runs instead of N+1 queries
+	runIDs := make([]string, len(runs))
+	for i := range runs {
+		runIDs[i] = runs[i].RunID
+	}
+
+	hasHistoryMap, historyErr := u.tsRepo.HasHistoryBatch(runIDs)
+	if historyErr != nil {
+		return nil, historyErr
+	}
+
 	for index := range runs {
-		hasHistory, historyErr := u.tsRepo.HasHistory(runs[index].RunID)
-		if historyErr != nil {
-			return nil, historyErr
-		}
-		runs[index].HasReport = hasHistory
+		runs[index].HasReport = hasHistoryMap[runs[index].RunID]
 		normalizeRunStatus(&runs[index])
+		runs[index].RoundTimeValues()
 	}
 
 	return runs, nil
@@ -59,7 +69,33 @@ func (u *Usecase) GetRun(runID string) (*domanalytics.Run, error) {
 	}
 	run.HasReport = hasHistory
 	normalizeRunStatus(run)
+	run.RoundTimeValues()
 	return run, nil
+}
+
+func (u *Usecase) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
+	result, err := u.repo.ListRunsPaginated(filter)
+	if err != nil {
+		return nil, err
+	}
+
+	runIDs := make([]string, len(result.Runs))
+	for i := range result.Runs {
+		runIDs[i] = result.Runs[i].RunID
+	}
+
+	hasHistoryMap, err := u.tsRepo.HasHistoryBatch(runIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	for i := range result.Runs {
+		result.Runs[i].HasReport = hasHistoryMap[result.Runs[i].RunID]
+		normalizeRunStatus(&result.Runs[i])
+		result.Runs[i].RoundTimeValues()
+	}
+
+	return result, nil
 }
 
 func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string) ([]domanalytics.Run, error) {
@@ -74,14 +110,26 @@ func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string) ([]domanalyti
 	for _, runID := range runIDs {
 		run, err := u.repo.GetRun(runID)
 		if err != nil {
+			// Log error but continue fetching other runs
 			continue
 		}
-		hasHistory, err := u.tsRepo.HasHistory(runID)
-		if err == nil {
-			run.HasReport = hasHistory
-		}
 		normalizeRunStatus(run)
+		run.RoundTimeValues()
 		runs = append(runs, *run)
+	}
+
+	// Batch check history for all runs instead of N+1 queries
+	if len(runs) > 0 {
+		runIDsForHistory := make([]string, len(runs))
+		for i := range runs {
+			runIDsForHistory[i] = runs[i].RunID
+		}
+		hasHistoryMap, err := u.tsRepo.HasHistoryBatch(runIDsForHistory)
+		if err == nil {
+			for i := range runs {
+				runs[i].HasReport = hasHistoryMap[runs[i].RunID]
+			}
+		}
 	}
 
 	return runs, nil
@@ -116,7 +164,8 @@ func (u *Usecase) CreateRunDraft(request CreateRunRequest, scheduledRunID *strin
 		Kind:            strings.TrimSpace(request.Kind),
 		TargetURL:       strings.TrimSpace(request.TargetURL),
 		LoadProfile:     strings.TrimSpace(request.LoadProfile),
-		Workers:         request.LoadShape.Workers,
+		LoadMode:        strings.TrimSpace(request.LoadMode),
+		LoadValue:       request.LoadShape.LoadValue,
 		RampUpSeconds:   request.LoadShape.RampUpSeconds,
 		DurationSeconds: request.LoadShape.DurationSeconds,
 		ConfigJSON:      string(configBytes),
@@ -136,8 +185,18 @@ func (u *Usecase) StartRunExecution(run *domanalytics.Run, request CreateRunRequ
 	go u.executeRun(run, request)
 }
 
+// updateRunStatus updates the run status and ended time, then persists to repository.
+func (u *Usecase) updateRunStatus(run *domanalytics.Run, status string) {
+	run.Status = status
+	now := time.Now()
+	run.EndedAt = &now
+	_ = u.repo.UpdateRun(run)
+}
+
 func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
+	startedAt := time.Now()
 	run.Status = domanalytics.RunStatusRunning
+	run.StartedAt = &startedAt
 	if err := u.repo.UpdateRun(run); err != nil {
 		return
 	}
@@ -148,26 +207,34 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 	// Look up runner for protocol
 	runner, ok := u.runners.Get(plan.Kind)
 	if !ok {
-		run.Status = domanalytics.RunStatusFailed
-		_ = u.repo.UpdateRun(run)
+		u.updateRunStatus(run, domanalytics.RunStatusFailed)
 		return
 	}
 
-	// Execute with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(request.LoadShape.DurationSeconds)*time.Second)
+	// Execute with timeout — must account for warmup phase on top of the main test duration
+	totalSeconds := request.LoadShape.DurationSeconds + request.LoadShape.WarmupDurationSec
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(totalSeconds)*time.Second)
 	defer cancel()
+
+	// Store context cancel function so it can be cancelled externally
+	u.contextManager.Store(run.RunID, cancel)
+	defer u.contextManager.Delete(run.RunID)
 
 	execResult, err := runner.Execute(ctx, plan)
 	if err != nil {
-		run.Status = domanalytics.RunStatusFailed
-		_ = u.repo.UpdateRun(run)
+		u.updateRunStatus(run, domanalytics.RunStatusFailed)
+		return
+	}
+
+	// Check if context was cancelled (stopped by user)
+	if ctx.Err() == context.Canceled {
+		u.updateRunStatus(run, domanalytics.RunStatusStopped)
 		return
 	}
 
 	// Map execution result back to analytics entities
 	if err := u.persistExecutionResult(run, execResult); err != nil {
-		run.Status = domanalytics.RunStatusFailed
-		_ = u.repo.UpdateRun(run)
+		u.updateRunStatus(run, domanalytics.RunStatusFailed)
 		return
 	}
 }
@@ -176,17 +243,8 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	// Convert routes to request stats
 	requestStats := make([]domanalytics.RequestStat, 0, len(result.Routes))
 	for _, route := range result.Routes {
-		p50 := percentile(route.ResponseTimesMS, 50)
-		p66 := percentile(route.ResponseTimesMS, 66)
-		p75 := percentile(route.ResponseTimesMS, 75)
-		p80 := percentile(route.ResponseTimesMS, 80)
-		p90 := percentile(route.ResponseTimesMS, 90)
-		p95 := percentile(route.ResponseTimesMS, 95)
-		p98 := percentile(route.ResponseTimesMS, 98)
-		p99 := percentile(route.ResponseTimesMS, 99)
-		p999 := percentile(route.ResponseTimesMS, 99.9)
-		p9999 := percentile(route.ResponseTimesMS, 99.99)
-		p100 := percentile(route.ResponseTimesMS, 100)
+		// Calculate all percentiles in one sort pass
+		percData := percentiles(route.ResponseTimesMS, 50, 66, 75, 80, 90, 95, 98, 99, 99.9, 99.99, 100)
 
 		avgContentSize := 0.0
 		if route.Requests > 0 {
@@ -204,24 +262,24 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 			Name:        route.Path,
 			Requests:    route.Requests,
 			Failures:    route.Failures,
-			Median:      percentile(route.ResponseTimesMS, 50),
+			Median:      percData[50],
 			Avg:         average(route.ResponseTimesMS),
 			Min:         minFloat(route.ResponseTimesMS),
 			Max:         maxFloat(route.ResponseTimesMS),
 			ContentSize: avgContentSize,
 			ReqPerSec:   float64(route.Requests) / float64(durationSec),
 			FailPerSec:  float64(route.Failures) / float64(durationSec),
-			P50:         p50,
-			P66:         p66,
-			P75:         p75,
-			P80:         p80,
-			P90:         p90,
-			P95:         p95,
-			P98:         p98,
-			P99:         p99,
-			P999:        p999,
-			P9999:       p9999,
-			P100:        p100,
+			P50:         percData[50],
+			P66:         percData[66],
+			P75:         percData[75],
+			P80:         percData[80],
+			P90:         percData[90],
+			P95:         percData[95],
+			P98:         percData[98],
+			P99:         percData[99],
+			P999:        percData[99.9],
+			P9999:       percData[99.99],
+			P100:        percData[100],
 		})
 	}
 
@@ -273,6 +331,8 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	run.MaxTime = maxFloat(allTimes)
 	run.SLAPassed = result.SLAPassed
 	run.SLAFailed = result.SLAFailed
+	now := time.Now()
+	run.EndedAt = &now
 
 	return u.repo.UpdateRun(run)
 }
@@ -292,19 +352,22 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) domexec.Plan {
 			Weight:      r.Weight,
 			SLA: domexec.RouteSLA{
 				ExpectedStatusCode: r.SuccessCriteria.ExpectedStatusCode,
-				P95LatencyMS:       r.SuccessCriteria.P95LatencyMS,
+				P99LatencyMS:       r.SuccessCriteria.P99LatencyMS,
 			},
 		}
 	}
 
 	return domexec.Plan{
-		Kind:            strings.TrimSpace(req.Kind),
-		TargetURL:       strings.TrimSpace(req.TargetURL),
-		LoadProfile:     strings.TrimSpace(req.LoadProfile),
-		Workers:         req.LoadShape.Workers,
-		RampUpSeconds:   req.LoadShape.RampUpSeconds,
-		DurationSeconds: req.LoadShape.DurationSeconds,
-		Routes:          routes,
+		Kind:              strings.TrimSpace(req.Kind),
+		TargetURL:         strings.TrimSpace(req.TargetURL),
+		LoadProfile:       strings.TrimSpace(req.LoadProfile),
+		LoadMode:          strings.TrimSpace(req.LoadMode),
+		LoadValue:         req.LoadShape.LoadValue,
+		RampUpSeconds:     req.LoadShape.RampUpSeconds,
+		DurationSeconds:   req.LoadShape.DurationSeconds,
+		Routes:            routes,
+		WarmupDurationSec: req.LoadShape.WarmupDurationSec,
+		WarmupRPS:         req.LoadShape.WarmupRPS,
 	}
 }
 
@@ -337,8 +400,16 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 		return fmt.Errorf("kind is required")
 	}
 
-	if kind != "http" && kind != "grpc" {
-		return fmt.Errorf("kind must be http or grpc")
+	validKinds := []string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindGraphQL, domexec.KindSOAP, domexec.KindWebSocket}
+	isValidKind := false
+	for _, valid := range validKinds {
+		if kind == valid {
+			isValidKind = true
+			break
+		}
+	}
+	if !isValidKind {
+		return fmt.Errorf("kind must be one of: http, grpc, graphql, soap, websocket")
 	}
 
 	targetURL := strings.TrimSpace(request.TargetURL)
@@ -351,8 +422,13 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 		return fmt.Errorf("target_url must be an absolute URL")
 	}
 
-	if request.LoadShape.Workers <= 0 {
-		return fmt.Errorf("load_shape.workers must be greater than 0")
+	if request.LoadShape.LoadValue <= 0 {
+		return fmt.Errorf("load_shape.load_value must be greater than 0")
+	}
+
+	loadMode := strings.TrimSpace(request.LoadMode)
+	if loadMode != domexec.LoadModeWorkers && loadMode != domexec.LoadModeRPS {
+		return fmt.Errorf("load_mode must be '%s' or '%s'", domexec.LoadModeWorkers, domexec.LoadModeRPS)
 	}
 
 	if request.LoadShape.RampUpSeconds <= 0 {
@@ -384,8 +460,8 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 			return fmt.Errorf("routes[%d].success_criteria.expected_status_code must be a valid HTTP status", index)
 		}
 
-		if route.SuccessCriteria.P95LatencyMS <= 0 {
-			return fmt.Errorf("routes[%d].success_criteria.p95_latency_ms must be greater than 0", index)
+		if route.SuccessCriteria.P99LatencyMS <= 0 {
+			return fmt.Errorf("routes[%d].success_criteria.p99_latency_ms must be greater than 0", index)
 		}
 	}
 
@@ -403,6 +479,33 @@ func normalizeRunStatus(run *domanalytics.Run) {
 	}
 
 	run.Status = domanalytics.RunStatusQueued
+}
+
+// percentiles calculates multiple percentiles in a single sort pass
+func percentiles(values []float64, percents ...float64) map[float64]float64 {
+	if len(values) == 0 {
+		result := make(map[float64]float64, len(percents))
+		for _, p := range percents {
+			result[p] = 0
+		}
+		return result
+	}
+
+	sorted := append([]float64(nil), values...)
+	sort.Float64s(sorted)
+
+	result := make(map[float64]float64, len(percents))
+	for _, percent := range percents {
+		position := int(math.Ceil((percent/100)*float64(len(sorted)))) - 1
+		if position < 0 {
+			position = 0
+		}
+		if position >= len(sorted) {
+			position = len(sorted) - 1
+		}
+		result[percent] = sorted[position]
+	}
+	return result
 }
 
 func percentile(values []float64, percent float64) float64 {

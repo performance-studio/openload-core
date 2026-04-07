@@ -85,8 +85,9 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 		Kind:        req.Kind,
 		TargetURL:   req.TargetURL,
 		LoadProfile: req.LoadProfile,
+		LoadMode:    req.LoadMode,
 		LoadShape: appanalytics.LoadShapeRequest{
-			Workers:         req.LoadShape.Workers,
+			LoadValue:       req.LoadShape.LoadValue,
 			RampUpSeconds:   req.LoadShape.RampUpSeconds,
 			DurationSeconds: req.LoadShape.DurationSeconds,
 		},
@@ -112,7 +113,8 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 		Kind:            req.Kind,
 		TargetURL:       req.TargetURL,
 		LoadProfile:     req.LoadProfile,
-		Workers:         req.LoadShape.Workers,
+		LoadMode:        req.LoadMode,
+		LoadValue:       req.LoadShape.LoadValue,
 		RampUpSeconds:   req.LoadShape.RampUpSeconds,
 		DurationSeconds: req.LoadShape.DurationSeconds,
 		ConfigJSON:      string(configJSON),
@@ -237,7 +239,7 @@ func convertRoutes(routes []RouteDefinitionRequest) []appanalytics.RouteDefiniti
 			Weight:      r.Weight,
 			SuccessCriteria: appanalytics.RouteSuccessCriteriaRequest{
 				ExpectedStatusCode: r.SuccessCriteria.ExpectedStatusCode,
-				P95LatencyMS:       r.SuccessCriteria.P95LatencyMS,
+				P99LatencyMS:       r.SuccessCriteria.P99LatencyMS,
 			},
 		}
 	}
@@ -252,7 +254,8 @@ func entityToResponse(sr *domscheduled.ScheduledRun) *ScheduledRunResponse {
 		Kind:            sr.Kind,
 		TargetURL:       sr.TargetURL,
 		LoadProfile:     sr.LoadProfile,
-		Workers:         sr.Workers,
+		LoadMode:        sr.LoadMode,
+		LoadValue:       sr.LoadValue,
 		RampUpSeconds:   sr.RampUpSeconds,
 		DurationSeconds: sr.DurationSeconds,
 		CronExpression:  sr.CronExpression,

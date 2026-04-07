@@ -1,7 +1,8 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...states import ProjectState
+from ...shared.constants.filters import HTTPMethod
+from ...features.projects.state import ProjectState
 
 
 def _field(label: str, helper: str, component: rx.Component) -> rx.Component:
@@ -19,7 +20,7 @@ def _http_url_editor() -> rx.Component:
     def url_row(url: rx.Var[dict], idx: int) -> rx.Component:
         return rx.hstack(
             rx.select(
-                ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"],
+                HTTPMethod.all(),
                 value=url.method,
                 on_change=lambda v: ProjectState.update_http_url(idx, "method", v),
                 size="2",

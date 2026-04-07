@@ -1,6 +1,7 @@
 import reflex as rx
 
 from ...shared.components import base_page
+from ...shared.constants.filters import FilterValue, SortField, RunStatus
 from ...states import AnalyticsState
 from .common import run_card
 
@@ -54,7 +55,7 @@ def sidebar_filters() -> rx.Component:
             rx.vstack(
                 rx.text("Status", size="2", weight="bold"),
                 rx.select(
-                    ["all", "queued", "running", "completed", "failed"],
+                    [FilterValue.ALL] + RunStatus.all(),
                     value=AnalyticsState.filter_status,
                     on_change=AnalyticsState.set_filter_status,
                     width="100%",
@@ -68,7 +69,7 @@ def sidebar_filters() -> rx.Component:
             rx.vstack(
                 rx.text("Sort by", size="2", weight="bold"),
                 rx.select(
-                    ["created_at", "name", "status"],
+                    [SortField.CREATED_AT, SortField.NAME, SortField.STATUS],
                     value=AnalyticsState.sort_by,
                     on_change=AnalyticsState.set_sort_by,
                     placeholder="Date Created",
@@ -121,17 +122,62 @@ def analytics() -> rx.Component:
                 rx.box(
                     rx.vstack(
                         rx.foreach(
-                            AnalyticsState.filtered_runs_var,
-                            lambda run: run_card(run, back_url=AnalyticsState.current_page_url_encoded),
+                            AnalyticsState.paginated_runs_var,
+                            lambda run: run_card(
+                                run,
+                                back_url=(
+                                    AnalyticsState.current_page_url_encoded
+                                ),
+                            ),
                         ),
                         width="100%",
                         spacing="4",
+                    ),
+                    rx.box(
+                        rx.hstack(
+                            rx.button(
+                                "← Previous",
+                                on_click=AnalyticsState.prev_page,
+                                is_disabled=(
+                                    ~AnalyticsState.has_prev_page
+                                ),
+                                size="1",
+                            ),
+                            rx.text(
+                                rx.cond(
+                                    AnalyticsState.total_pages > 0,
+                                    f"Page {AnalyticsState.current_page}"
+                                    f" / {AnalyticsState.total_pages}",
+                                    "No results",
+                                ),
+                                size="2",
+                            ),
+                            rx.button(
+                                "Next →",
+                                on_click=AnalyticsState.next_page,
+                                is_disabled=(
+                                    ~AnalyticsState.has_next_page
+                                ),
+                                size="1",
+                            ),
+                            spacing="2",
+                            justify="center",
+                        ),
+                        position="sticky",
+                        bottom="1.5em",
+                        z_index="40",
+                        padding_y="1rem",
+                        width="100%",
+                        display="flex",
+                        justify_content="center",
                     ),
                     width="100%",
                     height="100%",
                     padding="4",
                     overflow_y="auto",
                     overflow_x="hidden",
+                    display="flex",
+                    flex_direction="column",
                 ),
                 width="100%",
                 height="calc(100vh - 100px)",

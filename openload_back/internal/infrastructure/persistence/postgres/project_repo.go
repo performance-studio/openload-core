@@ -77,12 +77,56 @@ func (r *ProjectRepository) DeleteProject(iid string) error {
 	return nil
 }
 
+func (r *ProjectRepository) ListProjectsPaginated(page, pageSize int) ([]domproj.Project, int64, error) {
+	var projects []domproj.Project
+	var total int64
+
+	if err := r.db.Model(&domproj.Project{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	offset := (page - 1) * pageSize
+
+	if err := r.db.Preload("Services").Order("id desc").Offset(offset).Limit(pageSize).Find(&projects).Error; err != nil {
+		return nil, 0, err
+	}
+	return projects, total, nil
+}
+
 func (r *ProjectRepository) ListServices(projectID uint) ([]domproj.Service, error) {
 	var services []domproj.Service
 	if err := r.db.Where("project_id = ?", projectID).Order("id asc").Find(&services).Error; err != nil {
 		return nil, err
 	}
 	return services, nil
+}
+
+func (r *ProjectRepository) ListServicesPaginated(projectID uint, page, pageSize int) ([]domproj.Service, int64, error) {
+	var services []domproj.Service
+	var total int64
+
+	if err := r.db.Model(&domproj.Service{}).Where("project_id = ?", projectID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	offset := (page - 1) * pageSize
+
+	if err := r.db.Where("project_id = ?", projectID).Order("id asc").Offset(offset).Limit(pageSize).Find(&services).Error; err != nil {
+		return nil, 0, err
+	}
+	return services, total, nil
 }
 
 func (r *ProjectRepository) GetService(projectID uint, iid string) (*domproj.Service, error) {

@@ -7,6 +7,7 @@ from ..core.services.analytics_service import (
     get_request_stats,
     get_run,
 )
+from ..shared.utils.formatting import format_datetime, format_json
 
 
 class RunAnalyticsState(rx.State):
@@ -229,6 +230,43 @@ class RunAnalyticsState(rx.State):
             return dt.strftime("%H:%M:%S %-d %b %Y").lower()
         except Exception:
             return self.run_data.created_at
+
+    @rx.var
+    def started_at_formatted(self) -> str:
+        """Return started_at formatted as 'HH:MM:SS DD mon YYYY', fallback to created_at."""
+        if self.run_data is None:
+            return ""
+        # Prefer started_at if available, fallback to created_at
+        timestamp = self.run_data.started_at or self.run_data.created_at
+        return format_datetime(timestamp) if timestamp else ""
+
+    @rx.var
+    def ended_at_formatted(self) -> str:
+        """Return ended_at formatted as 'HH:MM:SS DD mon YYYY'."""
+        if self.run_data is None or not self.run_data.ended_at:
+            return ""
+        return format_datetime(self.run_data.ended_at)
+
+    @rx.var
+    def planned_payload_json(self) -> str:
+        """Return config_json formatted as pretty-printed JSON."""
+        if self.run_data is None or not self.run_data.config_json:
+            return ""
+        return format_json(self.run_data.config_json)
+
+    def navigate_to_repeat_test(self):
+        """Navigate to /create-test with repeat_run_id query param."""
+        return rx.redirect(f"/create-test?repeat_run_id={self._current_run_id}")
+
+    def cancel_run(self):
+        """Cancel the running test."""
+        from ..core.api import AnalyticsAPIClient
+        result = AnalyticsAPIClient.cancel_run(self._current_run_id)
+        if result:
+            self.load_run_data(self._current_run_id)
+            yield rx.toast("Test stop requested", duration=3)
+        else:
+            yield rx.toast("Failed to stop test", duration=3)
 
     def toggle_series(self, series_name: str) -> None:
         """Toggle visibility of a series in the performance chart."""

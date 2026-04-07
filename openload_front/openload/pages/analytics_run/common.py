@@ -4,7 +4,7 @@ from ...shared.components.charts import (
     analytics_chart,
     response_time_chart,
 )
-from ...shared.utils.formatting import format_datetime
+from ...shared.utils.formatting import format_datetime, format_json
 from ...states import RunAnalyticsState
 
 
@@ -259,18 +259,72 @@ def run_info_grid() -> rx.Component:
                 width="100%",
             ),
             rx.divider(),
-            # Created At timestamp
-            rx.vstack(
-                rx.text(
-                    "Started At",
-                    size="2",
-                    color=rx.color("gray", 11),
+            # Created At and Ended At timestamps
+            rx.hstack(
+                rx.vstack(
+                    rx.text(
+                        "Started At",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    rx.text(
+                        RunAnalyticsState.started_at_formatted,
+                        size="3",
+                        weight="bold",
+                    ),
+                    width="100%",
                 ),
-                rx.text(
-                    RunAnalyticsState.created_at_formatted,
+                rx.cond(
+                    RunAnalyticsState.ended_at_formatted != "",
+                    rx.vstack(
+                        rx.text(
+                            "Ended At",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        rx.text(
+                            RunAnalyticsState.ended_at_formatted,
+                            size="3",
+                            weight="bold",
+                        ),
+                        width="100%",
+                    ),
+                    rx.box(),
+                ),
+                width="100%",
+                spacing="6",
+            ),
+            rx.divider(),
+            # Action buttons
+            rx.hstack(
+                # Stop button (only visible when running)
+                rx.cond(
+                    RunAnalyticsState.run_data.status == "running",
+                    rx.button(
+                        rx.icon("square", size=16),
+                        "Stop",
+                        on_click=RunAnalyticsState.cancel_run,
+                        size="3",
+                        color_scheme="red",
+                        variant="solid",
+                    ),
+                    rx.button(
+                        rx.icon("square", size=16),
+                        "Stop",
+                        size="3",
+                        color_scheme="gray",
+                        is_disabled=True,
+                    ),
+                ),
+                # Repeat test button
+                rx.button(
+                    rx.icon("repeat-2", size=16),
+                    "Repeat test",
+                    on_click=RunAnalyticsState.navigate_to_repeat_test,
                     size="3",
-                    weight="bold",
+                    variant="outline",
                 ),
+                spacing="2",
                 width="100%",
             ),
             spacing="4",
@@ -357,6 +411,27 @@ def run_analytics_loaded_view() -> rx.Component:
                     rx.hstack(
                         rx.heading("General Information", size="5"),
                         rx.cond(
+                            RunAnalyticsState.run_data.status == "completed",
+                            rx.badge("Completed", color_scheme="green"),
+                            rx.cond(
+                                RunAnalyticsState.run_data.status == "running",
+                                rx.badge("Running", color_scheme="blue"),
+                                rx.cond(
+                                    RunAnalyticsState.run_data.status == "stopped",
+                                    rx.badge("Stopped", color_scheme="orange"),
+                                    rx.cond(
+                                        RunAnalyticsState.run_data.status == "failed",
+                                        rx.badge("Failed", color_scheme="red"),
+                                        rx.cond(
+                                            RunAnalyticsState.run_data.status == "queued",
+                                            rx.badge("Queued", color_scheme="gray"),
+                                            rx.box(),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        rx.cond(
                             RunAnalyticsState.run_data.scheduled_run_id != "",
                             rx.badge("Scheduled Execution", color_scheme="blue"),
                             rx.box(),
@@ -426,6 +501,23 @@ def run_analytics_loaded_view() -> rx.Component:
                         align="start",
                     ),
                     response_time_chart(),
+                    spacing="4",
+                    width="100%",
+                ),
+                width="100%",
+            ),
+            rx.card(
+                rx.vstack(
+                    rx.heading("Planned Payload", size="5"),
+                    rx.text(
+                        "Original request configuration sent to the load runner",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    rx.code_block(
+                        RunAnalyticsState.planned_payload_json,
+                        language="json",
+                    ),
                     spacing="4",
                     width="100%",
                 ),

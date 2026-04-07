@@ -2,10 +2,29 @@
 
 from ..api.client import ProjectAPIClient
 
+# Simple in-memory cache for projects
+_projects_cache: dict = {"data": None, "loaded": False}
 
-def get_projects() -> list[dict]:
-    """Get all projects."""
-    return ProjectAPIClient.list_projects()
+
+def get_projects(use_cache: bool = True) -> list[dict]:
+    """Get all projects.
+
+    Args:
+        use_cache: If True, use cached projects if available. If False, refresh from API.
+    """
+    if use_cache and _projects_cache["loaded"] and _projects_cache["data"] is not None:
+        return _projects_cache["data"]
+
+    projects = ProjectAPIClient.list_projects()
+    _projects_cache["data"] = projects
+    _projects_cache["loaded"] = True
+    return projects
+
+
+def invalidate_projects_cache():
+    """Invalidate the projects cache."""
+    _projects_cache["data"] = None
+    _projects_cache["loaded"] = False
 
 
 def get_project(iid: str) -> dict | None:
@@ -25,9 +44,11 @@ def get_service(project_iid: str, service_iid: str) -> dict | None:
 
 def create_project(iid: str, name: str, description: str = "") -> dict:
     """Create a new project."""
-    return ProjectAPIClient.create_project(
+    result = ProjectAPIClient.create_project(
         {"iid": iid, "name": name, "description": description}
     )
+    invalidate_projects_cache()
+    return result
 
 
 def create_service(
@@ -56,7 +77,9 @@ def create_service(
         payload["http_urls"] = http_urls
     if grpc_methods:
         payload["grpc_methods"] = grpc_methods
-    return ProjectAPIClient.create_service(project_iid, payload)
+    result = ProjectAPIClient.create_service(project_iid, payload)
+    invalidate_projects_cache()
+    return result
 
 
 def update_project(iid: str, name: str, description: str = "", new_iid: str = "") -> dict:
@@ -64,12 +87,16 @@ def update_project(iid: str, name: str, description: str = "", new_iid: str = ""
     payload: dict = {"name": name, "description": description}
     if new_iid and new_iid != iid:
         payload["iid"] = new_iid
-    return ProjectAPIClient.update_project(iid, payload)
+    result = ProjectAPIClient.update_project(iid, payload)
+    invalidate_projects_cache()
+    return result
 
 
 def delete_project(iid: str) -> dict:
     """Delete a project."""
-    return ProjectAPIClient.delete_project(iid)
+    result = ProjectAPIClient.delete_project(iid)
+    invalidate_projects_cache()
+    return result
 
 
 def update_service(
@@ -100,9 +127,13 @@ def update_service(
         payload["http_urls"] = http_urls
     if grpc_methods:
         payload["grpc_methods"] = grpc_methods
-    return ProjectAPIClient.update_service(project_iid, service_iid, payload)
+    result = ProjectAPIClient.update_service(project_iid, service_iid, payload)
+    invalidate_projects_cache()
+    return result
 
 
 def delete_service(project_iid: str, service_iid: str) -> dict:
     """Delete a service."""
-    return ProjectAPIClient.delete_service(project_iid, service_iid)
+    result = ProjectAPIClient.delete_service(project_iid, service_iid)
+    invalidate_projects_cache()
+    return result

@@ -19,6 +19,10 @@ class Run:
     service_iid: str = ""
     created_at: str = ""
     scheduled_run_id: str = ""
+    status: str = ""
+    config_json: str = ""
+    started_at: str = ""
+    ended_at: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> "Run":
@@ -36,6 +40,10 @@ class Run:
             service_iid=data.get("service_iid", ""),
             created_at=data.get("created_at", ""),
             scheduled_run_id=data.get("scheduled_run_id", ""),
+            status=data.get("status", ""),
+            config_json=data.get("config_json", ""),
+            started_at=data.get("started_at", ""),
+            ended_at=data.get("ended_at", ""),
         )
 
 

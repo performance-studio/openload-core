@@ -70,6 +70,33 @@ func (r *HistoryRepository) HasHistory(runID string) (bool, error) {
 	return count > 0, nil
 }
 
+// HasHistoryBatch checks which runs have history in a single query
+func (r *HistoryRepository) HasHistoryBatch(runIDs []string) (map[string]bool, error) {
+	if len(runIDs) == 0 {
+		return map[string]bool{}, nil
+	}
+
+	// Get distinct run IDs that have history
+	var runsWithHistory []string
+	if err := r.db.Model(&historyRow{}).
+		Where("run_id IN ?", runIDs).
+		Distinct("run_id").
+		Pluck("run_id", &runsWithHistory).Error; err != nil {
+		return nil, err
+	}
+
+	// Build result map
+	result := make(map[string]bool, len(runIDs))
+	for _, id := range runIDs {
+		result[id] = false
+	}
+	for _, id := range runsWithHistory {
+		result[id] = true
+	}
+
+	return result, nil
+}
+
 // GetRunsByScheduledRunID retrieves all distinct runs executed by a scheduled run
 func (r *HistoryRepository) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
 	var runIDs []string

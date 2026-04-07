@@ -26,3 +26,15 @@ def format_datetime(date_str: str) -> str:
         return dt.strftime("%H:%M:%S %-d %b %Y").lower()
     except Exception:
         return date_str
+
+
+def format_json(json_str: str | None) -> str:
+    """Format JSON string with indentation for display."""
+    if not json_str:
+        return ""
+    try:
+        import json
+        parsed = json.loads(json_str)
+        return json.dumps(parsed, indent=2)
+    except Exception:
+        return json_str or ""

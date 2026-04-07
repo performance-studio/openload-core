@@ -4,9 +4,27 @@ from ..entities import HistoryData, RequestStat, Run
 from ..api.client import AnalyticsAPIClient
 
 
-def get_runs() -> list[dict]:
-    """Get all runs as raw dicts (used by state for searching)."""
-    return AnalyticsAPIClient.get_runs()
+def get_runs(
+    page: int = 1,
+    page_size: int = 20,
+    search: str = "",
+    status: str = "",
+    project_iid: str = "",
+    service_iid: str = "",
+    sort_by: str = "created_at",
+    sort_order: str = "desc",
+) -> dict:
+    """Get paginated runs. Returns {runs, total, page, page_size}."""
+    return AnalyticsAPIClient.get_runs(
+        page=page,
+        page_size=page_size,
+        search=search,
+        status=status,
+        project_iid=project_iid,
+        service_iid=service_iid,
+        sort_by=sort_by,
+        sort_order=sort_order,
+    )
 
 
 def get_run(run_id: str) -> Run | None:
@@ -16,15 +34,21 @@ def get_run(run_id: str) -> Run | None:
 
 
 def get_request_stats(run_id: str) -> list[RequestStat]:
-    """Get request statistics for a run, transformed to RequestStat entities."""
+    """Get request statistics for a run."""
     raw_list = AnalyticsAPIClient.get_request_stats(run_id)
-    return [RequestStat.from_dict(item) for item in raw_list] if raw_list else []
+    return (
+        [RequestStat.from_dict(item) for item in raw_list]
+        if raw_list else []
+    )
 
 
 def get_history_data(run_id: str) -> list[HistoryData]:
-    """Get history data for a run, transformed to HistoryData entities."""
+    """Get history data for a run."""
     raw_list = AnalyticsAPIClient.get_run_history(run_id)
-    return [HistoryData.from_dict(item) for item in raw_list] if raw_list else []
+    return (
+        [HistoryData.from_dict(item) for item in raw_list]
+        if raw_list else []
+    )
 
 
 def get_analytics_chart_data(history: list[HistoryData]) -> list[dict]:

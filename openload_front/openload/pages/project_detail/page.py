@@ -1,7 +1,7 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...states import ProjectState
+from ...features.projects.state import ProjectState
 
 
 def _protocol_badge(protocol: rx.Var) -> rx.Component:
@@ -86,12 +86,64 @@ def _services_section() -> rx.Component:
         ),
         rx.cond(
             ProjectState.current_services.length() > 0,
-            rx.flex(
-                rx.foreach(ProjectState.current_services, _service_card),
+            rx.vstack(
+                rx.flex(
+                    rx.foreach(
+                        ProjectState.paginated_services,
+                        _service_card,
+                    ),
+                    spacing="5",
+                    width="100%",
+                    flex_wrap="wrap",
+                    gap="1.25rem",
+                ),
+                rx.box(
+                    rx.hstack(
+                        rx.button(
+                            "← Previous",
+                            on_click=(
+                                ProjectState.services_prev_page
+                            ),
+                            is_disabled=(
+                                ~ProjectState.services_has_prev
+                            ),
+                            size="1",
+                        ),
+                        rx.text(
+                            rx.cond(
+                                ProjectState.services_total_pages
+                                > 0,
+                                f"Page "
+                                f"{ProjectState.services_page}"
+                                f" / "
+                                f"{ProjectState.services_total_pages}",
+                                "No services",
+                            ),
+                            size="2",
+                        ),
+                        rx.button(
+                            "Next →",
+                            on_click=(
+                                ProjectState.services_next_page
+                            ),
+                            is_disabled=(
+                                ~ProjectState.services_has_next
+                            ),
+                            size="1",
+                        ),
+                        spacing="2",
+                        justify="center",
+                    ),
+                    position="sticky",
+                    bottom="1.5em",
+                    z_index="40",
+                    padding_y="1rem",
+                    width="100%",
+                    display="flex",
+                    justify_content="center",
+                ),
                 spacing="5",
                 width="100%",
-                flex_wrap="wrap",
-                gap="1.25rem",
             ),
             rx.box(
                 rx.vstack(

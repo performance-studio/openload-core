@@ -1,3 +1,5 @@
+from typing import Any
+
 import reflex as rx
 
 from ...features.load_test.state import BODY_CONTENT_TYPE_OPTIONS
@@ -5,8 +7,8 @@ from ...states import LoadTestState
 
 
 def top_field(
-    label: str,
-    helper: str,
+    label: Any,
+    helper: Any,
     field: rx.Component,
 ) -> rx.Component:
     return rx.vstack(
@@ -25,7 +27,7 @@ def route_item_change(
     item_index: int,
     field: str,
 ):
-    return lambda value: LoadTestState.update_http_route_item(
+    return lambda value: LoadTestState.update_http_route_item(  # type: ignore[reportCallIssue]
         route_index,
         collection,
         item_index,
@@ -39,9 +41,9 @@ def key_value_editor(
     collection: str,
     title: str,
     helper: str,
-    items: rx.Var[list[dict]],
+    items: Any,
 ) -> rx.Component:
-    def item_row(item: rx.Var[dict], item_index: int) -> rx.Component:
+    def item_row(item: Any, item_index: int) -> rx.Component:
         # Multi-value items (imported): show compact badge with collapsible dropdown
         # Single-value items: show editable input
         return rx.vstack(
@@ -81,7 +83,7 @@ def key_value_editor(
                     size="2",
                     variant="soft",
                     color_scheme="red",
-                    on_click=LoadTestState.remove_http_route_item(
+                    on_click=LoadTestState.remove_http_route_item(  # type: ignore[reportCallIssue]
                         route_index, collection, item_index
                     ),
                 ),
@@ -135,13 +137,13 @@ def key_value_editor(
                     size="2",
                     variant="soft",
                     color_scheme="blue",
-                    on_click=LoadTestState.open_import_dialog(route_index, collection),
+                    on_click=LoadTestState.open_import_dialog(route_index, collection),  # type: ignore[reportCallIssue]
                 ),
                 rx.button(
                     "Add",
                     size="2",
                     variant="soft",
-                    on_click=LoadTestState.add_http_route_item(route_index, collection),
+                    on_click=LoadTestState.add_http_route_item(route_index, collection),  # type: ignore[reportCallIssue]
                 ),
                 spacing="2",
             ),
@@ -169,27 +171,27 @@ def key_value_editor(
     )
 
 
-def body_payload_editor(route_index: int, body_payload: rx.Var) -> rx.Component:
+def body_payload_editor(route_index: int, body_payload: Any) -> rx.Component:
     """Editor for body payload with content-type selector."""
 
-    def body_field_item_row(item: rx.Var[dict], item_index: int) -> rx.Component:
+    def body_field_item_row(item: Any, item_index: int) -> rx.Component:
         return rx.hstack(
             rx.input(
                 value=item.key,
                 placeholder="key",
-                on_change=lambda val: LoadTestState.update_body_field(route_index, item_index, "key", val),
+                on_change=lambda val: LoadTestState.update_body_field(route_index, item_index, "key", val),  # type: ignore[reportCallIssue]
             ),
             rx.input(
                 value=item.value,
                 placeholder="value",
-                on_change=lambda val: LoadTestState.update_body_field(route_index, item_index, "value", val),
+                on_change=lambda val: LoadTestState.update_body_field(route_index, item_index, "value", val),  # type: ignore[reportCallIssue]
             ),
             rx.icon_button(
                 rx.icon("trash-2"),
                 size="2",
                 variant="soft",
                 color_scheme="red",
-                on_click=LoadTestState.remove_body_field(route_index, item_index),
+                on_click=LoadTestState.remove_body_field(route_index, item_index),  # type: ignore[reportCallIssue]
             ),
             width="100%",
             align="center",
@@ -203,7 +205,7 @@ def body_payload_editor(route_index: int, body_payload: rx.Var) -> rx.Component:
             rx.select(
                 BODY_CONTENT_TYPE_OPTIONS,
                 value=body_payload.content_type,
-                on_change=lambda val: LoadTestState.set_body_content_type(route_index, val),
+                on_change=lambda val: LoadTestState.set_body_content_type(route_index, val),  # type: ignore[reportCallIssue]
             ),
         ),
 
@@ -217,7 +219,7 @@ def body_payload_editor(route_index: int, body_payload: rx.Var) -> rx.Component:
                     rx.text_area(
                         value=body_payload.text_body,
                         min_height="180px",
-                        on_change=lambda val: LoadTestState.set_body_text(route_index, val),
+                        on_change=lambda val: LoadTestState.set_body_text(route_index, val),  # type: ignore[reportCallIssue]
                         placeholder="Your content here...",
                     ),
                 ),
@@ -248,13 +250,13 @@ def body_payload_editor(route_index: int, body_payload: rx.Var) -> rx.Component:
                             size="2",
                             variant="soft",
                             color_scheme="blue",
-                            on_click=LoadTestState.open_import_dialog(route_index, "body_fields"),
+                            on_click=LoadTestState.open_import_dialog(route_index, "body_fields"),  # type: ignore[reportCallIssue]
                         ),
                         rx.button(
                             "Add Field",
                             size="2",
                             variant="soft",
-                            on_click=LoadTestState.add_body_field(route_index),
+                            on_click=LoadTestState.add_body_field(route_index),  # type: ignore[reportCallIssue]
                         ),
                         spacing="2",
                     ),
@@ -301,19 +303,19 @@ def import_dialog(route_index: int) -> rx.Component:
                             "Path Params",
                             size="2",
                             variant=rx.cond(LoadTestState.import_collection == "path_params", "solid", "soft"),
-                            on_click=LoadTestState.set_import_collection("path_params"),
+                            on_click=LoadTestState.set_import_collection("path_params"),  # type: ignore[reportCallIssue]
                         ),
                         rx.button(
                             "Query Params",
                             size="2",
                             variant=rx.cond(LoadTestState.import_collection == "query_params", "solid", "soft"),
-                            on_click=LoadTestState.set_import_collection("query_params"),
+                            on_click=LoadTestState.set_import_collection("query_params"),  # type: ignore[reportCallIssue]
                         ),
                         rx.button(
                             "Headers",
                             size="2",
                             variant=rx.cond(LoadTestState.import_collection == "headers", "solid", "soft"),
-                            on_click=LoadTestState.set_import_collection("headers"),
+                            on_click=LoadTestState.set_import_collection("headers"),  # type: ignore[reportCallIssue]
                         ),
                         spacing="2",
                         wrap="wrap",
@@ -326,7 +328,7 @@ def import_dialog(route_index: int) -> rx.Component:
                     rx.select(
                         ["single", "multi"],
                         value=LoadTestState.import_mode,
-                        on_change=LoadTestState.set_import_mode,
+                        on_change=LoadTestState.set_import_mode,  # type: ignore[reportArgumentType]
                     ),
                     spacing="2",
                     width="100%",
@@ -347,7 +349,7 @@ def import_dialog(route_index: int) -> rx.Component:
                         rx.input(
                             value=LoadTestState.import_key,
                             placeholder="{id}",
-                            on_change=LoadTestState.set_import_key,
+                            on_change=LoadTestState.set_import_key,  # type: ignore[reportArgumentType]
                         ),
                         spacing="2",
                         width="100%",
@@ -357,7 +359,7 @@ def import_dialog(route_index: int) -> rx.Component:
                         rx.select(
                             ["single", "round-robin", "random"],
                             value=LoadTestState.import_strategy,
-                            on_change=LoadTestState.set_import_strategy,
+                            on_change=LoadTestState.set_import_strategy,  # type: ignore[reportArgumentType]
                         ),
                         spacing="2",
                         width="100%",
@@ -389,7 +391,7 @@ def import_dialog(route_index: int) -> rx.Component:
                         "{id}=1\n{item}=book",
                         "1\n2\n3",
                     ),
-                    on_change=LoadTestState.set_import_text,
+                    on_change=LoadTestState.set_import_text,  # type: ignore[reportArgumentType]
                 ),
                 spacing="2",
                 width="100%",
@@ -399,11 +401,11 @@ def import_dialog(route_index: int) -> rx.Component:
                 rx.button(
                     "Cancel",
                     variant="soft",
-                    on_click=LoadTestState.close_import_dialog,
+                    on_click=LoadTestState.close_import_dialog,  # type: ignore[reportArgumentType]
                 ),
                 rx.button(
                     "Import",
-                    on_click=LoadTestState.submit_import_items,
+                    on_click=LoadTestState.submit_import_items,  # type: ignore[reportArgumentType]
                 ),
                 spacing="3",
             ),
@@ -411,5 +413,5 @@ def import_dialog(route_index: int) -> rx.Component:
             width="100%",
             padding="2rem",
         ),
-        is_open=LoadTestState.import_dialog_for_route == route_index,
+        is_open=(LoadTestState.import_dialog_for_route == route_index),
     )

@@ -3,48 +3,54 @@
 from __future__ import annotations
 
 import json
+import logging
 from copy import deepcopy
 
 import reflex as rx
 from pydantic import BaseModel, Field
 
-from ...core.api import create_run_safe
+from ...core.api import create_run_safe, ProjectAPIClient, ScheduledAPIClient, AnalyticsAPIClient
+from ...core.services.project_service import get_projects
+from ...shared.constants.filters import HTTPMethod, LoadProfile
+from ...shared.utils import parse_query_params
+
+logger = logging.getLogger(__name__)
 
 LOAD_PROFILE_DEFAULTS = {
     "smoke": {
-        "workers": "1",
+        "load_value": "10",
         "ramp_up_seconds": "10",
         "duration_seconds": "60",
     },
     "baseline": {
-        "workers": "10",
+        "load_value": "50",
         "ramp_up_seconds": "60",
         "duration_seconds": "300",
     },
     "load": {
-        "workers": "25",
+        "load_value": "100",
         "ramp_up_seconds": "120",
         "duration_seconds": "900",
     },
     "stress": {
-        "workers": "50",
+        "load_value": "200",
         "ramp_up_seconds": "180",
         "duration_seconds": "1200",
     },
     "spike": {
-        "workers": "100",
+        "load_value": "300",
         "ramp_up_seconds": "15",
         "duration_seconds": "180",
     },
     "soak": {
-        "workers": "20",
+        "load_value": "50",
         "ramp_up_seconds": "300",
         "duration_seconds": "7200",
     },
 }
 
-LOAD_PROFILE_OPTIONS = [*LOAD_PROFILE_DEFAULTS.keys(), "custom"]
-HTTP_METHOD_OPTIONS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+LOAD_PROFILE_OPTIONS = [*LOAD_PROFILE_DEFAULTS.keys(), LoadProfile.CUSTOM]
+HTTP_METHOD_OPTIONS = HTTPMethod.all()
 PROTOCOL_OPTIONS = ["inherit", "http", "https"]
 HTTP_VERSION_OPTIONS = ["inherit", "1.1", "2"]
 BODY_CONTENT_TYPE_OPTIONS = ["none", "json", "text", "form-data", "urlencoded", "raw"]
@@ -59,9 +65,9 @@ class KeyValueItem(BaseModel):
 
 
 class BodyPayloadConfig(BaseModel):
-    content_type: str = "none"  # "none" | "json" | "text" | "form-data" | "urlencoded" | "raw"
-    text_body: str = ""  # for json, text, raw modes
-    fields: list[KeyValueItem] = Field(default_factory=list)  # for form-data, urlencoded modes
+    content_type: str = "none"
+    text_body: str = ""
+    fields: list[KeyValueItem] = Field(default_factory=list)
 
 
 class HTTPRouteConfig(BaseModel):
@@ -75,7 +81,7 @@ class HTTPRouteConfig(BaseModel):
     body_payload: BodyPayloadConfig = Field(default_factory=BodyPayloadConfig)
     weight: str = "100"
     expected_status_code: str = "200"
-    p95_latency_ms: str = "199"
+    p99_latency_ms: str = "199"
 
 
 def default_kv_item() -> KeyValueItem:
@@ -91,7 +97,8 @@ class LoadTestState(rx.State):
     test_name: str = ""
     target_url: str = ""
     load_profile: str = "smoke"
-    workers: str = LOAD_PROFILE_DEFAULTS["smoke"]["workers"]
+    load_mode: str = "rps"  # "workers" or "rps" (default "rps")
+    load_value: str = LOAD_PROFILE_DEFAULTS["smoke"]["load_value"]
     ramp_up_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["ramp_up_seconds"]
     duration_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["duration_seconds"]
     http_routes: list[HTTPRouteConfig] = [default_route()]
@@ -111,19 +118,23 @@ class LoadTestState(rx.State):
     show_no_services_toast: bool = False
 
     # Import dialog state (for headers/query params)
-    # -1 means closed; any other value is the route index whose dialog is open
     import_dialog_for_route: int = -1
     import_route_index: int = 0
-    import_collection: str = "path_params"  # "path_params" | "query_params" | "headers"
+    import_collection: str = "path_params"
     import_key: str = ""
     import_strategy: str = "round-robin"
-    import_mode: str = "single"  # "single" | "multi"
+    import_mode: str = "single"
     import_text: str = ""
 
     # Scheduled run settings
-    run_type: str = "single"  # "single" or "scheduled"
+    run_type: str = "single"
     cron_expression: str = ""
     cron_valid: bool = True
+
+    # Warmup settings
+    enable_warmup: bool = False
+    warmup_duration_seconds: str = "0"
+    warmup_rps: str = ""  # Empty = auto (min 2 or 10% of load_value)
 
     def set_active_tab(self, value: str) -> None:
         self.active_tab = value
@@ -137,8 +148,11 @@ class LoadTestState(rx.State):
     def _mark_custom_profile(self) -> None:
         self.load_profile = "custom"
 
-    def set_workers(self, value: str) -> None:
-        self.workers = value
+    def set_load_mode(self, value: str) -> None:
+        self.load_mode = value
+
+    def set_load_value(self, value: str) -> None:
+        self.load_value = value
         self._mark_custom_profile()
 
     def set_ramp_up_seconds(self, value: str) -> None:
@@ -164,17 +178,30 @@ class LoadTestState(rx.State):
         if defaults is None:
             return
 
-        self.workers = defaults["workers"]
+        self.load_value = defaults["load_value"]
         self.ramp_up_seconds = defaults["ramp_up_seconds"]
         self.duration_seconds = defaults["duration_seconds"]
 
+    def set_enable_warmup(self, value: bool) -> None:
+        """Enable or disable warmup phase."""
+        self.enable_warmup = value
+
+    def set_warmup_duration_seconds(self, value: str) -> None:
+        """Set warmup duration in seconds."""
+        self.warmup_duration_seconds = value
+
+    def set_warmup_rps(self, value: str) -> None:
+        """Set warmup RPS (empty = auto)."""
+        self.warmup_rps = value
+
     def _load_projects(self) -> None:
         """Load projects for the select on mount."""
-        from ...core.api import ProjectAPIClient
         try:
-            projects = ProjectAPIClient.list_projects()
+            projects = get_projects()
             self.projects_list = [p.get("iid", "") for p in projects]
-        except Exception:
+        except Exception as e:
+            logger.error(f"Failed to load projects for load test: {e}", exc_info=True)
+            self.error_message = "Failed to load projects. Please refresh the page."
             self.projects_list = []
 
     def on_mount_combined(self) -> None:
@@ -189,7 +216,6 @@ class LoadTestState(rx.State):
         self.services_list = []
 
         if iid:
-            from ...core.api import ProjectAPIClient
             try:
                 project = ProjectAPIClient.get_project(iid)
                 services = project.get("services", [])
@@ -471,7 +497,6 @@ class LoadTestState(rx.State):
 
     def _create_scheduled_run(self, payload: dict) -> dict:
         """Create a scheduled run via API."""
-        from ...core.api import ScheduledAPIClient
         try:
             return ScheduledAPIClient.create_scheduled_run(payload)
         except Exception as e:
@@ -480,16 +505,20 @@ class LoadTestState(rx.State):
     def on_mount_prefill(self) -> None:
         """Prefill form from URL query parameters when page mounts."""
         try:
-            from urllib.parse import urlparse, parse_qs
             url_str = str(self.router.url)
-            parsed = urlparse(url_str)
-            params = parse_qs(parsed.query)
+            params = parse_query_params(url_str)
+
+            # Check for repeat_run_id first (takes precedence)
+            repeat_run_id = params.get("repeat_run_id")
+            if repeat_run_id:
+                self._load_repeat_run(repeat_run_id)
+                return
 
             # Extract single-value parameters
-            target_url = params.get("target_url", [None])[0]
-            tab = params.get("tab", [None])[0]
-            project_iid = params.get("project_iid", [None])[0]
-            service_iid = params.get("service_iid", [None])[0]
+            target_url = params.get("target_url")
+            tab = params.get("tab")
+            project_iid = params.get("project_iid")
+            service_iid = params.get("service_iid")
 
             if target_url:
                 self.target_url = target_url
@@ -501,6 +530,110 @@ class LoadTestState(rx.State):
                 self.selected_service_iid = service_iid
         except Exception:
             # If anything fails, just skip prefilling
+            pass
+
+    def _load_repeat_run(self, run_id: str) -> None:
+        """Load a previous run and populate form fields."""
+        try:
+            run_data = AnalyticsAPIClient.get_run(run_id)
+            if not run_data:
+                return
+
+            # Handle both dict and Run object
+            config_json = None
+            project_iid = None
+            service_iid = None
+
+            if isinstance(run_data, dict):
+                config_json = run_data.get("config_json")
+                project_iid = run_data.get("project_iid")
+                service_iid = run_data.get("service_iid")
+            else:
+                config_json = getattr(run_data, "config_json", None)
+                project_iid = getattr(run_data, "project_iid", None)
+                service_iid = getattr(run_data, "service_iid", None)
+
+            if not config_json:
+                return
+
+            # Parse config_json
+            config = json.loads(config_json)
+
+            # Populate basic fields
+            self.target_url = config.get("target_url", "")
+            self.active_tab = config.get("kind", "http")
+            self.load_profile = config.get("load_profile", "smoke")
+            self.load_mode = config.get("load_mode", "workers")
+
+            # Populate load shape
+            load_shape = config.get("load_shape", {})
+            self.load_value = str(load_shape.get("load_value", "10"))
+            self.ramp_up_seconds = str(load_shape.get("ramp_up_seconds", "10"))
+            self.duration_seconds = str(load_shape.get("duration_seconds", "60"))
+
+            # Populate warmup settings if present
+            warmup_duration = load_shape.get("warmup_duration_seconds", 0)
+            if warmup_duration > 0:
+                self.enable_warmup = True
+                self.warmup_duration_seconds = str(warmup_duration)
+                warmup_rps = load_shape.get("warmup_rps", 0)
+                if warmup_rps > 0:
+                    self.warmup_rps = str(warmup_rps)
+
+            # Populate project and service if linked
+            if project_iid:
+                self.on_select_project(project_iid)
+            if service_iid:
+                self.selected_service_iid = service_iid
+
+            # Populate routes based on protocol
+            if self.active_tab == "http":
+                routes = config.get("routes", [])
+                if routes:
+                    http_routes = []
+                    for route_config in routes:
+                        route = HTTPRouteConfig(
+                            method=route_config.get("method", "GET"),
+                            path=route_config.get("path", "/"),
+                            scheme=route_config.get("scheme", "inherit"),
+                            http_version=route_config.get("http_version", "inherit"),
+                            weight=str(route_config.get("weight", "100")),
+                            expected_status_code=str(route_config.get("success_criteria", {}).get("expected_status_code", "200")),
+                            p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "199")),
+                        )
+                        # Populate headers
+                        headers = route_config.get("headers", {})
+                        if headers:
+                            for key, value in headers.items():
+                                route.headers.append(KeyValueItem(key=key, value=value))
+
+                        # Populate query params
+                        query_params = route_config.get("query_params", {})
+                        if query_params:
+                            for key, value in query_params.items():
+                                route.query_params.append(KeyValueItem(key=key, value=value))
+
+                        # Populate path params
+                        path_params = route_config.get("path_params", {})
+                        if path_params:
+                            for key, value in path_params.items():
+                                route.path_params.append(KeyValueItem(key=key, value=value))
+
+                        # Populate body payload
+                        body = route_config.get("body_payload", {})
+                        if body:
+                            route.body_payload.content_type = body.get("content_type", "none")
+                            route.body_payload.text_body = body.get("text_body", "")
+                            body_fields = body.get("fields", {})
+                            if body_fields:
+                                for key, value in body_fields.items():
+                                    route.body_payload.fields.append(KeyValueItem(key=key, value=value))
+
+                        http_routes.append(route)
+
+                    self.http_routes = http_routes
+        except Exception:
+            # If loading fails, just skip
             pass
 
     def _parse_value(
@@ -599,29 +732,42 @@ class LoadTestState(rx.State):
                         "expected_status_code": int(
                             route.expected_status_code or "0"
                         ),
-                        "p95_latency_ms": int(route.p95_latency_ms or "0"),
+                        "p99_latency_ms": int(route.p99_latency_ms or "0"),
                     },
                 }
             )
+
+        load_shape = {
+            "load_value": int(self.load_value or "0") if self.load_value else None,
+            "ramp_up_seconds": (
+                int(self.ramp_up_seconds or "0")
+                if self.ramp_up_seconds
+                else None
+            ),
+            "duration_seconds": (
+                int(self.duration_seconds or "0")
+                if self.duration_seconds
+                else None
+            ),
+        }
+
+        # Add warmup settings if enabled
+        if self.enable_warmup:
+            load_shape["warmup_duration_seconds"] = (
+                int(self.warmup_duration_seconds or "0")
+                if self.warmup_duration_seconds
+                else 0
+            )
+            if self.warmup_rps:
+                load_shape["warmup_rps"] = int(self.warmup_rps or "0")
 
         return {
             "name": self.test_name or "Untitled load test",
             "kind": "http",
             "target_url": self.target_url,
             "load_profile": self.load_profile,
-            "load_shape": {
-                "workers": int(self.workers or "0") if self.workers else None,
-                "ramp_up_seconds": (
-                    int(self.ramp_up_seconds or "0")
-                    if self.ramp_up_seconds
-                    else None
-                ),
-                "duration_seconds": (
-                    int(self.duration_seconds or "0")
-                    if self.duration_seconds
-                    else None
-                ),
-            },
+            "load_mode": self.load_mode,
+            "load_shape": load_shape,
             "routes": routes,
             "project_iid": self.selected_project_iid,
             "service_iid": self.selected_service_iid,
@@ -650,7 +796,7 @@ class LoadTestState(rx.State):
                 return False
             if not route.expected_status_code.strip():
                 return False
-            if not route.p95_latency_ms.strip():
+            if not route.p99_latency_ms.strip():
                 return False
 
         return True

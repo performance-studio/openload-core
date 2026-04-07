@@ -28,16 +28,45 @@ class AnalyticsAPIClient:
         return cls._client
 
     @classmethod
-    def get_runs(cls) -> list[dict]:
-        """Get all runs. Returns empty list on error."""
+    def get_runs(
+        cls,
+        page: int = 1,
+        page_size: int = 20,
+        search: str = "",
+        status: str = "",
+        project_iid: str = "",
+        service_iid: str = "",
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+    ) -> dict:
+        """Get paginated runs. Returns {runs, total, page, page_size} or empty on error."""
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
-            response = client.get(f"{base_url}/api/v1/runs")
+            params: dict = {
+                "page": page,
+                "page_size": page_size,
+                "sort_by": sort_by,
+                "sort_order": sort_order,
+            }
+            if search:
+                params["search"] = search
+            if status:
+                params["status"] = status
+            if project_iid:
+                params["project_iid"] = project_iid
+            if service_iid:
+                params["service_iid"] = service_iid
+            response = client.get(
+                f"{base_url}/api/v1/runs", params=params
+            )
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
-            return []
+            return {
+                "runs": [], "total": 0,
+                "page": page, "page_size": page_size,
+            }
 
     @classmethod
     def get_run(cls, run_id: str) -> dict | None:
@@ -90,6 +119,18 @@ class AnalyticsAPIClient:
         except httpx.HTTPError:
             return None
 
+    @classmethod
+    def cancel_run(cls, run_id: str) -> dict | None:
+        """Cancel a running test. Returns None on error."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.post(f"{base_url}/api/v1/runs/{run_id}/cancel")
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return None
+
 
 class ProjectAPIClient:
     """Client for the OpenLoad projects/services API."""
@@ -106,11 +147,55 @@ class ProjectAPIClient:
     def list_projects(cls) -> list[dict]:
         try:
             r = cls._get_client()
-            response = r.get(f"{cls._get_base_url()}/api/v1/projects")
+            response = r.get(
+                f"{cls._get_base_url()}/api/v1/projects"
+            )
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
             return []
+
+    @classmethod
+    def list_projects_paginated(
+        cls, page: int = 1, page_size: int = 20
+    ) -> dict:
+        """Returns {projects, total, page, page_size}."""
+        try:
+            r = cls._get_client()
+            response = r.get(
+                f"{cls._get_base_url()}/api/v1/projects",
+                params={"page": page, "page_size": page_size},
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return {
+                "projects": [], "total": 0,
+                "page": page, "page_size": page_size,
+            }
+
+    @classmethod
+    def list_services_paginated(
+        cls,
+        project_iid: str,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict:
+        """Returns {services, total, page, page_size}."""
+        try:
+            r = cls._get_client()
+            base = cls._get_base_url()
+            response = r.get(
+                f"{base}/api/v1/projects/{project_iid}/services",
+                params={"page": page, "page_size": page_size},
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return {
+                "services": [], "total": 0,
+                "page": page, "page_size": page_size,
+            }
 
     @classmethod
     def get_project(cls, iid: str) -> dict | None:

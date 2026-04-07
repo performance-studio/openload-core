@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-import json
-from copy import deepcopy
+import logging
 
 import reflex as rx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
+
+from ...core.api import ProjectAPIClient, ScheduledAPIClient
+from ...core.services.project_service import get_projects
+from ...shared.utils import parse_query_param
+
+logger = logging.getLogger(__name__)
 
 
 class ScheduledRunData(BaseModel):
@@ -68,7 +73,7 @@ class ScheduledRunsState(rx.State):
     def set_filter_project_iid(self, value: str) -> None:
         """Set project filter."""
         self.filter_project_iid = value
-        self.filter_service_iid = ""  # Reset service filter
+        self.filter_service_iid = "all"
 
     def set_filter_service_iid(self, value: str) -> None:
         """Set service filter."""
@@ -88,8 +93,6 @@ class ScheduledRunsState(rx.State):
 
     def load_scheduled_runs(self) -> None:
         """Load scheduled runs from API."""
-        from ...core.api import ScheduledAPIClient
-
         self.is_loading = True
         self.error_message = ""
 
@@ -114,8 +117,6 @@ class ScheduledRunsState(rx.State):
 
     def load_scheduled_run_detail(self, scheduled_run_id: str) -> None:
         """Load detail for a specific scheduled run."""
-        from ...core.api import ScheduledAPIClient
-
         self.is_loading = True
         self.error_message = ""
 
@@ -132,8 +133,6 @@ class ScheduledRunsState(rx.State):
 
     def load_scheduled_run_executions(self, scheduled_run_id: str) -> None:
         """Load execution history for a scheduled run."""
-        from ...core.api import ScheduledAPIClient
-
         try:
             runs = ScheduledAPIClient.get_scheduled_run_executions(scheduled_run_id)
             # Convert run dicts to proper format
@@ -144,8 +143,6 @@ class ScheduledRunsState(rx.State):
 
     def toggle_scheduled_run(self, scheduled_run_id: str, is_active: bool) -> None:
         """Toggle active status of a scheduled run."""
-        from ...core.api import ScheduledAPIClient
-
         try:
             response = ScheduledAPIClient.toggle_scheduled_run(scheduled_run_id, is_active)
             # Only update local state if API call succeeded
@@ -161,8 +158,6 @@ class ScheduledRunsState(rx.State):
 
     def delete_scheduled_run(self, scheduled_run_id: str) -> None:
         """Delete a scheduled run."""
-        from ...core.api import ScheduledAPIClient
-
         try:
             response = ScheduledAPIClient.delete_scheduled_run(scheduled_run_id)
             # Only update local state if API call succeeded
@@ -179,14 +174,14 @@ class ScheduledRunsState(rx.State):
         """Toggle the current scheduled run (enable/disable)."""
         if self.current_scheduled_run.scheduled_run_id:
             new_state = not self.current_scheduled_run.is_active
-            from ...core.api import ScheduledAPIClient
             try:
                 response = ScheduledAPIClient.toggle_scheduled_run(
                     self.current_scheduled_run.scheduled_run_id, new_state
                 )
                 # Only update UI if API call succeeded
                 if response.get("ok"):
-                    self.current_scheduled_run.is_active = new_state
+                    # Reload full scheduled run detail to get updated next_run_at
+                    self.load_scheduled_run_detail(self.current_scheduled_run.scheduled_run_id)
                 else:
                     self.error_message = response.get("error", "Failed to toggle scheduled run")
             except Exception as e:
@@ -197,7 +192,6 @@ class ScheduledRunsState(rx.State):
         if self.current_scheduled_run.scheduled_run_id:
             self.deletion_in_progress = True
             sched_id = self.current_scheduled_run.scheduled_run_id
-            from ...core.api import ScheduledAPIClient
             try:
                 response = ScheduledAPIClient.delete_scheduled_run(sched_id)
                 # Only trigger redirect and clear state if deletion succeeded
@@ -218,14 +212,7 @@ class ScheduledRunsState(rx.State):
     @rx.var
     def _scheduled_run_id_from_params(self) -> str:
         """Extract scheduled run ID from query parameters."""
-        try:
-            from urllib.parse import urlparse, parse_qs
-            url_str = str(self.router.url)
-            parsed = urlparse(url_str)
-            params = parse_qs(parsed.query)
-            return params.get("sched_id", [""])[0]
-        except Exception:
-            return ""
+        return parse_query_param(str(self.router.url), "sched_id")
 
     def on_mount_list(self) -> None:
         """On mount for scheduled runs list page."""
@@ -234,11 +221,12 @@ class ScheduledRunsState(rx.State):
 
     def _load_projects(self) -> None:
         """Load projects list for filter dropdown."""
-        from ...core.api import ProjectAPIClient
         try:
-            projects = ProjectAPIClient.list_projects()
+            projects = get_projects()
             self.projects_list = ["all"] + [p.get("iid", "") for p in projects if p.get("iid")]
-        except Exception:
+        except Exception as e:
+            logger.error(f"Failed to load projects for scheduled runs: {e}", exc_info=True)
+            self.error_message = "Failed to load projects. Please refresh."
             self.projects_list = ["all"]
 
     def on_filter_project(self, iid: str) -> None:
@@ -254,7 +242,6 @@ class ScheduledRunsState(rx.State):
             self.services_list = ["all"]
         else:
             # Load services for the specific project
-            from ...core.api import ProjectAPIClient
             try:
                 project = ProjectAPIClient.get_project(iid)
                 services = project.get("services", [])

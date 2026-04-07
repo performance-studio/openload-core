@@ -1,7 +1,28 @@
 package analytics
 
+// RunFilter holds parameters for paginated, filtered run queries.
+type RunFilter struct {
+	Search     string
+	Status     string
+	ProjectIID string
+	ServiceIID string
+	SortBy     string // "name" | "status" | "created_at"
+	SortOrder  string // "asc" | "desc"
+	Page       int
+	PageSize   int
+}
+
+// PaginatedRuns is the result of a paginated run query.
+type PaginatedRuns struct {
+	Runs     []Run
+	Total    int64
+	Page     int
+	PageSize int
+}
+
 type Repository interface {
 	ListRuns() ([]Run, error)
+	ListRunsPaginated(filter RunFilter) (*PaginatedRuns, error)
 	GetRun(runID string) (*Run, error)
 	GetRunRequestStats(runID string) ([]RequestStat, error)
 	CreateRun(run *Run) error
@@ -13,6 +34,7 @@ type Repository interface {
 type TimeSeriesRepository interface {
 	GetRunHistory(runID string) ([]HistoryData, error)
 	HasHistory(runID string) (bool, error)
+	HasHistoryBatch(runIDs []string) (map[string]bool, error)
 	CreateHistory(runID string, history []HistoryData) error
 	GetRunsByScheduledRunID(scheduledRunID string) ([]string, error)
 }

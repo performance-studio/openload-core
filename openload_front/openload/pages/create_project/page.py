@@ -1,7 +1,7 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...states import ProjectState
+from ...features.projects.state import ProjectState
 
 
 def _field(label: str, helper: str, component: rx.Component) -> rx.Component:

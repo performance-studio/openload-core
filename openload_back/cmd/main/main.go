@@ -54,6 +54,9 @@ func main() {
 	runners.Register("soap", soaprunner.New())
 	runners.Register("websocket", websocketrunner.New())
 
+	// Create context manager for handling run cancellations
+	contextManager := infraexec.NewRunContextManager()
+
 	// Repositories
 	projectRepo := infrapgres.NewProjectRepository(db)
 	analyticsRepo := infrapgres.NewAnalyticsRepository(db)
@@ -62,12 +65,12 @@ func main() {
 
 	// Use cases
 	projectUsecase := appproj.New(projectRepo)
-	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners)
+	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager)
 	scheduledUsecase := appscheduled.NewUseCase(scheduledRepo, projectRepo, analyticsUsecase)
 
 	// HTTP handlers
 	projectHandler := handlers.NewProjectHandler(projectUsecase)
-	analyticsHandler := handlers.NewAnalyticsHandler(analyticsUsecase, projectUsecase)
+	analyticsHandler := handlers.NewAnalyticsHandler(analyticsUsecase, projectUsecase, contextManager)
 	scheduledHandler := handlers.NewScheduledHandler(scheduledUsecase, analyticsUsecase)
 
 	// HTTP server

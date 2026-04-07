@@ -6,7 +6,7 @@ A full-stack load-testing analytics platform that helps teams measure, visualize
 
 OpenLoad is a modern load-testing analytics tool designed to:
 
-- **Create and manage load tests** for HTTP, gRPC, GraphQL, SOAP, and WebSocket services
+- **Create and manage load tests** for HTTP services (gRPC, GraphQL, SOAP, WebSocket planned for Phase 2)
 - **Schedule automated tests** with cron expressions for continuous performance monitoring
 - **Organize tests** by projects and services for better scalability tracking
 - **Capture detailed metrics** from test runs (response times, throughput, error rates)
@@ -121,7 +121,7 @@ graph TB
 - **Framework**: Fiber v3 HTTP server
 - **Database**: PostgreSQL for metadata, ClickHouse for analytics
 - **Architecture**: 4-layer clean architecture (domain → application → infrastructure → delivery)
-- **Protocols**: HTTP, gRPC, GraphQL, SOAP, WebSocket (plugin registry pattern for extensibility)
+- **Protocols**: HTTP (fully implemented), gRPC/GraphQL/SOAP/WebSocket (stubs registered, Phase 2 implementation)
 - **Scheduling**: Background cron scheduler for automated load test execution
 - **Location**: `openload_back/`
 
@@ -150,7 +150,7 @@ sequenceDiagram
 ### 🏗️ Projects & Services
 - Organize load tests by **projects** (e.g., "Mobile API")
 - Define **services** within projects (e.g., "User Auth", "Payment Gateway")
-- Support for multiple testing protocols: HTTP, gRPC, GraphQL, SOAP, WebSocket
+- Support for HTTP testing (gRPC, GraphQL, SOAP, WebSocket planned for Phase 2)
 
 ### 📊 Analytics & Metrics
 - **Response time percentiles**: p50, p75, p95, p99
@@ -176,6 +176,13 @@ sequenceDiagram
 - **Continuous monitoring**: Run tests automatically on defined schedules
 - **Execution history**: Track all triggered runs and their results
 - **Active/Inactive control**: Enable/disable scheduled tests without deleting configuration
+
+### 📄 Pagination & Filtering
+
+- **Server-side pagination** for analytics runs with dynamic filtering (search, status, project, service)
+- **Responsive pagination** for projects and services
+- **Centered controls** with intuitive Previous/Next navigation
+- **Smart sorting** by date, name, or status with ascending/descending order
 
 ---
 
@@ -239,21 +246,24 @@ openload/
 
 ### Completed (v1.0)
 - ✅ Project and service management
-- ✅ Load test creation and execution (HTTP, gRPC, GraphQL, SOAP, WebSocket protocols)
+- ✅ Load test creation and execution (HTTP protocol fully implemented)
 - ✅ Response time analytics with percentiles (p50, p75, p95, p99)
 - ✅ Single-run metrics dashboard and charts
 - ✅ **Backend refactored** to clean architecture with DDD (domain → application → infrastructure → delivery)
 - ✅ **Frontend refactored** to modular feature-based architecture (core → shared → features)
-- ✅ **Protocol plugin system** for extensible protocol support (HTTP, gRPC, GraphQL, SOAP, WebSocket)
+- ✅ **Protocol plugin system** for extensible protocol support (HTTP fully working)
 - ✅ **Run-Project-Service Linking**: Link test runs to projects and services for better organization and filtering
 - ✅ **Improved Analytics Page**: Split-panel layout with sidebar filters (search, project, service, status, sort)
 - ✅ **History Runs**: View test run history directly from service detail pages with prefilled filters
 - ✅ **Scheduled Tests**: Automated load testing with cron expressions and execution history tracking
 - ✅ **Numeric Formatting**: Response times and metrics displayed with 2 decimal place precision
 - ✅ **Timestamp Formatting**: Readable timestamp display (HH:MM:SS DD mon YYYY)
+- ✅ **Server-Side Pagination**: Backend pagination for runs with dynamic filtering and sorting
+- ✅ **Pagination UI**: Responsive pagination controls on analytics, projects, and services pages with centered alignment
 
 ### In Progress / Planned
 
+- 🚧 **New Protocols - Phase 2**: Full implementation of gRPC, GraphQL, SOAP, WebSocket runners
 - 🚧 **Run Comparison**: Side-by-side comparison of multiple test runs
 - 📊 **Advanced Filtering**: Filter analytics by time range, error type, endpoint
 - 📈 **Trend Analysis**: Automatic anomaly detection and performance degradation alerts

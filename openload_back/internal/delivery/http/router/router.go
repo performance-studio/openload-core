@@ -13,6 +13,7 @@ func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *han
 	v1.Get("/runs", analytics.ListRuns)
 	v1.Post("/runs", analytics.CreateRun)
 	v1.Get("/runs/:run_id", analytics.GetRun)
+	v1.Post("/runs/:run_id/cancel", analytics.CancelRun)
 	v1.Get("/runs/:run_id/history", analytics.GetRunHistory)
 	v1.Get("/runs/:run_id/request-stats", analytics.GetRunRequestStats)
 

@@ -7,6 +7,7 @@ type CreateRunRequest struct {
 	Kind        string                   `json:"kind"`
 	TargetURL   string                   `json:"target_url"`
 	LoadProfile string                   `json:"load_profile"`
+	LoadMode    string                   `json:"load_mode"`
 	LoadShape   LoadShapeRequest         `json:"load_shape"`
 	Routes      []RouteDefinitionRequest `json:"routes"`
 	ProjectIID  string                   `json:"project_iid,omitempty"`
@@ -16,9 +17,11 @@ type CreateRunRequest struct {
 }
 
 type LoadShapeRequest struct {
-	Workers         int `json:"workers"`
-	RampUpSeconds   int `json:"ramp_up_seconds"`
-	DurationSeconds int `json:"duration_seconds"`
+	LoadValue          int `json:"load_value"`
+	RampUpSeconds      int `json:"ramp_up_seconds"`
+	DurationSeconds    int `json:"duration_seconds"`
+	WarmupDurationSec  int `json:"warmup_duration_seconds,omitempty"`
+	WarmupRPS          int `json:"warmup_rps,omitempty"`
 }
 
 type RouteDefinitionRequest struct {
@@ -36,5 +39,5 @@ type RouteDefinitionRequest struct {
 
 type RouteSuccessCriteriaRequest struct {
 	ExpectedStatusCode int `json:"expected_status_code"`
-	P95LatencyMS       int `json:"p95_latency_ms"`
+	P99LatencyMS       int `json:"p99_latency_ms"`
 }

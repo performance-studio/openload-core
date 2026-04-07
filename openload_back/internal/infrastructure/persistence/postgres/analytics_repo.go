@@ -93,6 +93,67 @@ func (r *AnalyticsRepository) CreateRequestStats(stats []domanalytics.RequestSta
 	return r.db.Create(&stats).Error
 }
 
+func (r *AnalyticsRepository) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
+	var runs []domanalytics.Run
+	var total int64
+
+	q := r.db.Model(&domanalytics.Run{})
+
+	if filter.Search != "" {
+		q = q.Where("LOWER(name) LIKE LOWER(?)", "%"+filter.Search+"%")
+	}
+	if filter.Status != "" {
+		q = q.Where("status = ?", filter.Status)
+	}
+	if filter.ProjectIID != "" {
+		q = q.Where("project_id IN (SELECT id FROM projects WHERE iid = ?)", filter.ProjectIID)
+	}
+	if filter.ServiceIID != "" {
+		q = q.Where("service_id IN (SELECT id FROM services WHERE iid = ?)", filter.ServiceIID)
+	}
+
+	if err := q.Count(&total).Error; err != nil {
+		return nil, err
+	}
+
+	sortOrder := "desc"
+	if filter.SortOrder == "asc" {
+		sortOrder = "asc"
+	}
+	orderBy := "id " + sortOrder
+	switch filter.SortBy {
+	case "name":
+		orderBy = "name " + sortOrder
+	case "status":
+		orderBy = "status " + sortOrder
+	}
+
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := filter.PageSize
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	offset := (page - 1) * pageSize
+
+	if err := q.Order(orderBy).Offset(offset).Limit(pageSize).Find(&runs).Error; err != nil {
+		return nil, err
+	}
+
+	for i := range runs {
+		r.populateProjectServiceIID(&runs[i])
+	}
+
+	return &domanalytics.PaginatedRuns{
+		Runs:     runs,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+	}, nil
+}
+
 func (r *AnalyticsRepository) CountRuns() (int64, error) {
 	var count int64
 	if err := r.db.Model(&domanalytics.Run{}).Count(&count).Error; err != nil {

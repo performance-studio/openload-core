@@ -29,6 +29,17 @@ func (u *Usecase) ListProjects() ([]domproj.Project, error) {
 	return projects, nil
 }
 
+func (u *Usecase) ListProjectsPaginated(page, pageSize int) ([]domproj.Project, int64, error) {
+	projects, total, err := u.repo.ListProjectsPaginated(page, pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range projects {
+		u.parseProjectJSON(&projects[i])
+	}
+	return projects, total, nil
+}
+
 func (u *Usecase) GetProject(iid string) (*domproj.Project, error) {
 	project, err := u.repo.GetProject(iid)
 	if err != nil {
@@ -131,6 +142,21 @@ func (u *Usecase) ListServices(projectIID string) ([]domproj.Service, error) {
 		u.parseServiceJSON(&services[i])
 	}
 	return services, nil
+}
+
+func (u *Usecase) ListServicesPaginated(projectIID string, page, pageSize int) ([]domproj.Service, int64, error) {
+	project, err := u.repo.GetProject(projectIID)
+	if err != nil {
+		return nil, 0, err
+	}
+	services, total, err := u.repo.ListServicesPaginated(project.ID, page, pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range services {
+		u.parseServiceJSON(&services[i])
+	}
+	return services, total, nil
 }
 
 func (u *Usecase) GetService(projectIID, serviceIID string) (*domproj.Service, error) {

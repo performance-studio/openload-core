@@ -1,12 +1,16 @@
 package analytics
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 const (
 	RunStatusQueued    = "queued"
 	RunStatusRunning   = "running"
 	RunStatusFailed    = "failed"
 	RunStatusCompleted = "completed"
+	RunStatusStopped   = "stopped"
 )
 
 type Run struct {
@@ -17,7 +21,8 @@ type Run struct {
 	Kind            string        `json:"kind,omitempty"`
 	TargetURL       string        `json:"target_url,omitempty"`
 	LoadProfile     string        `json:"load_profile,omitempty"`
-	Workers         int           `json:"workers,omitempty"`
+	LoadMode        string        `json:"load_mode,omitempty"`
+	LoadValue       int           `gorm:"column:workers" json:"load_value,omitempty"`
 	RampUpSeconds   int           `json:"ramp_up_seconds,omitempty"`
 	DurationSeconds int           `json:"duration_seconds,omitempty"`
 	ConfigJSON      string        `gorm:"type:text" json:"config_json,omitempty"`
@@ -28,6 +33,8 @@ type Run struct {
 	MinTime         float64       `json:"min_time"`
 	MaxTime         float64       `json:"max_time"`
 	CreatedAt       time.Time     `json:"created_at"`
+	StartedAt       *time.Time    `json:"started_at,omitempty"`
+	EndedAt         *time.Time    `json:"ended_at,omitempty"`
 	ProjectID       *uint         `gorm:"index" json:"-"`
 	ServiceID       *uint         `gorm:"index" json:"-"`
 	ProjectIID      string        `gorm:"-" json:"project_iid,omitempty"`
@@ -41,6 +48,14 @@ type Run struct {
 }
 
 func (Run) TableName() string { return "runs" }
+
+// RoundTimeValues rounds all time values to 2 decimal places
+func (r *Run) RoundTimeValues() {
+	r.MedianTime = math.Round(r.MedianTime*100) / 100
+	r.AvgTime = math.Round(r.AvgTime*100) / 100
+	r.MinTime = math.Round(r.MinTime*100) / 100
+	r.MaxTime = math.Round(r.MaxTime*100) / 100
+}
 
 type RequestStat struct {
 	ID          uint    `gorm:"primaryKey" json:"id"`

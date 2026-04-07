@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	domexec "openload-backend/internal/domain/execution"
 )
 
@@ -160,7 +162,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 		totalFailures += metrics.Failures
 		allTimes = append(allTimes, metrics.ResponseTimesMS...)
 
-		p95 := percentile(metrics.ResponseTimesMS, 95)
+		p99 := percentile(metrics.ResponseTimesMS, 99)
 
 		routes = append(routes, domexec.RouteResult{
 			Method:           metrics.Method,
@@ -172,7 +174,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 			SLA:              metrics.SLA,
 		})
 
-		routeSLAPassed := metrics.Requests > 0 && metrics.Failures == 0 && p95 <= float64(metrics.SLA.P95LatencyMS)
+		routeSLAPassed := metrics.Requests > 0 && metrics.Failures == 0 && p99 <= float64(metrics.SLA.P99LatencyMS)
 		if routeSLAPassed {
 			slaPassed++
 		} else {
@@ -220,12 +222,22 @@ func (a *runAccumulator) finalize() domexec.Result {
 func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
 	durationSec := maxInt(plan.DurationSeconds, 1)
 	rampUpSec := maxInt(plan.RampUpSeconds, 1)
-	workers := maxInt(plan.Workers, 1)
+	loadValue := maxInt(plan.LoadValue, 1)
+	warmupDurationSec := maxInt(plan.WarmupDurationSec, 0)
+	warmupRPS := plan.WarmupRPS
 
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(durationSec)*time.Second)
+	// Calculate warmup RPS: if not specified, use 2 or 10% of LoadValue
+	if warmupDurationSec > 0 && warmupRPS <= 0 {
+		warmupRPS = loadValue / 10
+		if warmupRPS < 2 {
+			warmupRPS = 2
+		}
+	}
+
+	// Total timeout includes warmup phase
+	totalDurationSec := durationSec + warmupDurationSec
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(totalDurationSec)*time.Second)
 	defer cancel()
-
-	accumulator := newRunAccumulator(plan.Routes, workers, rampUpSec, durationSec)
 
 	chooser := newWeightedRouteChooser(plan.Routes)
 	activeUsers := atomic.Int32{}
@@ -237,17 +249,123 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 		},
 	}
 
+	// Determine load mode (default to workers for backwards compatibility)
+	loadMode := plan.LoadMode
+	if loadMode == "" {
+		loadMode = "workers"
+	}
+
+	// Track warmup phase end time
+	warmupEndTime := time.Now().Add(time.Duration(warmupDurationSec) * time.Second)
+
+	// Set up accumulator based on mode (for main test, not warmup)
+	var accumulator *runAccumulator
+	var numWorkers int
+	if loadMode == "rps" {
+		// For RPS mode, use loadValue (target RPS) for accumulator tracking
+		accumulator = newRunAccumulator(plan.Routes, loadValue, rampUpSec, durationSec)
+		// Spawn enough workers to sustain RPS (cap at 100)
+		numWorkers = loadValue
+		if numWorkers > 100 {
+			numWorkers = 100
+		}
+		if numWorkers < 1 {
+			numWorkers = 1
+		}
+	} else {
+		// Workers mode: loadValue is the worker count
+		numWorkers = loadValue
+		accumulator = newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
+	}
+
+	// Set up rate limiter for RPS mode
+	var limiter *rate.Limiter
+	if loadMode == "rps" {
+		// Calculate initial rate based on whether we have warmup
+		var initialRate float64
+		if warmupDurationSec > 0 {
+			// With warmup: start at warmup RPS
+			initialRate = float64(warmupRPS)
+		} else if rampUpSec > 1 {
+			// Without warmup, ramp-up: start at 1/rampUpSec of target
+			initialRate = float64(loadValue) / float64(rampUpSec)
+			if initialRate < 0.1 {
+				initialRate = 0.1 // Minimum 0.1 RPS to avoid blocking
+			}
+		} else {
+			// No ramp-up: start at full load
+			initialRate = float64(loadValue)
+		}
+		// Use burst=1 to prevent spikes, ensuring steady RPS
+		limiter = rate.NewLimiter(rate.Limit(initialRate), 1)
+
+		// Spawn ramp-up goroutine to gradually increase rate
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			// If warmup is enabled, wait for warmup to finish then ramp from warmupRPS to loadValue
+			if warmupDurationSec > 0 {
+			warmupWait:
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						if time.Now().After(warmupEndTime) {
+							break warmupWait
+						}
+					}
+				}
+				// Ramp from warmupRPS to loadValue over rampUpSec seconds
+				for i := 1; i <= rampUpSec; i++ {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						// Linear ramp from warmupRPS to loadValue
+						currentRate := float64(warmupRPS) + (float64(loadValue)-float64(warmupRPS))*float64(i)/float64(rampUpSec)
+						limiter.SetLimit(rate.Limit(currentRate))
+					}
+				}
+				// Ensure we hit the target rate exactly
+				limiter.SetLimit(rate.Limit(loadValue))
+			} else if rampUpSec > 1 {
+				// No warmup: ramp from initial rate to loadValue
+				for i := 1; i <= rampUpSec; i++ {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						// Linear ramp: increase rate linearly from initial to target
+						currentRate := float64(loadValue) * float64(i) / float64(rampUpSec)
+						limiter.SetLimit(rate.Limit(currentRate))
+					}
+				}
+				// Ensure we hit the target rate exactly
+				limiter.SetLimit(rate.Limit(loadValue))
+			}
+		}()
+	}
+
 	var workersGroup sync.WaitGroup
-	for workerIndex := 0; workerIndex < workers; workerIndex++ {
+	var metricsLock sync.Mutex
+	metricsStarted := false
+
+	for workerIndex := 0; workerIndex < numWorkers; workerIndex++ {
 		workersGroup.Add(1)
 		go func(index int) {
 			defer workersGroup.Done()
-			delay := workerStartDelay(index, workers, rampUpSec)
-			if delay > 0 {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(delay):
+
+			// For workers mode, apply staggered start delay; for RPS mode, no delay
+			if loadMode == "workers" {
+				delay := workerStartDelay(index, numWorkers, rampUpSec)
+				if delay > 0 {
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(delay):
+					}
 				}
 			}
 
@@ -259,6 +377,13 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 				case <-ctx.Done():
 					return
 				default:
+				}
+
+				// For RPS mode, wait for rate limiter token
+				if loadMode == "rps" {
+					if err := limiter.Wait(ctx); err != nil {
+						return
+					}
 				}
 
 				route := chooser.Next()
@@ -276,13 +401,28 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 				if !recorded {
 					continue
 				}
-				accumulator.record(
-					route,
-					responseTimeMS,
-					success,
-					contentLength,
-					int(activeUsers.Load()),
-				)
+
+				// Check if warmup phase has ended
+				now := time.Now()
+				metricsLock.Lock()
+				if warmupDurationSec > 0 && !metricsStarted && now.After(warmupEndTime) {
+					// Warmup phase just ended, reset accumulator for main test
+					metricsStarted = true
+					accumulator = newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
+				}
+				inWarmup := warmupDurationSec > 0 && !metricsStarted
+				metricsLock.Unlock()
+
+				// Record metrics only after warmup phase
+				if !inWarmup {
+					accumulator.record(
+						route,
+						responseTimeMS,
+						success,
+						contentLength,
+						int(activeUsers.Load()),
+					)
+				}
 			}
 		}(workerIndex)
 	}

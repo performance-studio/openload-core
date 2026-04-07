@@ -1,18 +1,24 @@
 package handlers
 
 import (
+	"strconv"
+
 	appanalytics "openload-backend/internal/application/analytics"
 	appproj "openload-backend/internal/application/project"
+	domanalytics "openload-backend/internal/domain/analytics"
+	infraexec "openload-backend/internal/infrastructure/execution"
+
 	"github.com/gofiber/fiber/v3"
 )
 
 type AnalyticsHandler struct {
 	usecase        *appanalytics.Usecase
 	projectUsecase *appproj.Usecase
+	contextManager *infraexec.RunContextManager
 }
 
-func NewAnalyticsHandler(usecase *appanalytics.Usecase, projectUsecase *appproj.Usecase) *AnalyticsHandler {
-	return &AnalyticsHandler{usecase: usecase, projectUsecase: projectUsecase}
+func NewAnalyticsHandler(usecase *appanalytics.Usecase, projectUsecase *appproj.Usecase, contextManager *infraexec.RunContextManager) *AnalyticsHandler {
+	return &AnalyticsHandler{usecase: usecase, projectUsecase: projectUsecase, contextManager: contextManager}
 }
 
 func (h *AnalyticsHandler) Health(c fiber.Ctx) error {
@@ -24,11 +30,31 @@ func (h *AnalyticsHandler) Analytics(c fiber.Ctx) error {
 }
 
 func (h *AnalyticsHandler) ListRuns(c fiber.Ctx) error {
-	runs, err := h.usecase.ListRuns()
+	page, _ := strconv.Atoi(c.Query("page", "1"))
+	pageSize, _ := strconv.Atoi(c.Query("page_size", "20"))
+
+	filter := domanalytics.RunFilter{
+		Search:     c.Query("search"),
+		Status:     c.Query("status"),
+		ProjectIID: c.Query("project_iid"),
+		ServiceIID: c.Query("service_iid"),
+		SortBy:     c.Query("sort_by", "created_at"),
+		SortOrder:  c.Query("sort_order", "desc"),
+		Page:       page,
+		PageSize:   pageSize,
+	}
+
+	result, err := h.usecase.ListRunsPaginated(filter)
 	if err != nil {
 		return WriteError(c, err)
 	}
-	return c.JSON(runs)
+
+	return c.JSON(fiber.Map{
+		"runs":      result.Runs,
+		"total":     result.Total,
+		"page":      result.Page,
+		"page_size": result.PageSize,
+	})
 }
 
 func (h *AnalyticsHandler) GetRun(c fiber.Ctx) error {
@@ -89,4 +115,32 @@ func (h *AnalyticsHandler) CreateRun(c fiber.Ctx) error {
 	h.usecase.StartRunExecution(&runCopy, request)
 
 	return c.Status(fiber.StatusCreated).JSON(run)
+}
+
+func (h *AnalyticsHandler) CancelRun(c fiber.Ctx) error {
+	runID := c.Params("run_id")
+
+	// Get the run to check its status
+	run, err := h.usecase.GetRun(runID)
+	if err != nil {
+		return WriteError(c, err)
+	}
+
+	// Only allow cancelling running tests
+	if run.Status != domanalytics.RunStatusRunning {
+		return c.Status(fiber.StatusBadRequest).JSON(
+			fiber.Map{"detail": "run is not in running state"},
+		)
+	}
+
+	// Cancel the run execution
+	if !h.contextManager.Cancel(runID) {
+		return c.Status(fiber.StatusBadRequest).JSON(
+			fiber.Map{"detail": "failed to cancel run"},
+		)
+	}
+
+	return c.Status(fiber.StatusOK).JSON(
+		fiber.Map{"message": "run cancellation requested"},
+	)
 }

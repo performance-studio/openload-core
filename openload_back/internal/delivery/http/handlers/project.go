@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"strconv"
+
 	appproj "openload-backend/internal/application/project"
 	"github.com/gofiber/fiber/v3"
 )
@@ -14,11 +16,28 @@ func NewProjectHandler(usecase *appproj.Usecase) *ProjectHandler {
 }
 
 func (h *ProjectHandler) ListProjects(c fiber.Ctx) error {
-	projects, err := h.usecase.ListProjects()
+	pageStr := c.Query("page")
+	if pageStr == "" {
+		// No pagination params: return full list (used by dropdowns/cache)
+		projects, err := h.usecase.ListProjects()
+		if err != nil {
+			return WriteError(c, err)
+		}
+		return c.JSON(projects)
+	}
+
+	page, _ := strconv.Atoi(pageStr)
+	pageSize, _ := strconv.Atoi(c.Query("page_size", "20"))
+	projects, total, err := h.usecase.ListProjectsPaginated(page, pageSize)
 	if err != nil {
 		return WriteError(c, err)
 	}
-	return c.JSON(projects)
+	return c.JSON(fiber.Map{
+		"projects":  projects,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
 }
 
 func (h *ProjectHandler) GetProject(c fiber.Ctx) error {
@@ -62,11 +81,28 @@ func (h *ProjectHandler) DeleteProject(c fiber.Ctx) error {
 }
 
 func (h *ProjectHandler) ListServices(c fiber.Ctx) error {
-	services, err := h.usecase.ListServices(c.Params("project_iid"))
+	projectIID := c.Params("project_iid")
+	pageStr := c.Query("page")
+	if pageStr == "" {
+		services, err := h.usecase.ListServices(projectIID)
+		if err != nil {
+			return WriteError(c, err)
+		}
+		return c.JSON(services)
+	}
+
+	page, _ := strconv.Atoi(pageStr)
+	pageSize, _ := strconv.Atoi(c.Query("page_size", "20"))
+	services, total, err := h.usecase.ListServicesPaginated(projectIID, page, pageSize)
 	if err != nil {
 		return WriteError(c, err)
 	}
-	return c.JSON(services)
+	return c.JSON(fiber.Map{
+		"services":  services,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
 }
 
 func (h *ProjectHandler) GetService(c fiber.Ctx) error {
