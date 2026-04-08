@@ -65,6 +65,20 @@ def sidebar_filters() -> rx.Component:
                 spacing="2",
             ),
             rx.divider(),
+            # Run type filter
+            rx.vstack(
+                rx.text("Type", size="2", weight="bold"),
+                rx.select(
+                    ["all", "usual", "sched"],
+                    value=AnalyticsState.filter_run_type,
+                    on_change=AnalyticsState.set_filter_run_type,
+                    width="100%",
+                    size="2",
+                ),
+                width="100%",
+                spacing="2",
+            ),
+            rx.divider(),
             # Sort by
             rx.vstack(
                 rx.text("Sort by", size="2", weight="bold"),

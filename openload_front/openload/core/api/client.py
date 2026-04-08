@@ -36,6 +36,7 @@ class AnalyticsAPIClient:
         status: str = "",
         project_iid: str = "",
         service_iid: str = "",
+        run_type: str = "",
         sort_by: str = "created_at",
         sort_order: str = "desc",
     ) -> dict:
@@ -57,6 +58,8 @@ class AnalyticsAPIClient:
                 params["project_iid"] = project_iid
             if service_iid:
                 params["service_iid"] = service_iid
+            if run_type:
+                params["run_type"] = run_type
             response = client.get(
                 f"{base_url}/api/v1/runs", params=params
             )

@@ -111,6 +111,11 @@ func (r *AnalyticsRepository) ListRunsPaginated(filter domanalytics.RunFilter) (
 	if filter.ServiceIID != "" {
 		q = q.Where("service_id IN (SELECT id FROM services WHERE iid = ?)", filter.ServiceIID)
 	}
+	if filter.RunType == "usual" {
+		q = q.Where("scheduled_run_id IS NULL")
+	} else if filter.RunType == "sched" {
+		q = q.Where("scheduled_run_id IS NOT NULL")
+	}
 
 	if err := q.Count(&total).Error; err != nil {
 		return nil, err

@@ -127,10 +127,13 @@ func (s *Scheduler) executeRun(ctx context.Context, sr *domscheduled.ScheduledRu
 				RampUpSeconds:   sr.RampUpSeconds,
 				DurationSeconds: sr.DurationSeconds,
 			},
-			ProjectID: sr.ProjectID,
-			ServiceID: sr.ServiceID,
 		}
 	}
+
+	// Always ensure ProjectID and ServiceID are set from scheduled run
+	// (ConfigJSON doesn't include them due to json:"-" tags)
+	createReq.ProjectID = sr.ProjectID
+	createReq.ServiceID = sr.ServiceID
 
 	// Create run draft with scheduled run ID
 	scheduledRunIDStr := sr.ScheduledRunID

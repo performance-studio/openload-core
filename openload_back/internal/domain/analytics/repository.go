@@ -6,6 +6,7 @@ type RunFilter struct {
 	Status     string
 	ProjectIID string
 	ServiceIID string
+	RunType    string // "all" | "usual" | "sched"
 	SortBy     string // "name" | "status" | "created_at"
 	SortOrder  string // "asc" | "desc"
 	Page       int
