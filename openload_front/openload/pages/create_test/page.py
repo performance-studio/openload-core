@@ -85,11 +85,10 @@ def create_test() -> rx.Component:
                     width="100%",
                 ),
                 width="100%",
-                max_width="1380px",
             ),
-            spacing="5",
-            align="start",
+            spacing="0",
             width="100%",
+            min_height="100vh",
             padding="2rem",
             on_mount=LoadTestState.on_mount_combined,
         )

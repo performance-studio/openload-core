@@ -20,6 +20,8 @@ def not_found() -> rx.Component:
             ),
             spacing="5",
             align="center",
+            justify="center",
+            width="100%",
             min_height="100vh",
         )
     )

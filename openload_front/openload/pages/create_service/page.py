@@ -352,7 +352,6 @@ def create_service() -> rx.Component:
                     width="100%",
                 ),
                 width="100%",
-                max_width="1380px",
             ),
             width="100%",
             min_height="100vh",

@@ -9,15 +9,20 @@ def _project_card(project: rx.Var) -> rx.Component:
         rx.box(
             rx.vstack(
                 rx.hstack(
-                    rx.vstack(
-                        rx.text(project["name"], size="4", weight="bold"),
-                        spacing="1",
-                        align="start",
+                    rx.text(
+                        project["name"],
+                        size="4",
+                        weight="bold",
+                        overflow="hidden",
+                        white_space="nowrap",
+                        text_overflow="ellipsis",
+                        width="0",
+                        flex_grow="1",
                     ),
-                    rx.spacer(),
-                    rx.icon("square-library", size=20, color=rx.color("accent", 9)),
-                    align="start",
+                    rx.icon("square-library", size=20, color=rx.color("accent", 9), flex_shrink="0"),
+                    align="center",
                     width="100%",
+                    gap="2",
                 ),
                 rx.text(
                     rx.cond(
@@ -27,7 +32,10 @@ def _project_card(project: rx.Var) -> rx.Component:
                     ),
                     size="2",
                     color=rx.color("gray", 11),
-                    style={"overflow": "hidden", "display": "-webkit-box", "WebkitLineClamp": "2", "WebkitBoxOrient": "vertical"},
+                    overflow="hidden",
+                    white_space="nowrap",
+                    text_overflow="ellipsis",
+                    width="100%",
                 ),
                 rx.spacer(),
                 rx.hstack(
@@ -48,8 +56,9 @@ def _project_card(project: rx.Var) -> rx.Component:
             border=f"1px solid {rx.color('gray', 5)}",
             border_radius="0.75rem",
             bg=rx.color("gray", 1),
-            width="280px",
+            width="100%",
             height="160px",
+            overflow="hidden",
             style={
                 "_hover": {
                     "border_color": rx.color("accent", 7),
@@ -132,14 +141,13 @@ def projects() -> rx.Component:
                     rx.divider(),
                     rx.cond(
                         ProjectState.projects.length() > 0,
-                        rx.flex(
+                        rx.grid(
                             rx.foreach(
                                 ProjectState.paginated_projects,
                                 _project_card,
                             ),
-                            spacing="5",
                             width="100%",
-                            flex_wrap="wrap",
+                            grid_template_columns="repeat(auto-fill, minmax(280px, 1fr))",
                             gap="1.25rem",
                         ),
                         _blank_state(),
@@ -196,7 +204,6 @@ def projects() -> rx.Component:
                     width="100%",
                 ),
                 width="100%",
-                max_width="1380px",
             ),
             width="100%",
             min_height="100vh",

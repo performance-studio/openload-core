@@ -98,9 +98,8 @@ def sidebar_filters() -> rx.Component:
         ),
         width="18%",
         height="100%",
-        padding="4",
-        border_right="1px solid",
-        border_color=rx.color("gray", 6),
+        padding="1.5rem",
+        border_right=f"1px solid {rx.color('gray', 6)}",
         overflow_y="auto",
     )
 
@@ -109,11 +108,17 @@ def sidebar_filters() -> rx.Component:
 def analytics() -> rx.Component:
     return base_page(
         rx.vstack(
+            # Header
             rx.box(
-                rx.heading("Analytics", size="7", weight="bold"),
-                rx.text("View and analyze load test results", size="4", color=rx.color("gray", 11)),
+                rx.vstack(
+                    rx.heading("Analytics", size="7", weight="bold"),
+                    rx.text("View and analyze load test results", size="3", color=rx.color("gray", 11)),
+                    spacing="2",
+                    align="start",
+                ),
                 rx.divider(),
                 width="100%",
+                padding="1.5rem",
             ),
             # Split panel: sidebar + cards
             rx.hstack(
@@ -173,19 +178,19 @@ def analytics() -> rx.Component:
                     ),
                     width="100%",
                     height="100%",
-                    padding="4",
+                    padding="1.5rem",
                     overflow_y="auto",
                     overflow_x="hidden",
                     display="flex",
                     flex_direction="column",
                 ),
                 width="100%",
-                height="calc(100vh - 100px)",
+                height="calc(100vh - 130px)",
                 spacing="0",
             ),
             width="100%",
             height="100vh",
-            spacing="6",
+            spacing="0",
             overflow="hidden",
             on_mount=AnalyticsState.on_mount,
         )

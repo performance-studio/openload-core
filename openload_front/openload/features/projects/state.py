@@ -100,14 +100,14 @@ class ProjectState(rx.State):
     # ---- list ----
     projects: list[ProjectModel] = []
     projects_page: int = 1
-    projects_page_size: int = 12
+    projects_page_size: int = 20
     projects_total: int = 0
 
     # ---- project detail ----
     current_project: ProjectModel = ProjectModel()
     current_services: list[ServiceModel] = []
     services_page: int = 1
-    services_page_size: int = 12
+    services_page_size: int = 20
 
     # ---- service detail ----
     current_service: ServiceModel = ServiceModel()
@@ -238,6 +238,7 @@ class ProjectState(rx.State):
 
         self.current_project = _parse_project(data)
         self.current_services = [_parse_service(s) for s in data.get("services") or []]
+        self.services_page = 1
         self.error_message = ""
         # Reset edit/delete dialog state when loading a new project
         self.show_edit_dialog = False
@@ -755,10 +756,8 @@ class ProjectState(rx.State):
 
     @rx.var
     def paginated_projects(self) -> list[ProjectModel]:
-        """Return paginated projects for current page."""
-        start = (self.projects_page - 1) * self.projects_page_size
-        end = start + self.projects_page_size
-        return self.projects[start:end]
+        """Return current page of projects (server-side pagination)."""
+        return self.projects
 
     @rx.var
     def projects_total_pages(self) -> int:
@@ -783,11 +782,13 @@ class ProjectState(rx.State):
         """Go to next projects page."""
         if self.projects_has_next:
             self.projects_page += 1
+            self.on_mount_list()
 
     def projects_prev_page(self) -> None:
         """Go to previous projects page."""
         if self.projects_page > 1:
             self.projects_page -= 1
+            self.on_mount_list()
 
     # ---- pagination (services - client-side) ----
 
