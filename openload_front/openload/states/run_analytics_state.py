@@ -1,8 +1,15 @@
 import reflex as rx
 
-from ..core.entities import HistoryData, RequestStat, Run
+from ..core.entities import (
+    HistoryData,
+    RequestStat,
+    Run,
+    ErrorEvent,
+    AggregatedErrorItem,
+)
 from ..core.services.analytics_service import (
     get_analytics_chart_data,
+    get_error_events,
     get_history_data,
     get_request_stats,
     get_run,
@@ -15,6 +22,7 @@ class RunAnalyticsState(rx.State):
     run_data: Run | None = None
     history_data: list[HistoryData] = []
     request_stats: list[RequestStat] = []
+    error_events: list[ErrorEvent] = []
     analytics_chart_data: list[dict] = []
     _loading: bool = False
     performance_series: dict[str, bool] = {
@@ -93,6 +101,7 @@ class RunAnalyticsState(rx.State):
         self.run_data = get_run(run_id)
         self.history_data = get_history_data(run_id)
         self.request_stats = get_request_stats(run_id)
+        self.error_events = get_error_events(run_id)
         self.analytics_chart_data = get_analytics_chart_data(self.history_data)
 
         self._loading = False
@@ -195,6 +204,58 @@ class RunAnalyticsState(rx.State):
         return self._loading
 
     @rx.var
+    def has_errors(self) -> bool:
+        """Check if there are any failed requests."""
+        return self.failures > 0
+
+    @rx.var
+    def error_status_breakdown(self) -> dict[int, int]:
+        """Count errors by HTTP status code."""
+        breakdown: dict[int, int] = {}
+        for event in (self.error_events or []):
+            code = event.status_code
+            breakdown[code] = breakdown.get(code, 0) + 1
+        return breakdown
+
+    @rx.var
+    def error_status_items(self) -> list[tuple[int, int]]:
+        """Error status breakdown as list of tuples for iteration."""
+        return list(self.error_status_breakdown.items())
+
+    @rx.var
+    def aggregated_errors(self) -> list[AggregatedErrorItem]:
+        """Aggregate errors by timestamp, method, path, and status code."""
+        agg = {}
+        for evt in (self.error_events or []):
+            key = (int(evt.timestamp), evt.route_method, evt.route_path, evt.status_code)
+            if key not in agg:
+                agg[key] = {
+                    "timestamp": int(evt.timestamp),
+                    "method": evt.route_method,
+                    "path": evt.route_path,
+                    "status_code": evt.status_code,
+                    "count": 0,
+                    "total_time": 0.0,
+                }
+            agg[key]["count"] += 1
+            agg[key]["total_time"] += evt.response_time_ms
+
+        # Convert to AggregatedErrorItem objects and sort by timestamp
+        result = [
+            AggregatedErrorItem(
+                timestamp=v["timestamp"],
+                count=v["count"],
+                method=v["method"],
+                path=v["path"],
+                status_code=v["status_code"],
+                avg_response_time_ms=v["total_time"] / v["count"],
+            )
+            for v in agg.values()
+        ]
+        result.sort(key=lambda x: x.timestamp)
+        return result
+
+    @rx.var
     def median_time_formatted(self) -> str:
         """Return median time formatted to 2 decimal places."""
         return f"{self.median_time:.2f}"
@@ -267,6 +328,16 @@ class RunAnalyticsState(rx.State):
             yield rx.toast("Test stop requested", duration=3)
         else:
             yield rx.toast("Failed to stop test", duration=3)
+
+    def delete_run(self):
+        """Delete the run."""
+        from ..core.api import AnalyticsAPIClient
+        result = AnalyticsAPIClient.delete_run(self._current_run_id)
+        if result:
+            yield rx.toast("Run deleted", duration=3)
+            yield rx.redirect("/analytics")
+        else:
+            yield rx.toast("Failed to delete run", duration=3)
 
     def toggle_series(self, series_name: str) -> None:
         """Toggle visibility of a series in the performance chart."""

@@ -30,6 +30,8 @@ type Repository interface {
 	UpdateRun(run *Run) error
 	CreateRequestStats(stats []RequestStat) error
 	CountRuns() (int64, error)
+	DeleteRun(runID string) error
+	GetRunsByScheduledRunID(scheduledRunID string) ([]string, error)
 }
 
 type TimeSeriesRepository interface {
@@ -37,5 +39,7 @@ type TimeSeriesRepository interface {
 	HasHistory(runID string) (bool, error)
 	HasHistoryBatch(runIDs []string) (map[string]bool, error)
 	CreateHistory(runID string, history []HistoryData) error
-	GetRunsByScheduledRunID(scheduledRunID string) ([]string, error)
+	CreateErrorEvents(runID string, events []ErrorEvent) error
+	GetRunErrorEvents(runID string) ([]ErrorEvent, error)
+	DeleteRunData(runID string) error
 }

@@ -65,6 +65,7 @@ type runAccumulator struct {
 	workers     int
 	routes      map[string]*routeAccumulator
 	history     map[int]*historyAccumulator
+	errors      []domexec.ErrorEvent
 }
 
 func newRunAccumulator(
@@ -98,15 +99,19 @@ func (a *runAccumulator) record(
 	route domexec.RouteDefinition,
 	responseTimeMS float64,
 	success bool,
+	statusCode int,
 	contentLength int,
 	activeUsers int,
 ) {
-	second := int(time.Since(a.startedAt).Seconds()) + 1
-	if second < 1 {
-		second = 1
+	elapsed := time.Since(a.startedAt).Seconds()
+	// Round up to nearest 1s bucket
+	ts := math.Floor(elapsed) + 1
+	maxTS := float64(a.durationSec)
+	if ts < 1 {
+		ts = 1
 	}
-	if second > a.durationSec {
-		second = a.durationSec
+	if ts > maxTS {
+		ts = maxTS
 	}
 
 	key := routeKey(route)
@@ -120,12 +125,20 @@ func (a *runAccumulator) record(
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
+		a.errors = append(a.errors, domexec.ErrorEvent{
+			Timestamp:      ts,
+			Method:         route.Method,
+			Path:           route.Path,
+			StatusCode:     statusCode,
+			ResponseTimeMS: responseTimeMS,
+		})
 	}
 
-	bucket, ok := a.history[second]
+	tsInt := int(ts)
+	bucket, ok := a.history[tsInt]
 	if !ok {
-		bucket = &historyAccumulator{Timestamp: second}
-		a.history[second] = bucket
+		bucket = &historyAccumulator{Timestamp: tsInt}
+		a.history[tsInt] = bucket
 	}
 	bucket.Requests++
 	bucket.ResponseTimes = append(bucket.ResponseTimes, responseTimeMS)
@@ -186,18 +199,19 @@ func (a *runAccumulator) finalize() domexec.Result {
 		}
 	}
 
-	history := make([]domexec.HistoryPoint, 0, a.durationSec)
-	for second := 1; second <= maxInt(a.durationSec, 1); second++ {
-		bucket, ok := a.history[second]
+	totalBuckets := maxInt(a.durationSec, 1)
+	history := make([]domexec.HistoryPoint, 0, totalBuckets)
+	for i := 1; i <= totalBuckets; i++ {
+		bucket, ok := a.history[i]
 		if !ok {
-			bucket = &historyAccumulator{Timestamp: second}
+			bucket = &historyAccumulator{Timestamp: i}
 		}
 		if bucket.UserCount == 0 {
-			bucket.UserCount = usersAtSecond(second, a.workers, a.rampUpSec)
+			bucket.UserCount = usersAtSecond(i, a.workers, a.rampUpSec)
 		}
 
 		history = append(history, domexec.HistoryPoint{
-			Second:          bucket.Timestamp,
+			Timestamp:       bucket.Timestamp,
 			UserCount:       bucket.UserCount,
 			Requests:        bucket.Requests,
 			Failures:        bucket.Failures,
@@ -211,11 +225,12 @@ func (a *runAccumulator) finalize() domexec.Result {
 	}
 
 	return domexec.Result{
-		Status:    status,
-		Routes:    routes,
-		History:   history,
-		SLAPassed: slaPassed,
-		SLAFailed: slaFailed,
+		Status:      status,
+		Routes:      routes,
+		History:     history,
+		ErrorEvents: a.errors,
+		SLAPassed:   slaPassed,
+		SLAFailed:   slaFailed,
 	}
 }
 
@@ -392,7 +407,7 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 					client = httpOneClient
 				}
 
-				recorded, responseTimeMS, success, contentLength := executeRouteRequest(
+				recorded, responseTimeMS, success, statusCode, contentLength := executeRouteRequest(
 					ctx,
 					client,
 					plan.TargetURL,
@@ -419,6 +434,7 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 						route,
 						responseTimeMS,
 						success,
+						statusCode,
 						contentLength,
 						int(activeUsers.Load()),
 					)
@@ -436,15 +452,15 @@ func executeRouteRequest(
 	client *http.Client,
 	targetURL string,
 	route domexec.RouteDefinition,
-) (bool, float64, bool, int) {
+) (bool, float64, bool, int, int) {
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {
-		return true, 0, false, 0
+		return true, 0, false, 0, 0
 	}
 
 	bodyBytes, err := buildRequestBody(route)
 	if err != nil {
-		return true, 0, false, 0
+		return true, 0, false, 0, 0
 	}
 
 	req, err := http.NewRequestWithContext(
@@ -454,7 +470,7 @@ func executeRouteRequest(
 		bytes.NewReader(bodyBytes),
 	)
 	if err != nil {
-		return true, 0, false, 0
+		return true, 0, false, 0, 0
 	}
 
 	for key, value := range route.Headers {
@@ -468,9 +484,9 @@ func executeRouteRequest(
 	response, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return false, 0, false, 0
+			return false, 0, false, 0, 0
 		}
-		return true, elapsedMilliseconds(startedAt), false, 0
+		return true, elapsedMilliseconds(startedAt), false, 0, 0
 	}
 	defer response.Body.Close()
 
@@ -481,7 +497,7 @@ func executeRouteRequest(
 
 	responseTimeMS := elapsedMilliseconds(startedAt)
 	success := response.StatusCode == route.SLA.ExpectedStatusCode
-	return true, responseTimeMS, success, contentLength
+	return true, responseTimeMS, success, response.StatusCode, contentLength
 }
 
 func elapsedMilliseconds(startedAt time.Time) float64 {

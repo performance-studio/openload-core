@@ -1,6 +1,6 @@
 """Analytics service: fetch and transform data from API."""
 
-from ..entities import HistoryData, RequestStat, Run
+from ..entities import HistoryData, RequestStat, Run, ErrorEvent
 from ..api.client import AnalyticsAPIClient
 
 
@@ -70,3 +70,12 @@ def get_analytics_chart_data(history: list[HistoryData]) -> list[dict]:
         }
         for h in history
     ]
+
+
+def get_error_events(run_id: str) -> list[ErrorEvent]:
+    """Get error events for a run."""
+    raw_list = AnalyticsAPIClient.get_error_events(run_id)
+    return (
+        [ErrorEvent.from_dict(item) for item in raw_list]
+        if raw_list else []
+    )

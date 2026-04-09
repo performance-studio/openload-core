@@ -85,7 +85,7 @@ class RequestStat:
 
 @dataclass
 class HistoryData:
-    """Per-second historical data point."""
+    """Per-1s historical data point."""
 
     timestamp: int
     req_per_sec: float
@@ -111,3 +111,37 @@ class HistoryData:
             p95=float(data.get("p95", 0) or 0),
             p99=float(data.get("p99", 0) or 0),
         )
+
+
+@dataclass
+class ErrorEvent:
+    """Failed request event with error details."""
+
+    timestamp: float
+    route_method: str
+    route_path: str
+    status_code: int
+    response_time_ms: float
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "ErrorEvent":
+        """Create an ErrorEvent from API response dictionary."""
+        return cls(
+            timestamp=float(data.get("timestamp", 0) or 0),
+            route_method=data.get("route_method", ""),
+            route_path=data.get("route_path", ""),
+            status_code=int(data.get("status_code", 0) or 0),
+            response_time_ms=float(data.get("response_time_ms", 0) or 0),
+        )
+
+
+@dataclass
+class AggregatedErrorItem:
+    """Aggregated error statistics for a unique error combination."""
+
+    timestamp: int
+    count: int
+    method: str
+    path: str
+    status_code: int
+    avg_response_time_ms: float

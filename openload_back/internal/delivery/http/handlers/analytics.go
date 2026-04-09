@@ -82,6 +82,21 @@ func (h *AnalyticsHandler) GetRunRequestStats(c fiber.Ctx) error {
 	return c.JSON(stats)
 }
 
+func (h *AnalyticsHandler) GetRunErrorEvents(c fiber.Ctx) error {
+	events, err := h.usecase.GetRunErrorEvents(c.Params("run_id"))
+	if err != nil {
+		return WriteError(c, err)
+	}
+	return c.JSON(events)
+}
+
+func (h *AnalyticsHandler) DeleteRun(c fiber.Ctx) error {
+	if err := h.usecase.DeleteRun(c.Params("run_id")); err != nil {
+		return WriteError(c, err)
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
 func (h *AnalyticsHandler) CreateRun(c fiber.Ctx) error {
 	var request appanalytics.CreateRunRequest
 	if err := c.Bind().Body(&request); err != nil {

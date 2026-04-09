@@ -108,6 +108,19 @@ class AnalyticsAPIClient:
             return []
 
     @classmethod
+    def get_error_events(cls, run_id: str) -> list[dict]:
+        """Get error events for a specific run. Returns empty list on error."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            url = f"{base_url}/api/v1/runs/{run_id}/error-events"
+            response = client.get(url)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return []
+
+    @classmethod
     def create_run(cls, payload: dict) -> dict | None:
         """Create a new run request. Returns None on error."""
         try:
@@ -129,6 +142,18 @@ class AnalyticsAPIClient:
             client = cls._get_client()
             base_url = cls._get_base_url()
             response = client.post(f"{base_url}/api/v1/runs/{run_id}/cancel")
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return None
+
+    @classmethod
+    def delete_run(cls, run_id: str) -> dict | None:
+        """Delete a test run. Returns None on error."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.delete(f"{base_url}/api/v1/runs/{run_id}")
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:

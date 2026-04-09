@@ -324,6 +324,15 @@ def run_info_grid() -> rx.Component:
                     size="3",
                     variant="outline",
                 ),
+                # Delete run button
+                rx.button(
+                    rx.icon("trash-2", size=16),
+                    "Delete",
+                    on_click=RunAnalyticsState.delete_run,
+                    size="3",
+                    color_scheme="red",
+                    variant="outline",
+                ),
                 spacing="2",
                 width="100%",
             ),
@@ -333,6 +342,110 @@ def run_info_grid() -> rx.Component:
         rx.box(
             rx.text(
                 "No run data available",
+                size="3",
+                color=rx.color("gray", 11),
+            ),
+            padding="1rem",
+            width="100%",
+        ),
+    )
+
+
+def failure_logs_section() -> rx.Component:
+    """Failure logs with aggregated error details."""
+    return rx.cond(
+        RunAnalyticsState.has_errors,
+        rx.vstack(
+            rx.heading("Failure Logs", size="5"),
+            rx.vstack(
+                rx.text(
+                    "Error Summary",
+                    size="3",
+                    weight="bold",
+                    color=rx.color("red", 11),
+                ),
+                rx.foreach(
+                    RunAnalyticsState.error_status_items,
+                    lambda item: rx.hstack(
+                        rx.text(
+                            f"HTTP {item[0]}: ",
+                            size="2",
+                            weight="bold",
+                        ),
+                        rx.text(f"{item[1]} failures", size="2"),
+                        spacing="2",
+                    ),
+                ),
+                padding="1rem",
+                border="1px solid",
+                border_color=rx.color("gray", 5),
+                border_radius="0.5rem",
+                spacing="2",
+            ),
+            rx.vstack(
+                rx.text(
+                    "Failed Requests Log",
+                    size="3",
+                    weight="bold",
+                ),
+                rx.foreach(
+                    RunAnalyticsState.aggregated_errors,
+                    lambda err: rx.vstack(
+                        rx.hstack(
+                            rx.text(
+                                f"{err.timestamp}s",
+                                size="2",
+                                color=rx.color("gray", 11),
+                                width="60px",
+                            ),
+                            rx.text(
+                                f"{err.count}",
+                                size="2",
+                                weight="bold",
+                                width="40px",
+                            ),
+                            rx.text(
+                                f"{err.method}",
+                                size="2",
+                                width="60px",
+                            ),
+                            rx.text(
+                                f"{err.path}",
+                                size="2",
+                                flex="1",
+                                word_break="break-word",
+                            ),
+                            rx.badge(
+                                f"{err.status_code}",
+                                color_scheme="red",
+                                width="60px",
+                            ),
+                            rx.text(
+                                f"{err.avg_response_time_ms:.1f}ms",
+                                size="2",
+                                color=rx.color("gray", 11),
+                                width="80px",
+                            ),
+                            spacing="2",
+                            width="100%",
+                            align="center",
+                        ),
+                        padding="0.5rem",
+                        border_bottom="1px solid",
+                        border_color=rx.color("gray", 5),
+                    ),
+                ),
+                max_height="400px",
+                overflow_y="auto",
+                spacing="0",
+                width="100%",
+            ),
+            spacing="4",
+            width="100%",
+        ),
+        rx.box(
+            rx.text(
+                "No errors occurred",
                 size="3",
                 color=rx.color("gray", 11),
             ),
@@ -448,6 +561,10 @@ def run_analytics_loaded_view() -> rx.Component:
             ),
             rx.card(
                 request_stats_section(),
+                width="100%",
+            ),
+            rx.card(
+                failure_logs_section(),
                 width="100%",
             ),
             rx.card(

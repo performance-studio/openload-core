@@ -99,8 +99,8 @@ func (u *Usecase) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytic
 }
 
 func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string) ([]domanalytics.Run, error) {
-	// Get all run IDs executed by this scheduled run
-	runIDs, err := u.tsRepo.GetRunsByScheduledRunID(scheduledRunID)
+	// Get all run IDs executed by this scheduled run from PostgreSQL (authoritative source)
+	runIDs, err := u.repo.GetRunsByScheduledRunID(scheduledRunID)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +141,19 @@ func (u *Usecase) GetRunHistory(runID string) ([]domanalytics.HistoryData, error
 
 func (u *Usecase) GetRunRequestStats(runID string) ([]domanalytics.RequestStat, error) {
 	return u.repo.GetRunRequestStats(runID)
+}
+
+func (u *Usecase) GetRunErrorEvents(runID string) ([]domanalytics.ErrorEvent, error) {
+	return u.tsRepo.GetRunErrorEvents(runID)
+}
+
+func (u *Usecase) DeleteRun(runID string) error {
+	// Delete from ClickHouse first (timeseries data)
+	if err := u.tsRepo.DeleteRunData(runID); err != nil {
+		return err
+	}
+	// Delete from PostgreSQL
+	return u.repo.DeleteRun(runID)
 }
 
 func (u *Usecase) CountRuns() (int64, error) {
@@ -292,7 +305,7 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	for _, point := range result.History {
 		historyData = append(historyData, domanalytics.HistoryData{
 			RunID:          run.ID,
-			Timestamp:      point.Second,
+			Timestamp:      point.Timestamp,
 			UserCount:      point.UserCount,
 			ReqPerSec:      float64(point.Requests),
 			FailuresPerSec: float64(point.Failures),
@@ -310,6 +323,24 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 
 	if err := u.tsRepo.CreateHistory(run.RunID, historyData); err != nil {
 		return err
+	}
+
+	// Persist error events
+	if len(result.ErrorEvents) > 0 {
+		events := make([]domanalytics.ErrorEvent, len(result.ErrorEvents))
+		for i, e := range result.ErrorEvents {
+			events[i] = domanalytics.ErrorEvent{
+				RunID:          run.RunID,
+				Timestamp:      e.Timestamp,
+				RouteMethod:    e.Method,
+				RoutePath:      e.Path,
+				StatusCode:     e.StatusCode,
+				ResponseTimeMS: e.ResponseTimeMS,
+			}
+		}
+		if err := u.tsRepo.CreateErrorEvents(run.RunID, events); err != nil {
+			return err
+		}
 	}
 
 	// Update run with final metrics

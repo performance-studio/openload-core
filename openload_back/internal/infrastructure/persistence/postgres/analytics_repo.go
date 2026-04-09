@@ -86,6 +86,26 @@ func (r *AnalyticsRepository) UpdateRun(run *domanalytics.Run) error {
 	return r.db.Omit("RequestStats", "History").Save(run).Error
 }
 
+func (r *AnalyticsRepository) DeleteRun(runID string) error {
+	// Delete request stats first
+	if err := r.db.Where("run_id = (SELECT id FROM runs WHERE run_id = ?)", runID).Delete(&domanalytics.RequestStat{}).Error; err != nil {
+		return err
+	}
+	// Delete the run itself (will cascade delete by project/service due to constraints)
+	return r.db.Where("run_id = ?", runID).Delete(&domanalytics.Run{}).Error
+}
+
+func (r *AnalyticsRepository) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+	var runIDs []string
+	if err := r.db.Model(&domanalytics.Run{}).
+		Where("scheduled_run_id = ?", scheduledRunID).
+		Order("id desc").
+		Pluck("run_id", &runIDs).Error; err != nil {
+		return nil, err
+	}
+	return runIDs, nil
+}
+
 func (r *AnalyticsRepository) CreateRequestStats(stats []domanalytics.RequestStat) error {
 	if len(stats) == 0 {
 		return nil

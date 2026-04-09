@@ -35,8 +35,8 @@ type Run struct {
 	CreatedAt       time.Time     `json:"created_at"`
 	StartedAt       *time.Time    `json:"started_at,omitempty"`
 	EndedAt         *time.Time    `json:"ended_at,omitempty"`
-	ProjectID       *uint         `gorm:"index" json:"-"`
-	ServiceID       *uint         `gorm:"index" json:"-"`
+	ProjectID       *uint         `gorm:"index;constraint:OnDelete:CASCADE" json:"-"`
+	ServiceID       *uint         `gorm:"index;constraint:OnDelete:CASCADE" json:"-"`
 	ProjectIID      string        `gorm:"-" json:"project_iid,omitempty"`
 	ServiceIID      string        `gorm:"-" json:"service_iid,omitempty"`
 	ScheduledRunID  *string       `gorm:"index" json:"scheduled_run_id,omitempty"`
@@ -105,3 +105,13 @@ type HistoryData struct {
 }
 
 func (HistoryData) TableName() string { return "history_data" }
+
+// ErrorEvent captures a single failed request, stored in ClickHouse.
+type ErrorEvent struct {
+	RunID          string  `json:"run_id"`
+	Timestamp      float64 `json:"timestamp"`
+	RouteMethod    string  `json:"route_method"`
+	RoutePath      string  `json:"route_path"`
+	StatusCode     int     `json:"status_code"`
+	ResponseTimeMS float64 `json:"response_time_ms"`
+}

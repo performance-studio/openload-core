@@ -17,7 +17,7 @@ func NewHistoryRepository(db *gorm.DB) *HistoryRepository {
 type historyRow struct {
 	RunID          string  `gorm:"column:run_id" json:"run_id"`
 	ScheduledRunID *string `gorm:"column:scheduled_run_id" json:"scheduled_run_id"`
-	Timestamp      int32   `gorm:"column:timestamp" json:"timestamp"`
+	Timestamp      int     `gorm:"column:timestamp" json:"timestamp"`
 	UserCount      int32   `gorm:"column:user_count" json:"user_count"`
 	ReqPerSec      float64 `gorm:"column:req_per_sec" json:"req_per_sec"`
 	FailuresPerSec float64 `gorm:"column:failures_per_sec" json:"failures_per_sec"`
@@ -30,6 +30,18 @@ type historyRow struct {
 	P95            float64 `gorm:"column:p95" json:"p95"`
 	P99            float64 `gorm:"column:p99" json:"p99"`
 }
+
+// errorEventRow represents the ClickHouse error_events table schema
+type errorEventRow struct {
+	RunID          string  `gorm:"column:run_id"`
+	Timestamp      float64 `gorm:"column:timestamp"`
+	RouteMethod    string  `gorm:"column:route_method"`
+	RoutePath      string  `gorm:"column:route_path"`
+	StatusCode     int32   `gorm:"column:status_code"`
+	ResponseTimeMS float64 `gorm:"column:response_time_ms"`
+}
+
+func (errorEventRow) TableName() string { return "error_events" }
 
 func (historyRow) TableName() string {
 	return "history_data"
@@ -44,7 +56,7 @@ func (r *HistoryRepository) GetRunHistory(runID string) ([]domanalytics.HistoryD
 	result := make([]domanalytics.HistoryData, len(rows))
 	for i, row := range rows {
 		result[i] = domanalytics.HistoryData{
-			Timestamp:      int(row.Timestamp),
+			Timestamp:      row.Timestamp,
 			UserCount:      int(row.UserCount),
 			ReqPerSec:      row.ReqPerSec,
 			FailuresPerSec: row.FailuresPerSec,
@@ -98,12 +110,13 @@ func (r *HistoryRepository) HasHistoryBatch(runIDs []string) (map[string]bool, e
 }
 
 // GetRunsByScheduledRunID retrieves all distinct runs executed by a scheduled run
+// Queries PostgreSQL runs table (authoritative source for scheduled_run_id)
 func (r *HistoryRepository) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
 	var runIDs []string
-	if err := r.db.Model(&historyRow{}).
+	// Query PostgreSQL runs table directly since it's the authoritative source
+	if err := r.db.Table("runs").
 		Where("scheduled_run_id = ?", scheduledRunID).
-		Distinct("run_id").
-		Order("run_id desc").
+		Order("id desc").
 		Pluck("run_id", &runIDs).Error; err != nil {
 		return nil, err
 	}
@@ -120,7 +133,7 @@ func (r *HistoryRepository) CreateHistory(runID string, history []domanalytics.H
 		rows[i] = historyRow{
 			RunID:          runID,
 			ScheduledRunID: h.ScheduledRunID,
-			Timestamp:      int32(h.Timestamp),
+			Timestamp:      h.Timestamp,
 			UserCount:      int32(h.UserCount),
 			ReqPerSec:      h.ReqPerSec,
 			FailuresPerSec: h.FailuresPerSec,
@@ -138,36 +151,95 @@ func (r *HistoryRepository) CreateHistory(runID string, history []domanalytics.H
 	return r.db.Create(&rows).Error
 }
 
+func (r *HistoryRepository) CreateErrorEvents(runID string, events []domanalytics.ErrorEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	rows := make([]errorEventRow, len(events))
+	for i, e := range events {
+		rows[i] = errorEventRow{
+			RunID:          runID,
+			Timestamp:      e.Timestamp,
+			RouteMethod:    e.RouteMethod,
+			RoutePath:      e.RoutePath,
+			StatusCode:     int32(e.StatusCode),
+			ResponseTimeMS: e.ResponseTimeMS,
+		}
+	}
+	return r.db.Create(&rows).Error
+}
+
+func (r *HistoryRepository) GetRunErrorEvents(runID string) ([]domanalytics.ErrorEvent, error) {
+	var rows []errorEventRow
+	if err := r.db.Where("run_id = ?", runID).Order("timestamp asc").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	result := make([]domanalytics.ErrorEvent, len(rows))
+	for i, row := range rows {
+		result[i] = domanalytics.ErrorEvent{
+			RunID:          row.RunID,
+			Timestamp:      row.Timestamp,
+			RouteMethod:    row.RouteMethod,
+			RoutePath:      row.RoutePath,
+			StatusCode:     int(row.StatusCode),
+			ResponseTimeMS: row.ResponseTimeMS,
+		}
+	}
+	return result, nil
+}
+
+func (r *HistoryRepository) DeleteRunData(runID string) error {
+	// Delete from history_data
+	if err := r.db.Where("run_id = ?", runID).Delete(&historyRow{}).Error; err != nil {
+		return err
+	}
+	// Delete from error_events
+	if err := r.db.Where("run_id = ?", runID).Delete(&errorEventRow{}).Error; err != nil {
+		return err
+	}
+	return nil
+}
+
 func Migrate(db *gorm.DB) error {
 	// Try to add the scheduled_run_id column if it doesn't exist
-	// ClickHouse doesn't support standard ALTER TABLE, so we use a migration pattern
-	alterSQL := `
-	ALTER TABLE history_data ADD COLUMN IF NOT EXISTS scheduled_run_id Nullable(String)
-	`
+	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS scheduled_run_id Nullable(String)`).Error
 
-	// Attempt to add the column (will silently fail if table doesn't exist yet)
-	_ = db.Exec(alterSQL).Error
+	// Migrate timestamp from UInt32 to Float64 if needed (new installs get Float64 directly)
+	_ = db.Exec(`ALTER TABLE history_data MODIFY COLUMN IF EXISTS timestamp Float64`).Error
 
-	// Create table with all columns if it doesn't exist
-	sql := `
+	// Create history_data table with all columns if it doesn't exist
+	if err := db.Exec(`
 	CREATE TABLE IF NOT EXISTS history_data (
-		run_id          String,
+		run_id           String,
 		scheduled_run_id Nullable(String),
-		timestamp       UInt32,
-		user_count      Int32,
-		req_per_sec     Float64,
+		timestamp        Float64,
+		user_count       Int32,
+		req_per_sec      Float64,
 		failures_per_sec Float64,
-		median          Float64,
-		avg             Float64,
-		min             Float64,
-		max             Float64,
-		p50             Float64,
-		p75             Float64,
-		p95             Float64,
-		p99             Float64
+		median           Float64,
+		avg              Float64,
+		min              Float64,
+		max              Float64,
+		p50              Float64,
+		p75              Float64,
+		p95              Float64,
+		p99              Float64
 	) ENGINE = MergeTree()
 	ORDER BY (run_id, timestamp);
-	`
+	`).Error; err != nil {
+		return err
+	}
 
-	return db.Exec(sql).Error
+	// Create error_events table
+	return db.Exec(`
+	CREATE TABLE IF NOT EXISTS error_events (
+		run_id           String,
+		timestamp        Float64,
+		route_method     String,
+		route_path       String,
+		status_code      Int32,
+		response_time_ms Float64
+	) ENGINE = MergeTree()
+	ORDER BY (run_id, timestamp);
+	`).Error
 }
