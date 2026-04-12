@@ -4,7 +4,6 @@ from ...shared.components.charts import (
     analytics_chart,
     response_time_chart,
 )
-from ...shared.utils.formatting import format_datetime, format_json
 from ...states import RunAnalyticsState
 
 
@@ -267,25 +266,23 @@ def run_info_grid() -> rx.Component:
                         size="2",
                         color=rx.color("gray", 11),
                     ),
-                    rx.text(
-                        RunAnalyticsState.started_at_formatted,
-                        size="3",
-                        weight="bold",
+                    rx.moment(
+                        RunAnalyticsState.run_data.started_at,
+                        format="HH:mm:ss DD MMM YYYY",
                     ),
                     width="100%",
                 ),
                 rx.cond(
-                    RunAnalyticsState.ended_at_formatted != "",
+                    RunAnalyticsState.run_data.ended_at != "",
                     rx.vstack(
                         rx.text(
                             "Ended At",
                             size="2",
                             color=rx.color("gray", 11),
                         ),
-                        rx.text(
-                            RunAnalyticsState.ended_at_formatted,
-                            size="3",
-                            weight="bold",
+                        rx.moment(
+                            RunAnalyticsState.run_data.ended_at,
+                            format="HH:mm:ss DD MMM YYYY",
                         ),
                         width="100%",
                     ),

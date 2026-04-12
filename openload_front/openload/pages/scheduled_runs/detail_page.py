@@ -3,7 +3,6 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...shared.utils.formatting import format_date
 from ...states import ScheduledRunsState
 from ..analytics.common import run_card
 
@@ -140,29 +139,29 @@ def scheduled_run_detail() -> rx.Component:
                                 rx.grid(
                                     rx.vstack(
                                         rx.text("Last Run", size="2", weight="bold"),
-                                        rx.text(
-                                            rx.cond(
-                                                ScheduledRunsState.current_scheduled_run.last_run_at != "",
-                                                format_date(ScheduledRunsState.current_scheduled_run.last_run_at),
-                                                "Never",
+                                        rx.cond(
+                                            ScheduledRunsState.current_scheduled_run.last_run_at != "",
+                                            rx.moment(
+                                                ScheduledRunsState.current_scheduled_run.last_run_at,
+                                                format="HH:mm:ss DD MMM YYYY",
                                             ),
-                                            size="2",
+                                            rx.text("Never", size="2"),
                                         ),
                                         spacing="1",
                                     ),
                                     rx.vstack(
                                         rx.text("Next Run", size="2", weight="bold"),
-                                        rx.text(
+                                        rx.cond(
+                                            ~ScheduledRunsState.current_scheduled_run.is_active,
+                                            rx.text("Test is inactive", size="2"),
                                             rx.cond(
-                                                ~ScheduledRunsState.current_scheduled_run.is_active,
-                                                "Test is inactive",
-                                                rx.cond(
-                                                    ScheduledRunsState.current_scheduled_run.next_run_at != "",
-                                                    format_date(ScheduledRunsState.current_scheduled_run.next_run_at),
-                                                    "Not scheduled",
+                                                ScheduledRunsState.current_scheduled_run.next_run_at != "",
+                                                rx.moment(
+                                                    ScheduledRunsState.current_scheduled_run.next_run_at,
+                                                    format="DD MMM YYYY",
                                                 ),
+                                                rx.text("Not scheduled", size="2"),
                                             ),
-                                            size="2",
                                         ),
                                         spacing="1",
                                     ),

@@ -1,28 +1,6 @@
-from datetime import datetime
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 import reflex as rx
-
-
-def _format_time_value(value) -> str:
-    """Format time value to 2 decimal places (for plain Python values only)."""
-    if value is None or value == "":
-        return "—"
-    try:
-        return f"{float(value):.2f}"
-    except (ValueError, TypeError):
-        return str(value)
-
-
-def _format_datetime_value(value: str) -> str:
-    """Format ISO datetime string to human-readable format (for plain Python values only)."""
-    if not value:
-        return "—"
-    try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return dt.strftime("%H:%M:%S %-d %b %Y").lower()
-    except Exception:
-        return value
 
 
 @rx.memo
@@ -171,29 +149,6 @@ def run_card_stats_grid(
     )
 
 
-def formatted_datetime_text(datetime_var: rx.Var, **kwargs) -> rx.Component:
-    """Format a datetime Var to human-readable format using rx.cond."""
-    # Since we can't call Python functions on Vars at component build time,
-    # we'll display the raw ISO string for now and apply basic formatting
-    # This is a limitation of Reflex's compile-time evaluation
-    return rx.cond(
-        datetime_var != "",
-        rx.text(datetime_var, **kwargs),
-        rx.text("—", **kwargs),
-    )
-
-
-def format_metric(value: float, decimals: int = 2) -> str:
-    """Format a metric value to specified decimals."""
-    try:
-        if isinstance(value, (int, float)):
-            return f"{float(value):.{decimals}f}"
-        # For Reflex Vars, try to format them as is
-        return f"{value:.{decimals}f}" if hasattr(value, '__float__') else str(value)
-    except Exception:
-        return str(value)
-
-
 def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Component:
     """Individual run card for analytics list.
 
@@ -236,14 +191,13 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
                         min_time=run["min_time"],
                         max_time=run["max_time"],
                     ),
-                    rx.text(
-                        rx.cond(
-                            run["created_at"] != "",
+                    rx.cond(
+                        run["created_at"] != "",
+                        rx.moment(
                             run["created_at"],
-                            "—",
+                            format="HH:mm:ss DD MMM YYYY",
                         ),
-                        size="2",
-                        color=rx.color("gray", 11),
+                        rx.text("—", size="2", color=rx.color("gray", 11)),
                     ),
                     spacing="4",
                     align="start",

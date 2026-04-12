@@ -361,7 +361,10 @@ def project_detail() -> rx.Component:
                             ),
                             rx.hstack(
                                 rx.text("Created", size="2", color=rx.color("gray", 11)),
-                                rx.text(ProjectState.current_project.created_at),
+                                rx.moment(
+                                    ProjectState.current_project.created_at,
+                                    format="HH:mm:ss DD MMM YYYY",
+                                ),
                                 width="100%",
                             ),
                             rx.divider(),

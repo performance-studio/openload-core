@@ -14,7 +14,7 @@ from ..core.services.analytics_service import (
     get_request_stats,
     get_run,
 )
-from ..shared.utils.formatting import format_datetime, format_json
+from ..shared.utils.formatting import format_json
 
 
 class RunAnalyticsState(rx.State):
@@ -275,38 +275,6 @@ class RunAnalyticsState(rx.State):
         """Return max time formatted to 2 decimal places."""
         return f"{self.max_time:.2f}"
 
-    @rx.var
-    def created_at_formatted(self) -> str:
-        """Return created_at formatted as 'HH:MM:SS DD mon YYYY'."""
-        if (
-            self.run_data is None
-            or not self.run_data.created_at
-        ):
-            return ""
-        try:
-            from datetime import datetime
-            dt = datetime.fromisoformat(
-                self.run_data.created_at.replace("Z", "+00:00")
-            )
-            return dt.strftime("%H:%M:%S %-d %b %Y").lower()
-        except Exception:
-            return self.run_data.created_at
-
-    @rx.var
-    def started_at_formatted(self) -> str:
-        """Return started_at formatted as 'HH:MM:SS DD mon YYYY', fallback to created_at."""
-        if self.run_data is None:
-            return ""
-        # Prefer started_at if available, fallback to created_at
-        timestamp = self.run_data.started_at or self.run_data.created_at
-        return format_datetime(timestamp) if timestamp else ""
-
-    @rx.var
-    def ended_at_formatted(self) -> str:
-        """Return ended_at formatted as 'HH:MM:SS DD mon YYYY'."""
-        if self.run_data is None or not self.run_data.ended_at:
-            return ""
-        return format_datetime(self.run_data.ended_at)
 
     @rx.var
     def planned_payload_json(self) -> str:

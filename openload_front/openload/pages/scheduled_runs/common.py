@@ -1,7 +1,6 @@
 """Common components for scheduled runs pages."""
 
 import reflex as rx
-from ...shared.utils.formatting import format_date
 
 
 def scheduled_run_card(scheduled_run: rx.Var) -> rx.Component:
@@ -49,27 +48,25 @@ def scheduled_run_card(scheduled_run: rx.Var) -> rx.Component:
                     ),
                     rx.vstack(
                         rx.text("Last Run", size="2", weight="bold", color=rx.color("gray", 12)),
-                        rx.text(
-                            rx.cond(
-                                scheduled_run.last_run_at != "",
-                                format_date(scheduled_run.last_run_at),
-                                "Never",
+                        rx.cond(
+                            scheduled_run.last_run_at != "",
+                            rx.moment(
+                                scheduled_run.last_run_at,
+                                format="HH:mm:ss DD MMM YYYY",
                             ),
-                            size="2",
-                            color=rx.color("gray", 10),
+                            rx.text("Never", size="2", color=rx.color("gray", 10)),
                         ),
                         spacing="1",
                     ),
                     rx.vstack(
                         rx.text("Next Run", size="2", weight="bold", color=rx.color("gray", 12)),
-                        rx.text(
-                            rx.cond(
-                                scheduled_run.next_run_at != "",
-                                format_date(scheduled_run.next_run_at),
-                                "Not scheduled",
+                        rx.cond(
+                            scheduled_run.next_run_at != "",
+                            rx.moment(
+                                scheduled_run.next_run_at,
+                                format="DD MMM YYYY",
                             ),
-                            size="2",
-                            color=rx.color("gray", 10),
+                            rx.text("Not scheduled", size="2", color=rx.color("gray", 10)),
                         ),
                         spacing="1",
                     ),

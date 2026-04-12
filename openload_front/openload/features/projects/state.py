@@ -24,7 +24,6 @@ from ...core.services.project_service import (
     update_service,
     delete_service,
 )
-from ...shared.utils import format_date
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +40,8 @@ def _parse_service(data: dict) -> ServiceModel:
         grpc_base_url=data.get("grpc_base_url", ""),
         http_urls=[HTTPURLItem(**u) for u in (data.get("http_urls") or [])],
         grpc_methods=[GRPCMethodItem(**m) for m in (data.get("grpc_methods") or [])],
-        created_at=format_date(data.get("created_at", "")),
-        updated_at=format_date(data.get("updated_at", "")),
+        created_at=data.get("created_at", ""),
+        updated_at=data.get("updated_at", ""),
     )
 
 
@@ -54,8 +53,8 @@ def _parse_project(data: dict) -> ProjectModel:
         description=data.get("description", ""),
         meta=data.get("meta") or {},
         services=[_parse_service(s) for s in (data.get("services") or [])],
-        created_at=format_date(data.get("created_at", "")),
-        updated_at=format_date(data.get("updated_at", "")),
+        created_at=data.get("created_at", ""),
+        updated_at=data.get("updated_at", ""),
     )
 
 
