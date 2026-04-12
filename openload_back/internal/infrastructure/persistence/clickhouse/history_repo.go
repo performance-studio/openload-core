@@ -109,20 +109,6 @@ func (r *HistoryRepository) HasHistoryBatch(runIDs []string) (map[string]bool, e
 	return result, nil
 }
 
-// GetRunsByScheduledRunID retrieves all distinct runs executed by a scheduled run
-// Queries PostgreSQL runs table (authoritative source for scheduled_run_id)
-func (r *HistoryRepository) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
-	var runIDs []string
-	// Query PostgreSQL runs table directly since it's the authoritative source
-	if err := r.db.Table("runs").
-		Where("scheduled_run_id = ?", scheduledRunID).
-		Order("id desc").
-		Pluck("run_id", &runIDs).Error; err != nil {
-		return nil, err
-	}
-	return runIDs, nil
-}
-
 func (r *HistoryRepository) CreateHistory(runID string, history []domanalytics.HistoryData) error {
 	if len(history) == 0 {
 		return nil

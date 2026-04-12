@@ -148,11 +148,9 @@ func (u *Usecase) GetRunErrorEvents(runID string) ([]domanalytics.ErrorEvent, er
 }
 
 func (u *Usecase) DeleteRun(runID string) error {
-	// Delete from ClickHouse first (timeseries data)
 	if err := u.tsRepo.DeleteRunData(runID); err != nil {
 		return err
 	}
-	// Delete from PostgreSQL
 	return u.repo.DeleteRun(runID)
 }
 

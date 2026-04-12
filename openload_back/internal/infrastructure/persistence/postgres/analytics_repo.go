@@ -87,11 +87,9 @@ func (r *AnalyticsRepository) UpdateRun(run *domanalytics.Run) error {
 }
 
 func (r *AnalyticsRepository) DeleteRun(runID string) error {
-	// Delete request stats first
 	if err := r.db.Where("run_id = (SELECT id FROM runs WHERE run_id = ?)", runID).Delete(&domanalytics.RequestStat{}).Error; err != nil {
 		return err
 	}
-	// Delete the run itself (will cascade delete by project/service due to constraints)
 	return r.db.Where("run_id = ?", runID).Delete(&domanalytics.Run{}).Error
 }
 

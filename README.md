@@ -259,15 +259,57 @@ openload/
 - ✅ **Server-Side Pagination**: Backend pagination for runs with dynamic filtering and sorting
 - ✅ **Pagination UI**: Responsive pagination controls on analytics, projects, and services pages with centered alignment
 
-### In Progress / Planned
+### 2026 Strategic Roadmap
 
-- 🚧 **New Protocols - Phase 2**: Full implementation of gRPC, GraphQL, SOAP, WebSocket runners
-- 🚧 **Run Comparison**: Side-by-side comparison of multiple test runs
-- 📊 **Advanced Filtering**: Filter analytics by time range, error type, endpoint
-- 📈 **Trend Analysis**: Automatic anomaly detection and performance degradation alerts
-- 🔐 **Authentication**: User accounts and team management
-- 📤 **Data Export**: CSV/JSON export of analytics
-- 🔌 **Custom Protocols**: Template system for easy custom protocol implementation
+#### 1: Real-Time Visibility
+- **Real-time Execution Dashboard**: Live metrics (requests/sec, errors, response times) via WebSocket/SSE during test execution
+  - Backend: Streaming metrics endpoint, channel-based pub/sub
+  - Frontend: Live updating charts on run detail page
+  - Value: Users see progress without waiting for completion
+
+#### 2: Analysis & Debugging
+
+- **Comparative Analysis**: Side-by-side run comparison to identify performance regressions
+  - Backend: Delta metrics endpoint, per-route comparisons
+  - Frontend: Split-panel comparison view with % change highlighting
+  - Detect: Instantly spot regressions in throughput, latency, and error rates
+  - Use: CI/CD pipelines, performance benchmarking, regression testing
+
+- **Export & Reports**: PDF/CSV export of complete run results for stakeholder review
+  - Backend: PDF generation with summary, histograms, error logs, timeseries charts
+  - Frontend: Export buttons (PDF/CSV options) on run detail page
+  - Share: Results with non-technical teams, management, and external stakeholders
+  - Use: Post-test reporting, compliance documentation, performance reviews
+
+#### 3: Test Orchestration
+
+- **Test Sequences / Workflows**: Model complex dependent API flows (setup → measure → teardown)
+  - Backend: Ordered step execution, JSONPath/regex data extraction, variable substitution in URLs/headers/body
+  - Frontend: Sequence editor with drag-to-reorder steps, step type toggles (setup/measure/teardown), extraction field UI
+  - Analytics: Per-step metrics (only "measure" steps count toward SLAs), sequence-level error tracking
+  - Examples: Auth flows (login → fetch user → call endpoint → logout), data prep (create resource → test → delete)
+  - Critical: Essential for real-world API testing; unlocks full test suite coverage
+
+#### 4: Intelligence & Automation
+
+- **Performance Regression Detection**: Automatic detection of performance degradation vs baseline
+  - Comparison: Current run against median of last 5 successful runs
+  - Flags: Response time, error rate, and throughput per route with % delta
+  - Storage: Regression analysis on Run record; visual badge on run cards
+  - Alerts: Catches performance bugs early; essential for scheduled runs
+  - Use: Continuous monitoring, early warning system, automated alerting
+
+#### 5: Multi-Tenancy & Security
+
+- **Multi-user / Teams with RBAC**: Team-based project management with role-based access control
+  - Backend: User table, Team/TeamMember tables, JWT auth, granular project permissions
+  - Frontend: Login page, team selector, project sharing dialogs, audit trail UI
+  - Collaboration: Enable team members to work on shared projects with defined roles
+  - Security: Access control, permission inheritance, audit logging
+  - Enterprise: Unlocks team and enterprise use cases; required for production deployment
+  - Note: Breaking API change; plan database migration carefully
+
+**Feature Dependencies**: Real-time Dashboard enables better insights for Comparative Analysis and Regression Detection → Test Sequences unlock advanced testing scenarios → Multi-user enables team collaboration at scale
 
 ---
 
