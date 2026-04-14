@@ -42,36 +42,44 @@ def degradation_graph() -> rx.Component:
             align="end",
         ),
 
-        # Chart (placeholder for now)
-        rx.box(
-            rx.vstack(
-                rx.text("Degradation Graph", size="3", weight="bold"),
-                rx.text(
-                    "Shows metric progression across runs",
-                    size="2",
-                    color="gray",
+        # Recharts line chart for metric progression
+        rx.cond(
+            CompareState.graph_data,
+            rx.recharts.composed_chart(
+                rx.recharts.line(
+                    data_key="metric",
+                    stroke=rx.color("blue", 9),
+                    name=CompareState.graph_metric,
+                    type_="monotone",
+                    dot=True,
+                    stroke_width=2,
                 ),
-                rx.cond(
-                    CompareState.graph_data,
-                    rx.foreach(
-                        CompareState.graph_data,
-                        lambda point: rx.hstack(
-                            rx.text(point["run_name"]),
-                            rx.text(f": {point['metric']}", weight="bold"),
-                            spacing="2",
-                        ),
-                    ),
-                    rx.text("No data available", color="gray"),
-                ),
-                spacing="2",
-                padding="1.5rem",
+                rx.recharts.x_axis(data_key="run_name"),
+                rx.recharts.y_axis(),
+                rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
+                rx.recharts.legend(cursor="pointer"),
+                rx.recharts.graphing_tooltip(),
+                data=CompareState.graph_data,
+                width="100%",
+                height=400,
+                margin={"top": 5, "right": 30, "left": 0, "bottom": 5},
             ),
-            border="1px solid",
-            border_color="gray",
-            border_radius="0.5rem",
-            padding="1.5rem",
-            min_height="20rem",
-            width="100%",
+            rx.box(
+                rx.vstack(
+                    rx.text("No data available", color="gray"),
+                    spacing="2",
+                    padding="2rem",
+                    align="center",
+                ),
+                border="1px solid",
+                border_color="gray",
+                border_radius="0.5rem",
+                min_height="20rem",
+                width="100%",
+                display="flex",
+                align_items="center",
+                justify_content="center",
+            ),
         ),
 
         spacing="3",
