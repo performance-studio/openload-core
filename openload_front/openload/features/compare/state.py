@@ -242,6 +242,28 @@ class CompareState(rx.State):
         self.run_order = order
         # Recomputing table_rows will automatically use new baseline (row 0)
 
+    def move_run_up(self, run_id: str) -> None:
+        """Move a run up in the comparison order."""
+        order = list(self.run_order)
+        if run_id not in order:
+            return
+        idx = order.index(run_id)
+        if idx <= 0:  # Can't move baseline (row 0) up
+            return
+        order[idx], order[idx - 1] = order[idx - 1], order[idx]
+        self.run_order = order
+
+    def move_run_down(self, run_id: str) -> None:
+        """Move a run down in the comparison order."""
+        order = list(self.run_order)
+        if run_id not in order:
+            return
+        idx = order.index(run_id)
+        if idx >= len(order) - 1:
+            return
+        order[idx], order[idx + 1] = order[idx + 1], order[idx]
+        self.run_order = order
+
     def set_graph_metric(self, metric: str) -> None:
         """Change the metric displayed on degradation graph."""
         self.graph_metric = metric

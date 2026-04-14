@@ -31,14 +31,28 @@ def compare_table() -> rx.Component:
                         CompareState.table_rows,
                         lambda row: rx.table.row(
                             rx.table.cell(
-                                rx.icon("grip-vertical", size=16),
-                                padding="0.5rem",
+                                rx.hstack(
+                                    rx.icon_button(
+                                        rx.icon("chevron-up", size=16),
+                                        on_click=lambda: CompareState.move_run_up(row["run_id"]),
+                                        size="1",
+                                        is_disabled=row["index"] == 0,
+                                    ),
+                                    rx.icon_button(
+                                        rx.icon("chevron-down", size=16),
+                                        on_click=lambda: CompareState.move_run_down(row["run_id"]),
+                                        size="1",
+                                    ),
+                                    spacing="0",
+                                ),
+                                padding="0.25rem",
                             ),
                             rx.table.cell(
                                 rx.icon_button(
                                     rx.icon("trash-2", size=16),
                                     on_click=lambda: CompareState.remove_run(row["run_id"]),
                                     size="1",
+                                    color_scheme="red",
                                 ),
                                 padding="0.5rem",
                             ),
