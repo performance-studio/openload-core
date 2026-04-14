@@ -158,7 +158,7 @@ def scheduled_run_detail() -> rx.Component:
                                                 ScheduledRunsState.current_scheduled_run.next_run_at != "",
                                                 rx.moment(
                                                     ScheduledRunsState.current_scheduled_run.next_run_at,
-                                                    format="DD MMM YYYY",
+                                                    format="HH:mm:ss DD MMM YYYY",
                                                 ),
                                                 rx.text("Not scheduled", size="2"),
                                             ),

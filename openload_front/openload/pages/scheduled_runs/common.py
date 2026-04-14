@@ -64,7 +64,7 @@ def scheduled_run_card(scheduled_run: rx.Var) -> rx.Component:
                             scheduled_run.next_run_at != "",
                             rx.moment(
                                 scheduled_run.next_run_at,
-                                format="DD MMM YYYY",
+                                format="HH:mm:ss DD MMM YYYY",
                             ),
                             rx.text("Not scheduled", size="2", color=rx.color("gray", 10)),
                         ),

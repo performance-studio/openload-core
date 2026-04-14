@@ -14,6 +14,7 @@ from ..core.services.analytics_service import (
     get_request_stats,
     get_run,
 )
+from ..core.api import AnalyticsAPIClient
 from ..shared.utils.formatting import format_json
 
 
@@ -289,7 +290,6 @@ class RunAnalyticsState(rx.State):
 
     def cancel_run(self):
         """Cancel the running test."""
-        from ..core.api import AnalyticsAPIClient
         result = AnalyticsAPIClient.cancel_run(self._current_run_id)
         if result:
             self.load_run_data(self._current_run_id)
@@ -299,7 +299,6 @@ class RunAnalyticsState(rx.State):
 
     def delete_run(self):
         """Delete the run."""
-        from ..core.api import AnalyticsAPIClient
         result = AnalyticsAPIClient.delete_run(self._current_run_id)
         if result:
             yield rx.toast("Run deleted", duration=3)
