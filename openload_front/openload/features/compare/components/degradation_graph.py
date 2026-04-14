@@ -54,7 +54,7 @@ def degradation_graph() -> rx.Component:
                     dot=True,
                     stroke_width=2,
                 ),
-                rx.recharts.x_axis(data_key="run_name"),
+                rx.recharts.x_axis(data_key="date_label"),
                 rx.recharts.y_axis(),
                 rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
                 rx.recharts.legend(cursor="pointer"),

@@ -176,7 +176,9 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
         rx.hstack(
             # Checkbox for comparison selection
             rx.checkbox(
-                on_change=lambda _: CompareSelectionState.toggle_run(run['run_id']),
+                on_change=lambda _: CompareSelectionState.toggle_run(
+                    run['run_id'], run["project_iid"], run["service_iid"]
+                ),
             ),
             # Card content
             rx.link(

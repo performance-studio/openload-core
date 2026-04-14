@@ -209,7 +209,7 @@ def analytics() -> rx.Component:
                 height="100vh",
                 spacing="0",
                 overflow="hidden",
-                on_mount=AnalyticsState.on_mount,
+                on_mount=[AnalyticsState.on_mount, CompareSelectionState.clear_selection],
             ),
             # Floating compare button
             rx.box(

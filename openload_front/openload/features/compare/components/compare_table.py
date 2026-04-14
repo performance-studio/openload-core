@@ -4,7 +4,7 @@ import reflex as rx
 
 
 def compare_table() -> rx.Component:
-    """Main comparison table component with delta highlighting."""
+    """Main comparison table component with drag-drop and delta highlighting."""
     from ..state import CompareState
 
     return rx.cond(
@@ -57,10 +57,15 @@ def compare_table() -> rx.Component:
                                 padding="0.5rem",
                             ),
                             rx.table.cell(
-                                rx.cond(
-                                    row["is_baseline"],
-                                    rx.badge("★ Baseline", color_scheme="amber"),
+                                rx.hstack(
                                     rx.text(row["name"], size="2"),
+                                    rx.cond(
+                                        row["is_baseline"],
+                                        rx.badge("Baseline", color_scheme="amber", size="1"),
+                                        rx.box(),
+                                    ),
+                                    spacing="2",
+                                    align="center",
                                 ),
                             ),
                             rx.table.cell(rx.text(row["created_at"], size="1")),
@@ -74,7 +79,7 @@ def compare_table() -> rx.Component:
                                     ),
                                 ),
                             ),
-                            rx.table.cell(rx.text(str(row["total_requests"]), size="2")),
+                            rx.table.cell(rx.text(row["total_requests"], size="2")),
                             rx.table.cell(rx.text(f"{row['error_pct']}%", size="2")),
                             rx.table.cell(
                                 rx.vstack(

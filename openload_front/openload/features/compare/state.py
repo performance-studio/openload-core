@@ -47,6 +47,9 @@ class CompareState(rx.State):
     add_modal_search: str = ""
     available_runs_for_modal: list[dict] = []
 
+    # Drag-drop state
+    dragging_run_id: str = ""
+
     # --- Computed vars ---
 
     @rx.var
@@ -137,6 +140,8 @@ class CompareState(rx.State):
     @rx.var
     def graph_data(self) -> list[dict]:
         """Build degradation chart data: runs in order with selected metric."""
+        from datetime import datetime
+
         if not self.run_order:
             return []
 
@@ -159,10 +164,21 @@ class CompareState(rx.State):
                 if route_stat:
                     metric_val = route_stat.get(self.graph_metric, 0)
 
+            # Format timestamp as date (day-mon-year)
+            created_at = run.get("created_at", "")
+            date_label = created_at
+            if created_at:
+                try:
+                    dt = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+                    date_label = dt.strftime("%d-%b-%Y")
+                except:
+                    pass
+
             data.append({
                 "run_id": run_id,
                 "run_name": run.get("name", ""),
-                "timestamp": run.get("created_at", ""),
+                "timestamp": created_at,
+                "date_label": date_label,
                 "metric": round(float(metric_val), 2),
                 "is_baseline": run_id == self.baseline_id,
             })
@@ -334,3 +350,24 @@ class CompareState(rx.State):
             logger.error(f"Failed to fetch data for added run {run_id}: {e}", exc_info=True)
 
         self.close_add_modal()
+
+    def start_drag(self, run_id: str) -> None:
+        """Start dragging a run."""
+        self.dragging_run_id = run_id
+
+    def drop_on(self, target_run_id: str) -> None:
+        """Drop dragged run on target run, swap positions."""
+        if not self.dragging_run_id or self.dragging_run_id == target_run_id:
+            self.dragging_run_id = ""
+            return
+
+        order = list(self.run_order)
+        if self.dragging_run_id not in order or target_run_id not in order:
+            self.dragging_run_id = ""
+            return
+
+        src_idx = order.index(self.dragging_run_id)
+        dst_idx = order.index(target_run_id)
+        order[src_idx], order[dst_idx] = order[dst_idx], order[src_idx]
+        self.run_order = order
+        self.dragging_run_id = ""
