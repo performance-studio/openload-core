@@ -120,20 +120,23 @@ def sidebar_filters() -> rx.Component:
 
 @rx.page(route="/analytics", title="Analytics")
 def analytics() -> rx.Component:
+    from ...states import CompareSelectionState
+
     return base_page(
-        rx.vstack(
-            # Header
-            rx.box(
-                rx.vstack(
-                    rx.heading("Analytics", size="7", weight="bold"),
-                    rx.text("View and analyze load test results", size="3", color=rx.color("gray", 11)),
-                    spacing="2",
-                    align="start",
+        rx.box(
+            rx.vstack(
+                # Header
+                rx.box(
+                    rx.vstack(
+                        rx.heading("Analytics", size="7", weight="bold"),
+                        rx.text("View and analyze load test results", size="3", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="start",
+                    ),
+                    rx.divider(),
+                    width="100%",
+                    padding="1.5rem",
                 ),
-                rx.divider(),
-                width="100%",
-                padding="1.5rem",
-            ),
             # Split panel: sidebar + cards
             rx.hstack(
                 sidebar_filters(),
@@ -202,10 +205,35 @@ def analytics() -> rx.Component:
                 height="calc(100vh - 130px)",
                 spacing="0",
             ),
+                width="100%",
+                height="100vh",
+                spacing="0",
+                overflow="hidden",
+                on_mount=AnalyticsState.on_mount,
+            ),
+            # Floating compare button
+            rx.box(
+                rx.cond(
+                    CompareSelectionState.can_compare,
+                    rx.button(
+                        rx.hstack(
+                            rx.icon("git-compare-arrows"),
+                            rx.text(f"Compare ({CompareSelectionState.count})"),
+                            spacing="2",
+                        ),
+                        on_click=lambda: CompareSelectionState.navigate_to_compare(),
+                        size="3",
+                        color_scheme="blue",
+                    ),
+                    rx.box(),
+                ),
+                position="fixed",
+                bottom="2rem",
+                right="2rem",
+                z_index="50",
+            ),
             width="100%",
             height="100vh",
-            spacing="0",
-            overflow="hidden",
-            on_mount=AnalyticsState.on_mount,
+            position="relative",
         )
     )

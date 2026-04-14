@@ -158,6 +158,8 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
         run: Run data as Reflex Var
         back_url: Optional back URL (will be URL-encoded automatically)
     """
+    from ...states import CompareSelectionState
+
     # Build href with optional back_url parameter
     if back_url is not None:
         # Handle both Reflex Var and string types
@@ -171,43 +173,54 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
         href = f"/analytics/run/?run_id={run['run_id']}"
 
     return rx.card(
-        rx.link(
-            rx.box(
-                rx.vstack(
-                    run_card_header(
-                        name=run["name"],
-                        has_report=run["has_report"],
-                    ),
-                    run_card_metadata(
-                        project_iid=run["project_iid"],
-                        service_iid=run["service_iid"],
-                    ),
-                    rx.divider(),
-                    run_card_stats_grid(
-                        total_requests=run["total_requests"],
-                        failures=run["failures"],
-                        median_time=run["median_time"],
-                        avg_time=run["avg_time"],
-                        min_time=run["min_time"],
-                        max_time=run["max_time"],
-                    ),
-                    rx.cond(
-                        run["created_at"] != "",
-                        rx.moment(
-                            run["created_at"],
-                            format="HH:mm:ss DD MMM YYYY",
+        rx.hstack(
+            # Checkbox for comparison selection
+            rx.checkbox(
+                on_change=lambda _: CompareSelectionState.toggle_run(run['run_id']),
+            ),
+            # Card content
+            rx.link(
+                rx.box(
+                    rx.vstack(
+                        run_card_header(
+                            name=run["name"],
+                            has_report=run["has_report"],
                         ),
-                        rx.text("—", size="2", color=rx.color("gray", 11)),
+                        run_card_metadata(
+                            project_iid=run["project_iid"],
+                            service_iid=run["service_iid"],
+                        ),
+                        rx.divider(),
+                        run_card_stats_grid(
+                            total_requests=run["total_requests"],
+                            failures=run["failures"],
+                            median_time=run["median_time"],
+                            avg_time=run["avg_time"],
+                            min_time=run["min_time"],
+                            max_time=run["max_time"],
+                        ),
+                        rx.cond(
+                            run["created_at"] != "",
+                            rx.moment(
+                                run["created_at"],
+                                format="HH:mm:ss DD MMM YYYY",
+                            ),
+                            rx.text("—", size="2", color=rx.color("gray", 11)),
+                        ),
+                        spacing="4",
+                        align="start",
+                        width="100%",
                     ),
-                    spacing="4",
-                    align="start",
                     width="100%",
                 ),
-                width="100%",
+                href=href,
+                underline="none",
+                _hover={"text_decoration": "none"},
+                flex_grow=1,
             ),
-            href=href,
-            underline="none",
-            _hover={"text_decoration": "none"},
+            width="100%",
+            align="start",
+            spacing="3",
         ),
         width="100%",
         bg=rx.color("accent", 2, alpha=True),

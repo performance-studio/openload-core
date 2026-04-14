@@ -1,0 +1,1 @@
+"""Compare feature components."""
