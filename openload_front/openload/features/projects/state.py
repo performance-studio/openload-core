@@ -13,6 +13,7 @@ from ...core.entities.project_models import (
     ServiceModel,
     ProjectModel,
 )
+from ...core.api.client import ProjectAPIClient
 from ...core.services.project_service import (
     create_project,
     create_service,
@@ -207,7 +208,6 @@ class ProjectState(rx.State):
 
     def on_mount_list(self):
         """Load projects on page mount."""
-        from ...core.api.client import ProjectAPIClient
         result = ProjectAPIClient.list_projects_paginated(
             page=self.projects_page,
             page_size=self.projects_page_size,

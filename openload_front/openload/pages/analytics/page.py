@@ -3,6 +3,7 @@ import reflex as rx
 from ...shared.components import base_page
 from ...shared.constants.filters import FilterValue, SortField, RunStatus
 from ...states import AnalyticsState
+from ...states.compare_selection import CompareSelectionState
 from .common import run_card
 
 
@@ -120,8 +121,6 @@ def sidebar_filters() -> rx.Component:
 
 @rx.page(route="/analytics", title="Analytics")
 def analytics() -> rx.Component:
-    from ...states import CompareSelectionState
-
     return base_page(
         rx.box(
             rx.vstack(
@@ -211,21 +210,54 @@ def analytics() -> rx.Component:
                 overflow="hidden",
                 on_mount=[AnalyticsState.on_mount, CompareSelectionState.clear_selection],
             ),
-            # Floating compare button
+            # Floating action buttons (Compare and Select All)
             rx.box(
-                rx.cond(
-                    CompareSelectionState.can_compare,
-                    rx.button(
-                        rx.hstack(
-                            rx.icon("git-compare-arrows"),
-                            rx.text(f"Compare ({CompareSelectionState.count})"),
-                            spacing="2",
+                rx.vstack(
+                    # Select All / Deselect All toggle
+                    rx.cond(
+                        AnalyticsState.total_count > 0,
+                        rx.button(
+                            rx.hstack(
+                                rx.icon("layers", size=16),
+                                rx.cond(
+                                    CompareSelectionState.count
+                                    >= AnalyticsState.total_count,
+                                    rx.text("Deselect All"),
+                                    rx.text("Select All"),
+                                ),
+                                spacing="2",
+                            ),
+                            on_click=AnalyticsState.toggle_select_all,
+                            size="2",
+                            color_scheme=rx.cond(
+                                CompareSelectionState.count
+                                >= AnalyticsState.total_count,
+                                "red",
+                                "gray",
+                            ),
+                            variant="surface",
                         ),
-                        on_click=lambda: CompareSelectionState.navigate_to_compare(),
-                        size="3",
-                        color_scheme="blue",
+                        rx.box(),
                     ),
-                    rx.box(),
+                    # Compare button — only when 2+ runs selected
+                    rx.cond(
+                        CompareSelectionState.can_compare,
+                        rx.button(
+                            rx.hstack(
+                                rx.icon("git-compare-arrows", size=16),
+                                rx.text(
+                                    f"Compare ({CompareSelectionState.count})"
+                                ),
+                                spacing="2",
+                            ),
+                            on_click=CompareSelectionState.navigate_to_compare,
+                            size="3",
+                            color_scheme="blue",
+                        ),
+                        rx.box(),
+                    ),
+                    spacing="2",
+                    align="end",
                 ),
                 position="fixed",
                 bottom="2rem",

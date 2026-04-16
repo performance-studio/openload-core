@@ -6,7 +6,7 @@ A full-stack load-testing analytics platform that helps teams measure, visualize
 
 OpenLoad is a modern load-testing analytics tool designed to:
 
-- **Create and manage load tests** for HTTP services (gRPC, GraphQL, SOAP, WebSocket planned for Phase 2)
+- **Create and manage load tests** for HTTP services (gRPC, GraphQL, SOAP, WebSocket architecture in place, full implementation Phase 2)
 - **Schedule automated tests** with cron expressions for continuous performance monitoring
 - **Organize tests** by projects and services for better scalability tracking
 - **Capture detailed metrics** from test runs (response times, throughput, error rates)
@@ -150,7 +150,8 @@ sequenceDiagram
 ### 🏗️ Projects & Services
 - Organize load tests by **projects** (e.g., "Mobile API")
 - Define **services** within projects (e.g., "User Auth", "Payment Gateway")
-- Support for HTTP testing (gRPC, GraphQL, SOAP, WebSocket planned for Phase 2)
+- **Editable service identifiers** and metadata for better organization
+- **HTTP protocol fully supported**; gRPC, GraphQL, SOAP, WebSocket architecture in place (Phase 2 implementation)
 
 ### 📊 Analytics & Metrics
 - **Response time percentiles**: p50, p75, p95, p99
@@ -183,6 +184,15 @@ sequenceDiagram
 - **Responsive pagination** for projects and services
 - **Centered controls** with intuitive Previous/Next navigation
 - **Smart sorting** by date, name, or status with ascending/descending order
+
+### 🔄 Comparative Analysis
+
+- **Side-by-side run comparison**: Compare multiple load test runs to identify performance regressions
+- **Delta metrics**: View percentage changes in response time, throughput, and error rates relative to a baseline
+- **Baseline selection**: Set any run as baseline; all other runs compute deltas against it
+- **Run reordering**: Reorder runs with up/down buttons to organize comparison view
+- **Trend visualization**: Line charts showing metric trends across selected runs aggregated by date
+- **Metric tracking**: Compare avg time, P95, P99, requests/sec, and error percentage at a glance
 
 ---
 
@@ -218,6 +228,7 @@ openload/
 │   │   │   ├── projects/       # Project management
 │   │   │   ├── services/       # Service management
 │   │   │   ├── analytics/      # Analytics & runs
+│   │   │   ├── compare/        # Comparative analysis (side-by-side run comparison)
 │   │   │   ├── scheduled/      # Scheduled runs management
 │   │   │   └── load_test/      # Load testing (with protocol plugins)
 │   │   └── pages/              # Thin routing layer
@@ -258,6 +269,7 @@ openload/
 - ✅ **Timestamp Formatting**: Readable timestamp display (HH:MM:SS DD mon YYYY)
 - ✅ **Server-Side Pagination**: Backend pagination for runs with dynamic filtering and sorting
 - ✅ **Pagination UI**: Responsive pagination controls on analytics, projects, and services pages with centered alignment
+- ✅ **Comparative Analysis**: Side-by-side run comparison with delta metrics, baseline selection, and trend visualization
 
 ### 2026 Strategic Roadmap
 
@@ -268,12 +280,6 @@ openload/
   - Value: Users see progress without waiting for completion
 
 #### 2: Analysis & Debugging
-
-- **Comparative Analysis**: Side-by-side run comparison to identify performance regressions
-  - Backend: Delta metrics endpoint, per-route comparisons
-  - Frontend: Split-panel comparison view with % change highlighting
-  - Detect: Instantly spot regressions in throughput, latency, and error rates
-  - Use: CI/CD pipelines, performance benchmarking, regression testing
 
 - **Export & Reports**: PDF/CSV export of complete run results for stakeholder review
   - Backend: PDF generation with summary, histograms, error logs, timeseries charts
@@ -309,7 +315,7 @@ openload/
   - Enterprise: Unlocks team and enterprise use cases; required for production deployment
   - Note: Breaking API change; plan database migration carefully
 
-**Feature Dependencies**: Real-time Dashboard enables better insights for Comparative Analysis and Regression Detection → Test Sequences unlock advanced testing scenarios → Multi-user enables team collaboration at scale
+**Feature Dependencies**: Real-time Dashboard → Regression Detection (uses comparative analysis infrastructure) → Test Sequences unlock advanced testing scenarios → Multi-user enables team collaboration at scale
 
 ---
 

@@ -43,6 +43,18 @@ class CompareSelectionState(rx.State):
         self.compare_project_iid = ""
         self.compare_service_iid = ""
 
+    def toggle_select_all(self, all_runs: list[dict]) -> None:
+        """Select all or deselect all based on current state."""
+        if not all_runs:
+            return
+
+        # If all are already selected, deselect all
+        if len(self.selected_run_ids) >= len(all_runs):
+            self.clear_selection()
+        else:
+            # Select all
+            self.select_all_runs(all_runs)
+
     def navigate_to_compare(self):
         """Navigate to compare page with selected runs as URL params."""
         if self.selected_run_ids:
@@ -58,3 +70,31 @@ class CompareSelectionState(rx.State):
     def can_compare(self) -> bool:
         """Whether enough runs are selected to compare (minimum 2)."""
         return self.count >= 2
+
+
+    def select_all_runs(self, runs: list[dict]) -> None:
+        """Select all runs from a filtered list (same project/service)."""
+        if not runs:
+            return
+
+        # Get first run's project/service to validate
+        first_run = runs[0]
+        project_iid = first_run.get("project_iid", "")
+        service_iid = first_run.get("service_iid", "")
+
+        # Clear current selection and set filters
+        self.selected_run_ids = []
+        self.compare_project_iid = project_iid
+        self.compare_service_iid = service_iid
+
+        # Add all runs that match project/service
+        ids = []
+        for run in runs:
+            run_project = run.get("project_iid", "")
+            run_service = run.get("service_iid", "")
+            if run_project == project_iid and (
+                run_service == service_iid
+            ):
+                ids.append(run.get("run_id", ""))
+
+        self.selected_run_ids = ids

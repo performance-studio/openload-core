@@ -3,7 +3,7 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...states import ScheduledRunsState
+from ...states import ScheduledRunsState, CompareSelectionState
 from ..analytics.common import run_card
 
 
@@ -271,6 +271,58 @@ def scheduled_run_detail() -> rx.Component:
                     ),
                     width="100%",
                 ),
+            ),
+            # Floating action buttons
+            rx.box(
+                rx.vstack(
+                    # Select All button
+                    rx.cond(
+                        ScheduledRunsState.related_runs.length() > 0,
+                        rx.button(
+                            rx.hstack(
+                                rx.icon("layers", size=16),
+                                rx.cond(
+                                    CompareSelectionState.count >= ScheduledRunsState.related_runs.length(),
+                                    rx.text("Deselect All"),
+                                    rx.text("Select All"),
+                                ),
+                                spacing="2",
+                            ),
+                            on_click=ScheduledRunsState.toggle_select_all,
+                            size="2",
+                            color_scheme=rx.cond(
+                                CompareSelectionState.count >= ScheduledRunsState.related_runs.length(),
+                                "red",
+                                "gray",
+                            ),
+                            variant="surface",
+                        ),
+                        rx.box(),
+                    ),
+                    # Compare button — only when 2+ runs selected
+                    rx.cond(
+                        CompareSelectionState.can_compare,
+                        rx.button(
+                            rx.hstack(
+                                rx.icon("git-compare-arrows", size=16),
+                                rx.text(
+                                    f"Compare ({CompareSelectionState.count})"
+                                ),
+                                spacing="2",
+                            ),
+                            on_click=CompareSelectionState.navigate_to_compare,
+                            size="3",
+                            color_scheme="blue",
+                        ),
+                        rx.box(),
+                    ),
+                    spacing="2",
+                    align="end",
+                ),
+                position="fixed",
+                bottom="2rem",
+                right="2rem",
+                z_index="50",
             ),
             spacing="0",
             width="100%",

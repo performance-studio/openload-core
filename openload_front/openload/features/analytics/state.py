@@ -10,6 +10,7 @@ from ...core.api import ProjectAPIClient
 from ...core.services.project_service import get_projects
 from ...shared.constants.filters import FilterValue, SortField
 from ...shared.utils import parse_query_param
+from ...states.compare_selection import CompareSelectionState
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +91,10 @@ class AnalyticsState(rx.State):
             project_iids = [p.get("iid", "") for p in projects]
             self.projects_list = ["all"] + project_iids
         except Exception as e:
-            logger.error(f"Failed to load projects: {e}",
-                        exc_info=True)
+            logger.error(
+                f"Failed to load projects: {e}",
+                exc_info=True
+            )
             self.error_message = "Failed to load projects"
             self.projects_list = ["all"]
 
@@ -238,3 +241,45 @@ class AnalyticsState(rx.State):
     def has_prev_page(self) -> bool:
         """Check if there's a previous page."""
         return self.current_page > 1
+
+    def toggle_select_all(self):
+        """Select all or deselect all (toggle based on current state)."""
+        all_runs = self.get_all_filtered_runs()
+        if not all_runs:
+            return
+        yield CompareSelectionState.toggle_select_all(all_runs)
+
+    def get_all_filtered_runs(self) -> list[dict]:
+        """Fetch all runs matching current filters (across all pages)."""
+        try:
+            # Fetch all runs with current filters by requesting large page size
+            result = api.get_runs(
+                page=1,
+                page_size=10000,  # Large number to get all
+                search=(
+                    self.search_query if self.search_query else ""
+                ),
+                status=(
+                    self.filter_status
+                    if self.filter_status != "all" else ""
+                ),
+                project_iid=(
+                    self.filter_project_iid
+                    if self.filter_project_iid != "all" else ""
+                ),
+                service_iid=(
+                    self.filter_service_iid
+                    if self.filter_service_iid != "all" else ""
+                ),
+                run_type=(
+                    self.filter_run_type
+                    if self.filter_run_type != "all" else ""
+                ),
+                sort_by=self.sort_by,
+                sort_order=self.sort_order,
+            )
+            return result.get("runs", [])
+        except Exception as e:
+            logger.error(f"Failed to fetch all runs: {e}", exc_info=True)
+            return []
+

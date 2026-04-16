@@ -2,20 +2,79 @@
 
 import reflex as rx
 
+from ...features.compare.state import CompareState
+from ...features.compare.components.compare_table import compare_table
+from ...features.compare.components.degradation_graph import degradation_graph
+from ...shared.components.base_page import base_page
+
 
 def compare() -> rx.Component:
     """Comparison page with table and degradation graph."""
-    from ...features.compare.state import CompareState
-    from ...features.compare.components.compare_table import compare_table
-    from ...features.compare.components.degradation_graph import degradation_graph
-    from ...features.compare.components.add_runs_modal import add_runs_modal
-    from ...shared.components.base_page import base_page
-
     return rx.box(
         base_page(
         rx.vstack(
             # Header
-            rx.heading("Run Comparison", size="6"),
+            rx.hstack(
+                rx.vstack(
+                    rx.heading("Run Comparison", size="6"),
+                    rx.cond(
+                        CompareState.compare_run_count > 0,
+                        rx.hstack(
+                            rx.text(
+                                f"{CompareState.compare_run_count} runs",
+                                size="2",
+                                color=rx.color("gray", 11),
+                                weight="bold",
+                            ),
+                            rx.cond(
+                                CompareState.compare_project != "",
+                                rx.hstack(
+                                    rx.text("·", size="2", color=rx.color("gray", 8)),
+                                    rx.text(
+                                        CompareState.compare_project,
+                                        size="2",
+                                        color=rx.color("blue", 11),
+                                    ),
+                                    spacing="1",
+                                ),
+                                rx.box(),
+                            ),
+                            rx.cond(
+                                CompareState.compare_service != "",
+                                rx.hstack(
+                                    rx.text("·", size="2", color=rx.color("gray", 8)),
+                                    rx.text(
+                                        CompareState.compare_service,
+                                        size="2",
+                                        color=rx.color("blue", 11),
+                                    ),
+                                    spacing="1",
+                                ),
+                                rx.box(),
+                            ),
+                            spacing="2",
+                            align="center",
+                        ),
+                        rx.box(),
+                    ),
+                    spacing="1",
+                    align="start",
+                ),
+                rx.spacer(),
+                rx.button(
+                    rx.hstack(
+                        rx.icon("x", size=16),
+                        rx.text("Clear All"),
+                        spacing="2",
+                    ),
+                    on_click=CompareState.clear_all,
+                    size="2",
+                    variant="soft",
+                    color_scheme="red",
+                ),
+                width="100%",
+                align="center",
+            ),
             rx.divider(),
 
             # Loading state
@@ -31,12 +90,6 @@ def compare() -> rx.Component:
             rx.cond(
                 CompareState.run_order,
                 rx.vstack(
-                    # Add runs button
-                    rx.button(
-                        "+ Add run",
-                        on_click=CompareState.open_add_modal,
-                    ),
-
                     # Table section
                     rx.vstack(
                         rx.heading("Statistics", size="5"),
@@ -76,6 +129,4 @@ def compare() -> rx.Component:
             on_mount=CompareState.on_mount,
         ),
         ),
-        # Add runs modal
-        add_runs_modal(),
     )

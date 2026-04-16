@@ -8,6 +8,7 @@ import reflex as rx
 from pydantic import BaseModel
 
 from ...core.api import ProjectAPIClient, ScheduledAPIClient
+from ...states.compare_selection import CompareSelectionState
 from ...core.services.project_service import get_projects
 from ...shared.utils import parse_query_param
 
@@ -292,6 +293,17 @@ class ScheduledRunsState(rx.State):
             runs.sort(key=lambda r: r.get("status", ""), reverse=reverse)
 
         return runs
+
+    def toggle_select_all(self):
+        """Select all or deselect all runs in execution history.
+
+        Note: select_all_runs validates by project/service of the first run,
+        silently dropping any mismatched runs. Scheduled runs in execution history
+        all share the same scheduled run config so this is safe in practice.
+        """
+        if not self.related_runs:
+            return
+        yield CompareSelectionState.toggle_select_all(self.related_runs)
 
     def on_mount_detail(self) -> None:
         """On mount for scheduled run detail page."""

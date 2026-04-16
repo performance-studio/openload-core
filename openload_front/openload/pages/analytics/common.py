@@ -2,6 +2,8 @@ from urllib.parse import quote
 
 import reflex as rx
 
+from ...states.compare_selection import CompareSelectionState
+
 
 @rx.memo
 def stat_cell(label: str, value: str | rx.Var | rx.Component) -> rx.Component:
@@ -158,8 +160,6 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
         run: Run data as Reflex Var
         back_url: Optional back URL (will be URL-encoded automatically)
     """
-    from ...states import CompareSelectionState
-
     # Build href with optional back_url parameter
     if back_url is not None:
         # Handle both Reflex Var and string types
@@ -175,7 +175,11 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
     return rx.card(
         rx.hstack(
             # Checkbox for comparison selection
+            # Bind is_checked to whether this run is in selected_run_ids
             rx.checkbox(
+                checked=CompareSelectionState.selected_run_ids.contains(
+                    run["run_id"]
+                ),
                 on_change=lambda _: CompareSelectionState.toggle_run(
                     run['run_id'], run["project_iid"], run["service_iid"]
                 ),
