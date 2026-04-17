@@ -8,6 +8,7 @@ from ...features.compare.components.degradation_graph import degradation_graph
 from ...shared.components.base_page import base_page
 
 
+@rx.page(route="/compare", title="Compare")
 def compare() -> rx.Component:
     """Comparison page with table and degradation graph."""
     return rx.box(
