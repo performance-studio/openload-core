@@ -39,31 +39,9 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 		return nil, fmt.Errorf("cron_expression is required")
 	}
 
-	var projectIID, serviceIID string
-	// Resolve project IID to ID if provided
-	if req.ProjectIID != "" {
-		project, err := uc.projectRepo.GetProject(req.ProjectIID)
-		if err != nil || project == nil {
-			return nil, fmt.Errorf("project not found: %s", req.ProjectIID)
-		}
-		req.ProjectID = &project.ID
-		projectIID = project.IID
-
-		// Resolve service IID to ID if provided
-		if req.ServiceIID != "" {
-			var serviceID *uint
-			for _, svc := range project.Services {
-				if svc.IID == req.ServiceIID {
-					serviceID = &svc.ID
-					serviceIID = svc.IID
-					break
-				}
-			}
-			if serviceID == nil {
-				return nil, fmt.Errorf("service not found: %s", req.ServiceIID)
-			}
-			req.ServiceID = serviceID
-		}
+	projectIID, serviceIID, err := uc.resolveProjectService(req.ProjectIID, req.ServiceIID, &req.ProjectID, &req.ServiceID)
+	if err != nil {
+		return nil, err
 	}
 
 	// Check uniqueness constraint: (project_id, service_id, cron_expression)
@@ -222,7 +200,107 @@ func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID st
 	return uc.scheduledRepo.Toggle(ctx, sr.ID, active)
 }
 
+// UpdateScheduledRun updates an existing scheduled run.
+func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string, req *UpdateScheduledRunRequest) (*ScheduledRunResponse, error) {
+	if req.CronExpression == "" {
+		return nil, fmt.Errorf("cron_expression is required")
+	}
+
+	sr, err := uc.scheduledRepo.GetByScheduledRunID(ctx, scheduledRunID)
+	if err != nil {
+		return nil, err
+	}
+	if sr == nil {
+		return nil, fmt.Errorf("scheduled run not found")
+	}
+
+	projectIID, serviceIID, err := uc.resolveProjectService(req.ProjectIID, req.ServiceIID, &req.ProjectID, &req.ServiceID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Build config JSON from request format
+	analyticsReq := &appanalytics.CreateRunRequest{
+		Name:        req.Name,
+		Kind:        sr.Kind, // Keep existing kind (not editable)
+		TargetURL:   req.TargetURL,
+		LoadProfile: req.LoadProfile,
+		LoadMode:    req.LoadMode,
+		LoadShape: appanalytics.LoadShapeRequest{
+			LoadValue:       req.LoadShape.LoadValue,
+			RampUpSeconds:   req.LoadShape.RampUpSeconds,
+			DurationSeconds: req.LoadShape.DurationSeconds,
+		},
+		Routes:    convertRoutes(req.Routes),
+		ProjectID: req.ProjectID,
+		ServiceID: req.ServiceID,
+	}
+
+	configJSON, err := json.Marshal(analyticsReq)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal config: %w", err)
+	}
+
+	// Calculate next run time from updated cron expression
+	var nextRunAt *time.Time
+	if req.CronExpression != sr.CronExpression {
+		newNextRun, err := calculateNextRunTime(req.CronExpression)
+		if err != nil {
+			return nil, fmt.Errorf("invalid cron expression: %w", err)
+		}
+		nextRunAt = newNextRun
+	} else {
+		nextRunAt = sr.NextRunAt
+	}
+
+	// Update fields
+	sr.Name = req.Name
+	sr.TargetURL = req.TargetURL
+	sr.LoadProfile = req.LoadProfile
+	sr.LoadMode = req.LoadMode
+	sr.LoadValue = req.LoadShape.LoadValue
+	sr.RampUpSeconds = req.LoadShape.RampUpSeconds
+	sr.DurationSeconds = req.LoadShape.DurationSeconds
+	sr.ConfigJSON = string(configJSON)
+	sr.CronExpression = req.CronExpression
+	sr.ProjectID = req.ProjectID
+	sr.ServiceID = req.ServiceID
+	sr.ProjectIID = projectIID
+	sr.ServiceIID = serviceIID
+	sr.NextRunAt = nextRunAt
+
+	if err := uc.scheduledRepo.Update(ctx, sr); err != nil {
+		return nil, fmt.Errorf("failed to update scheduled run: %w", err)
+	}
+
+	return entityToResponse(sr), nil
+}
+
 // Helper functions
+
+// resolveProjectService resolves project/service IIDs to integer IDs, populating projectID/serviceID.
+// Returns the resolved IIDs (empty string when not found/provided).
+func (uc *UseCase) resolveProjectService(projectIID, serviceIID string, projectID, serviceID **uint) (string, string, error) {
+	if projectIID == "" {
+		return "", "", nil
+	}
+	project, err := uc.projectRepo.GetProject(projectIID)
+	if err != nil || project == nil {
+		return "", "", fmt.Errorf("project not found: %s", projectIID)
+	}
+	*projectID = &project.ID
+
+	if serviceIID == "" {
+		return project.IID, "", nil
+	}
+	for _, svc := range project.Services {
+		if svc.IID == serviceIID {
+			*serviceID = &svc.ID
+			return project.IID, svc.IID, nil
+		}
+	}
+	return "", "", fmt.Errorf("service not found: %s", serviceIID)
+}
 
 func convertRoutes(routes []RouteDefinitionRequest) []appanalytics.RouteDefinitionRequest {
 	result := make([]appanalytics.RouteDefinitionRequest, len(routes))
@@ -247,7 +325,7 @@ func convertRoutes(routes []RouteDefinitionRequest) []appanalytics.RouteDefiniti
 }
 
 func entityToResponse(sr *domscheduled.ScheduledRun) *ScheduledRunResponse {
-	return &ScheduledRunResponse{
+	resp := &ScheduledRunResponse{
 		ID:              sr.ID,
 		ScheduledRunID:  sr.ScheduledRunID,
 		Name:            sr.Name,
@@ -267,6 +345,23 @@ func entityToResponse(sr *domscheduled.ScheduledRun) *ScheduledRunResponse {
 		CreatedAt:       sr.CreatedAt,
 		UpdatedAt:       sr.UpdatedAt,
 	}
+
+	// Unmarshal routes from ConfigJSON
+	if sr.ConfigJSON != "" {
+		var config map[string]interface{}
+		if err := json.Unmarshal([]byte(sr.ConfigJSON), &config); err == nil {
+			if routes, ok := config["routes"].([]interface{}); ok {
+				resp.Routes = make([]map[string]interface{}, len(routes))
+				for i, r := range routes {
+					if routeMap, ok := r.(map[string]interface{}); ok {
+						resp.Routes[i] = routeMap
+					}
+				}
+			}
+		}
+	}
+
+	return resp
 }
 
 // calculateNextRunTime calculates the next execution time for a cron expression.

@@ -15,6 +15,41 @@ from ...shared.utils import parse_query_param
 logger = logging.getLogger(__name__)
 
 
+def _kv_list_to_dict(items) -> dict:
+    result = {}
+    if isinstance(items, list):
+        for item in items:
+            if hasattr(item, 'key') and item.key:
+                result[item.key] = getattr(item, 'value', '')
+    return result
+
+
+def serialize_http_routes(http_routes) -> list[dict]:
+    """Serialize HTTPRouteConfig objects or dicts to API format."""
+    routes = []
+    for route in http_routes:
+        if isinstance(route, dict):
+            routes.append(route)
+        else:
+            route_dict = {
+                "method": route.method,
+                "path": route.path,
+                "scheme": None if getattr(route, 'scheme', 'inherit') == "inherit" else route.scheme,
+                "http_version": None if getattr(route, 'http_version', 'inherit') == "inherit" else route.http_version,
+                "headers": _kv_list_to_dict(route.headers),
+                "query_params": _kv_list_to_dict(route.query_params),
+                "path_params": _kv_list_to_dict(route.path_params),
+                "body_payload": {},  # Simplified for now
+                "weight": int(getattr(route, 'weight', '100') or "100"),
+                "success_criteria": {
+                    "expected_status_code": int(getattr(route, 'expected_status_code', '200') or "200"),
+                    "p99_latency_ms": int(getattr(route, 'p99_latency_ms', '199') or "199"),
+                },
+            }
+            routes.append(route_dict)
+    return routes
+
+
 class ScheduledRunData(BaseModel):
     """Scheduled run data model."""
 
@@ -24,13 +59,15 @@ class ScheduledRunData(BaseModel):
     kind: str = ""
     target_url: str = ""
     load_profile: str = ""
-    workers: int = 0
+    load_mode: str = "workers"
+    load_value: int = 0
     ramp_up_seconds: int = 0
     duration_seconds: int = 0
     cron_expression: str = ""
     is_active: bool = True
     project_iid: str = ""
     service_iid: str = ""
+    routes: list[dict] = []
     last_run_at: str = ""
     next_run_at: str = ""
     created_at: str = ""
@@ -43,6 +80,7 @@ class ScheduledRunsState(rx.State):
     # List of scheduled runs
     scheduled_runs: list[ScheduledRunData] = []
     current_scheduled_run: ScheduledRunData = ScheduledRunData()
+    editing_sched_id: str = ""
 
     # Filters
     search_query: str = ""
@@ -123,11 +161,17 @@ class ScheduledRunsState(rx.State):
 
         try:
             run_data = ScheduledAPIClient.get_scheduled_run(scheduled_run_id)
+            if not run_data:
+                self.error_message = f"Failed to load scheduled run {scheduled_run_id} - empty response"
+                self.current_scheduled_run = ScheduledRunData()
+                return
+
             self.current_scheduled_run = ScheduledRunData(**run_data)
             # Load related runs (executions) for this scheduled run
             self.load_scheduled_run_executions(scheduled_run_id)
         except Exception as e:
-            self.error_message = str(e)
+            logger.error(f"Load detail error: {e}", exc_info=True)
+            self.error_message = f"Error loading scheduled run: {str(e)}"
             self.current_scheduled_run = ScheduledRunData()
         finally:
             self.is_loading = False
@@ -304,6 +348,40 @@ class ScheduledRunsState(rx.State):
         if not self.related_runs:
             return
         yield CompareSelectionState.toggle_select_all(self.related_runs)
+
+    def on_mount_edit(self) -> None:
+        """On mount for edit scheduled run page — loads data then yields prefill to LoadTestState."""
+        from ..load_test.state import LoadTestState
+
+        sched_id = self._scheduled_run_id_from_params
+        if not sched_id:
+            return
+
+        self.editing_sched_id = sched_id
+        self.is_loading = True
+        self.error_message = ""
+
+        try:
+            run_data = ScheduledAPIClient.get_scheduled_run(sched_id)
+            if not run_data:
+                self.error_message = f"Scheduled run not found: {sched_id}"
+                self.is_loading = False
+                return
+            self.current_scheduled_run = ScheduledRunData(**run_data)
+        except Exception as e:
+            self.error_message = f"Error loading scheduled run: {str(e)}"
+            self.is_loading = False
+            return
+
+        self.is_loading = False
+        # yield dispatches the prefill to LoadTestState's event queue — this is the correct
+        # cross-state pattern in Reflex
+        yield LoadTestState.prefill_from_scheduled_run(self.current_scheduled_run.model_dump())
+
+    def update_scheduled_run(self) -> None:
+        """Delegate update to LoadTestState which owns all form values."""
+        from ..load_test.state import LoadTestState
+        yield LoadTestState.submit_scheduled_run_edit()
 
     def on_mount_detail(self) -> None:
         """On mount for scheduled run detail page."""

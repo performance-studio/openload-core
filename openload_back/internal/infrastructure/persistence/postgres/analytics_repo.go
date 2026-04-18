@@ -64,6 +64,80 @@ func (r *AnalyticsRepository) GetRun(runID string) (*domanalytics.Run, error) {
 	return &run, nil
 }
 
+func (r *AnalyticsRepository) ListRunsByIDs(runIDs []string) ([]domanalytics.Run, error) {
+	if len(runIDs) == 0 {
+		return nil, nil
+	}
+	var runs []domanalytics.Run
+	if err := r.db.Where("run_id IN ?", runIDs).Find(&runs).Error; err != nil {
+		return nil, err
+	}
+	r.batchPopulateProjectServiceIID(runs)
+	return runs, nil
+}
+
+// batchPopulateProjectServiceIID resolves project/service IIDs for a slice of runs in 2 queries.
+func (r *AnalyticsRepository) batchPopulateProjectServiceIID(runs []domanalytics.Run) {
+	type iidRow struct {
+		ID  uint
+		IID string
+	}
+
+	// Collect unique project and service IDs
+	projectIDs := make([]uint, 0, len(runs))
+	serviceIDs := make([]uint, 0, len(runs))
+	for _, run := range runs {
+		if run.ProjectID != nil {
+			projectIDs = append(projectIDs, *run.ProjectID)
+		}
+		if run.ServiceID != nil {
+			serviceIDs = append(serviceIDs, *run.ServiceID)
+		}
+	}
+
+	projectIIDs := make(map[uint]string)
+	if len(projectIDs) > 0 {
+		var rows []iidRow
+		r.db.Table("projects").Select("id, iid").Where("id IN ?", projectIDs).Scan(&rows)
+		for _, row := range rows {
+			projectIIDs[row.ID] = row.IID
+		}
+	}
+
+	serviceIIDs := make(map[uint]string)
+	if len(serviceIDs) > 0 {
+		var rows []iidRow
+		r.db.Table("services").Select("id, iid").Where("id IN ?", serviceIDs).Scan(&rows)
+		for _, row := range rows {
+			serviceIIDs[row.ID] = row.IID
+		}
+	}
+
+	for i := range runs {
+		if runs[i].ProjectID != nil {
+			runs[i].ProjectIID = projectIIDs[*runs[i].ProjectID]
+		}
+		if runs[i].ServiceID != nil {
+			runs[i].ServiceIID = serviceIIDs[*runs[i].ServiceID]
+		}
+	}
+}
+
+func (r *AnalyticsRepository) GetRequestStatsByPrimaryIDs(primaryIDs []uint) (map[uint][]domanalytics.RequestStat, error) {
+	if len(primaryIDs) == 0 {
+		return nil, nil
+	}
+	var stats []domanalytics.RequestStat
+	if err := r.db.Where("run_id IN ?", primaryIDs).Order("id asc").Find(&stats).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[uint][]domanalytics.RequestStat, len(primaryIDs))
+	for _, s := range stats {
+		out[s.RunID] = append(out[s.RunID], s)
+	}
+	return out, nil
+}
+
 func (r *AnalyticsRepository) GetRunRequestStats(runID string) ([]domanalytics.RequestStat, error) {
 	runPrimaryID, err := r.findRunID(runID)
 	if err != nil {

@@ -44,24 +44,25 @@ type RouteSuccessCriteriaRequest struct {
 
 // ScheduledRunResponse is the response for a scheduled run.
 type ScheduledRunResponse struct {
-	ID              uint       `json:"id"`
-	ScheduledRunID  string     `json:"scheduled_run_id"`
-	Name            string     `json:"name"`
-	Kind            string     `json:"kind"`
-	TargetURL       string     `json:"target_url"`
-	LoadProfile     string     `json:"load_profile"`
-	LoadMode        string     `json:"load_mode"`
-	LoadValue       int        `json:"load_value"`
-	RampUpSeconds   int        `json:"ramp_up_seconds"`
-	DurationSeconds int        `json:"duration_seconds"`
-	CronExpression  string     `json:"cron_expression"`
-	IsActive        bool       `json:"is_active"`
-	ProjectIID      string     `json:"project_iid,omitempty"`
-	ServiceIID      string     `json:"service_iid,omitempty"`
-	LastRunAt       *time.Time `json:"last_run_at,omitempty"`
-	NextRunAt       *time.Time `json:"next_run_at,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID              uint                     `json:"id"`
+	ScheduledRunID  string                   `json:"scheduled_run_id"`
+	Name            string                   `json:"name"`
+	Kind            string                   `json:"kind"`
+	TargetURL       string                   `json:"target_url"`
+	LoadProfile     string                   `json:"load_profile"`
+	LoadMode        string                   `json:"load_mode"`
+	LoadValue       int                      `json:"load_value"`
+	RampUpSeconds   int                      `json:"ramp_up_seconds"`
+	DurationSeconds int                      `json:"duration_seconds"`
+	CronExpression  string                   `json:"cron_expression"`
+	IsActive        bool                     `json:"is_active"`
+	ProjectIID      string                   `json:"project_iid,omitempty"`
+	ServiceIID      string                   `json:"service_iid,omitempty"`
+	Routes          []map[string]interface{} `json:"routes,omitempty"`
+	LastRunAt       *time.Time               `json:"last_run_at,omitempty"`
+	NextRunAt       *time.Time               `json:"next_run_at,omitempty"`
+	CreatedAt       time.Time                `json:"created_at"`
+	UpdatedAt       time.Time                `json:"updated_at"`
 }
 
 // ListScheduledRunsRequest is the request to list scheduled runs.
@@ -76,4 +77,19 @@ type ListScheduledRunsRequest struct {
 // ToggleScheduledRunRequest is the request to toggle a scheduled run.
 type ToggleScheduledRunRequest struct {
 	IsActive bool `json:"is_active"`
+}
+
+// UpdateScheduledRunRequest is the request to update a scheduled run.
+type UpdateScheduledRunRequest struct {
+	Name           string                    `json:"name"`
+	CronExpression string                    `json:"cron_expression"`
+	TargetURL      string                    `json:"target_url"`
+	LoadProfile    string                    `json:"load_profile"`
+	LoadMode       string                    `json:"load_mode"`
+	LoadShape      LoadShapeRequest          `json:"load_shape"`
+	Routes         []RouteDefinitionRequest  `json:"routes"`
+	ProjectIID     string                    `json:"project_iid,omitempty"`
+	ServiceIID     string                    `json:"service_iid,omitempty"`
+	ProjectID      *uint                     `json:"-"`
+	ServiceID      *uint                     `json:"-"`
 }

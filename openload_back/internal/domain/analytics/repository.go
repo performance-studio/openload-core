@@ -25,7 +25,9 @@ type Repository interface {
 	ListRuns() ([]Run, error)
 	ListRunsPaginated(filter RunFilter) (*PaginatedRuns, error)
 	GetRun(runID string) (*Run, error)
+	ListRunsByIDs(runIDs []string) ([]Run, error)
 	GetRunRequestStats(runID string) ([]RequestStat, error)
+	GetRequestStatsByPrimaryIDs(primaryIDs []uint) (map[uint][]RequestStat, error)
 	CreateRun(run *Run) error
 	UpdateRun(run *Run) error
 	CreateRequestStats(stats []RequestStat) error

@@ -180,6 +180,13 @@ def scheduled_run_detail() -> rx.Component:
                                 rx.heading("Actions", size="5"),
                                 rx.hstack(
                                     rx.button(
+                                        "Edit Job",
+                                        on_click=rx.redirect(
+                                            "/edit-scheduled-run?sched_id="
+                                            + ScheduledRunsState.current_scheduled_run.scheduled_run_id
+                                        ),
+                                    ),
+                                    rx.button(
                                         rx.cond(
                                             ScheduledRunsState.current_scheduled_run.is_active,
                                             "Disable",

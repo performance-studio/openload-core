@@ -159,6 +159,21 @@ class AnalyticsAPIClient:
         except httpx.HTTPError:
             return None
 
+    @classmethod
+    def batch_get_runs(cls, run_ids: list[str]) -> dict[str, dict]:
+        """Fetch summary + stats for multiple runs in one request. Returns {run_id: {run, stats}}."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.post(
+                f"{base_url}/api/v1/runs/batch",
+                json={"run_ids": run_ids},
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return {}
+
 
 class ProjectAPIClient:
     """Client for the OpenLoad projects/services API."""
@@ -459,6 +474,28 @@ class ScheduledAPIClient:
             )
             response.raise_for_status()
             return {"ok": True}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def update_scheduled_run(cls, scheduled_run_id: str, payload: dict) -> dict:
+        """Update an existing scheduled run."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.put(
+                f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}",
+                json=payload,
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            return {
+                "ok": False,
+                "status_code": response.status_code if response else None,
+                "error": response.text if response else str(exc),
+            }
         except httpx.HTTPError as exc:
             return {"ok": False, "error": str(exc)}
 

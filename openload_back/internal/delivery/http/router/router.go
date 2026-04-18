@@ -11,6 +11,7 @@ func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *han
 	v1 := app.Group("/api/v1")
 	v1.Get("/analytics", analytics.Analytics)
 	v1.Get("/runs", analytics.ListRuns)
+	v1.Post("/runs/batch", analytics.BatchGetRuns)
 	v1.Post("/runs", analytics.CreateRun)
 	v1.Get("/runs/:run_id", analytics.GetRun)
 	v1.Post("/runs/:run_id/cancel", analytics.CancelRun)
@@ -34,6 +35,7 @@ func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *han
 	v1.Get("/scheduled-runs", scheduled.ListScheduledRuns)
 	v1.Get("/scheduled-runs/:scheduled_run_id", scheduled.GetScheduledRun)
 	v1.Get("/scheduled-runs/:scheduled_run_id/executions", scheduled.GetScheduledRunExecutions)
+	v1.Put("/scheduled-runs/:scheduled_run_id", scheduled.UpdateScheduledRun)
 	v1.Delete("/scheduled-runs/:scheduled_run_id", scheduled.DeleteScheduledRun)
 	v1.Put("/scheduled-runs/:scheduled_run_id/toggle", scheduled.ToggleScheduledRun)
 }

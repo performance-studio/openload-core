@@ -133,6 +133,17 @@ func (h *AnalyticsHandler) CreateRun(c fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(run)
 }
 
+func (h *AnalyticsHandler) BatchGetRuns(c fiber.Ctx) error {
+	var req struct {
+		RunIDs []string `json:"run_ids"`
+	}
+	if err := c.Bind().Body(&req); err != nil || len(req.RunIDs) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"detail": "run_ids required"})
+	}
+	result := h.usecase.GetRunsBatch(req.RunIDs)
+	return c.JSON(result)
+}
+
 func (h *AnalyticsHandler) CancelRun(c fiber.Ctx) error {
 	runID := c.Params("run_id")
 

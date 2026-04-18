@@ -252,10 +252,9 @@ class AnalyticsState(rx.State):
     def get_all_filtered_runs(self) -> list[dict]:
         """Fetch all runs matching current filters (across all pages)."""
         try:
-            # Fetch all runs with current filters by requesting large page size
             result = api.get_runs(
                 page=1,
-                page_size=10000,  # Large number to get all
+                page_size=max(self.total_count, 1),
                 search=(
                     self.search_query if self.search_query else ""
                 ),

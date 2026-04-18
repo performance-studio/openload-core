@@ -143,6 +143,53 @@ func (u *Usecase) GetRunRequestStats(runID string) ([]domanalytics.RequestStat, 
 	return u.repo.GetRunRequestStats(runID)
 }
 
+// RunWithStats bundles a run summary with its per-route request statistics.
+type RunWithStats struct {
+	Run   *domanalytics.Run        `json:"run"`
+	Stats []domanalytics.RequestStat `json:"stats"`
+}
+
+// GetRunsBatch fetches summary + stats for multiple run IDs in 2 bulk queries.
+func (u *Usecase) GetRunsBatch(runIDs []string) map[string]*RunWithStats {
+	if len(runIDs) == 0 {
+		return map[string]*RunWithStats{}
+	}
+
+	runs, err := u.repo.ListRunsByIDs(runIDs)
+	if err != nil || len(runs) == 0 {
+		return map[string]*RunWithStats{}
+	}
+
+	runIDList := make([]string, len(runs))
+	for i := range runs {
+		runIDList[i] = runs[i].RunID
+	}
+	hasHistoryMap, _ := u.tsRepo.HasHistoryBatch(runIDList)
+
+	for i := range runs {
+		runs[i].HasReport = hasHistoryMap[runs[i].RunID]
+		normalizeRunStatus(&runs[i])
+		runs[i].RoundTimeValues()
+	}
+
+	primaryIDs := make([]uint, len(runs))
+	for i, r := range runs {
+		primaryIDs[i] = r.ID
+	}
+	statsByPrimary, _ := u.repo.GetRequestStatsByPrimaryIDs(primaryIDs)
+
+	out := make(map[string]*RunWithStats, len(runs))
+	for i := range runs {
+		r := &runs[i]
+		stats := statsByPrimary[r.ID]
+		if stats == nil {
+			stats = []domanalytics.RequestStat{}
+		}
+		out[r.RunID] = &RunWithStats{Run: r, Stats: stats}
+	}
+	return out
+}
+
 func (u *Usecase) GetRunErrorEvents(runID string) ([]domanalytics.ErrorEvent, error) {
 	return u.tsRepo.GetRunErrorEvents(runID)
 }

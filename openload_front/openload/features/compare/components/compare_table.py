@@ -143,8 +143,9 @@ def _table_row(row) -> rx.Component:
     )
 
 
-def _table_header() -> rx.Component:
-    """Table header row (column names)."""
+def _table_header(hidden: bool = False) -> rx.Component:
+    """Table header row. Pass hidden=True for the spacer header in the scrollable table."""
+    style = {"visibility": "hidden", "height": "0"} if hidden else {}
     return rx.table.header(
         rx.table.row(
             rx.table.column_header_cell("", width=_COLUMN_WIDTHS[0]),
@@ -159,6 +160,7 @@ def _table_header() -> rx.Component:
             rx.table.column_header_cell("Req/s", width=_COLUMN_WIDTHS[9]),
             rx.table.column_header_cell("Error %", width=_COLUMN_WIDTHS[10]),
         ),
+        style=style,
     )
 
 
@@ -177,25 +179,10 @@ def compare_table() -> rx.Component:
                 size="2",
                 style={"tableLayout": "fixed"},
             ),
-            # Scrollable: non-baseline rows
+            # Scrollable: non-baseline rows — hidden header keeps column widths aligned
             rx.box(
                 rx.table.root(
-                    rx.table.header(
-                        rx.table.row(
-                            rx.table.column_header_cell("", width=_COLUMN_WIDTHS[0]),
-                            rx.table.column_header_cell("", width=_COLUMN_WIDTHS[1]),
-                            rx.table.column_header_cell("Run", width=_COLUMN_WIDTHS[2]),
-                            rx.table.column_header_cell("Date", width=_COLUMN_WIDTHS[3]),
-                            rx.table.column_header_cell("Status", width=_COLUMN_WIDTHS[4]),
-                            rx.table.column_header_cell("Requests", width=_COLUMN_WIDTHS[5]),
-                            rx.table.column_header_cell("Avg (ms)", width=_COLUMN_WIDTHS[6]),
-                            rx.table.column_header_cell("P95 (ms)", width=_COLUMN_WIDTHS[7]),
-                            rx.table.column_header_cell("P99 (ms)", width=_COLUMN_WIDTHS[8]),
-                            rx.table.column_header_cell("Req/s", width=_COLUMN_WIDTHS[9]),
-                            rx.table.column_header_cell("Error %", width=_COLUMN_WIDTHS[10]),
-                        ),
-                        style={"visibility": "hidden", "height": "0"},
-                    ),
+                    _table_header(hidden=True),
                     rx.table.body(
                         rx.foreach(CompareState.non_baseline_rows, _table_row),
                     ),

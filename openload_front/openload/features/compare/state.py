@@ -188,6 +188,7 @@ class CompareState(rx.State):
 
         # First pass: collect runs grouped by date
         date_groups: dict[str, list[dict]] = {}
+        date_parsed: dict[str, datetime] = {}  # pre-parsed for sort, avoids re-parsing in key fn
 
         for run_id in self.run_order:
             run = self.runs_data.get(run_id, {})
@@ -198,10 +199,9 @@ class CompareState(rx.State):
             date_label = created_at
             if created_at:
                 try:
-                    dt = datetime.fromisoformat(
-                        created_at.replace("Z", "+00:00")
-                    )
+                    dt = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
                     date_label = dt.strftime("%d-%m-%y")
+                    date_parsed[date_label] = dt
                 except Exception:
                     pass
 
@@ -251,7 +251,7 @@ class CompareState(rx.State):
 
         # Second pass: aggregate by date (compute averages)
         data = []
-        for date_label in sorted(date_groups.keys(), key=lambda d: datetime.strptime(d, "%d-%m-%y")):
+        for date_label in sorted(date_groups.keys(), key=lambda d: date_parsed.get(d, datetime.min)):
             runs_on_date = date_groups[date_label]
             if not runs_on_date:
                 continue
@@ -315,33 +315,30 @@ class CompareState(rx.State):
         # Fetch data for each run
         self._fetch_all_runs()
 
+    def _apply_batch_result(self, batch: dict) -> None:
+        """Merge a batch_get_runs response into local state."""
+        all_routes: set[str] = set(self.available_routes)
+        for run_id, entry in batch.items():
+            run = entry.get("run") or {}
+            stats = entry.get("stats") or []
+            if run:
+                self.runs_data[run_id] = run
+            if stats:
+                self.runs_stats[run_id] = stats
+                all_routes |= {s.get("name", "") for s in stats if s.get("name")}
+        self.available_routes = list(all_routes)
+
     def _fetch_all_runs(self) -> None:
-        """Fetch summary + stats for all runs in run_order."""
+        """Fetch summary + stats for all runs in a single batch request."""
         self.is_loading = True
         self.loading_run_ids = list(self.run_order)
-
-        for run_id in self.run_order:
-            try:
-                # Fetch summary
-                summary = AnalyticsAPIClient.get_run(run_id)
-                if summary:
-                    self.runs_data[run_id] = summary
-
-                # Fetch request stats
-                stats = AnalyticsAPIClient.get_request_stats(run_id) or []
-                if stats:
-                    self.runs_stats[run_id] = stats
-                    # Extract unique routes for graph selector
-                    routes = set(s.get("name", "") for s in stats if s.get("name"))
-                    self.available_routes = list(set(self.available_routes) | routes)
-
-            except Exception as e:
-                logger.error(f"Failed to fetch data for run {run_id}: {e}", exc_info=True)
-            finally:
-                if run_id in self.loading_run_ids:
-                    self.loading_run_ids.remove(run_id)
-
-        self.is_loading = len(self.loading_run_ids) > 0
+        try:
+            self._apply_batch_result(AnalyticsAPIClient.batch_get_runs(self.run_order))
+        except Exception as e:
+            logger.error(f"Batch fetch failed: {e}", exc_info=True)
+        finally:
+            self.loading_run_ids = []
+            self.is_loading = False
 
     def clear_all(self):
         """Clear all runs and return to analytics page."""
@@ -439,17 +436,8 @@ class CompareState(rx.State):
         order.append(run_id)
         self.run_order = order
 
-        # Fetch its data
         try:
-            summary = AnalyticsAPIClient.get_run(run_id)
-            if summary:
-                self.runs_data[run_id] = summary
-
-            stats = AnalyticsAPIClient.get_request_stats(run_id) or []
-            if stats:
-                self.runs_stats[run_id] = stats
-                routes = set(s.get("name", "") for s in stats if s.get("name"))
-                self.available_routes = list(set(self.available_routes) | routes)
+            self._apply_batch_result(AnalyticsAPIClient.batch_get_runs([run_id]))
         except Exception as e:
             logger.error(f"Failed to fetch data for added run {run_id}: {e}", exc_info=True)
 

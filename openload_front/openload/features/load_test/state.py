@@ -109,6 +109,8 @@ class LoadTestState(rx.State):
     submission_error: bool = False
     submission_message: str = ""
     last_response: str = ""
+    is_editing_scheduled_run: bool = False
+    editing_sched_id: str = ""
 
     # Project & service selection
     projects_list: list[str] = []
@@ -502,6 +504,43 @@ class LoadTestState(rx.State):
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
+    def submit_scheduled_run_edit(self) -> None:
+        """Submit edits to an existing scheduled run. Called from edit page."""
+        if not self.editing_sched_id:
+            self.submission_error = True
+            self.submission_message = "No scheduled run ID — cannot save."
+            return
+
+        payload = {
+            "name": self.test_name or "Untitled load test",
+            "target_url": self.target_url,
+            "load_profile": self.load_profile,
+            "load_mode": self.load_mode,
+            "load_shape": {
+                "load_value": int(self.load_value or "0"),
+                "ramp_up_seconds": int(self.ramp_up_seconds or "0"),
+                "duration_seconds": int(self.duration_seconds or "0"),
+            },
+            "cron_expression": self.cron_expression,
+            "routes": self.get_serialized_routes(),
+            "project_iid": self.selected_project_iid or "",
+            "service_iid": self.selected_service_iid or "",
+        }
+
+        try:
+            response = ScheduledAPIClient.update_scheduled_run(self.editing_sched_id, payload)
+            if response.get("ok"):
+                sched_id = self.editing_sched_id
+                self.is_editing_scheduled_run = False
+                self.editing_sched_id = ""
+                yield rx.redirect(f"/scheduled-runs/scheduled-run?sched_id={sched_id}")
+            else:
+                self.submission_error = True
+                self.submission_message = response.get("error", "Failed to save changes")
+        except Exception as e:
+            self.submission_error = True
+            self.submission_message = f"Error saving changes: {str(e)}"
+
     def on_mount_prefill(self) -> None:
         """Prefill form from URL query parameters when page mounts."""
         try:
@@ -632,6 +671,89 @@ class LoadTestState(rx.State):
                         http_routes.append(route)
 
                     self.http_routes = http_routes
+        except Exception:
+            # If loading fails, just skip
+            pass
+
+    def prefill_from_scheduled_run(self, run_data: dict) -> None:
+        """Populate form fields from a scheduled run."""
+        try:
+            # Mark that we're in edit mode
+            self.is_editing_scheduled_run = True
+            self.editing_sched_id = run_data.get("scheduled_run_id", "")
+
+            # Populate projects dropdown (required for project/service selects to render)
+            self._load_projects()
+
+            # Extract basic fields
+            self.test_name = run_data.get("name", "")
+            self.target_url = run_data.get("target_url", "")
+            self.active_tab = run_data.get("kind", "http")
+            self.load_profile = run_data.get("load_profile", "smoke")
+            self.load_mode = run_data.get("load_mode", "workers")
+
+            # Populate load shape values (convert to string for input fields)
+            self.load_value = str(run_data.get("load_value", "10"))
+            self.ramp_up_seconds = str(run_data.get("ramp_up_seconds", "10"))
+            self.duration_seconds = str(run_data.get("duration_seconds", "60"))
+
+            # Set run type and cron
+            self.run_type = "scheduled"
+            self.cron_expression = run_data.get("cron_expression", "")
+
+            # Populate routes
+            routes = run_data.get("routes", [])
+            if routes and self.active_tab == "http":
+                http_routes = []
+                for route_config in routes:
+                    route = HTTPRouteConfig(
+                        method=route_config.get("method", "GET"),
+                        path=route_config.get("path", "/"),
+                        scheme=route_config.get("scheme", "inherit"),
+                        http_version=route_config.get("http_version", "inherit"),
+                        weight=str(route_config.get("weight", "100")),
+                        expected_status_code=str(route_config.get("success_criteria", {}).get("expected_status_code", "200")),
+                        p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "199")),
+                    )
+                    # Populate headers
+                    headers = route_config.get("headers", {})
+                    if headers:
+                        for key, value in headers.items():
+                            route.headers.append(KeyValueItem(key=key, value=value))
+
+                    # Populate query params
+                    query_params = route_config.get("query_params", {})
+                    if query_params:
+                        for key, value in query_params.items():
+                            route.query_params.append(KeyValueItem(key=key, value=value))
+
+                    # Populate path params
+                    path_params = route_config.get("path_params", {})
+                    if path_params:
+                        for key, value in path_params.items():
+                            route.path_params.append(KeyValueItem(key=key, value=value))
+
+                    # Populate body payload
+                    body = route_config.get("body_payload", {})
+                    if body:
+                        route.body_payload.content_type = body.get("content_type", "none")
+                        route.body_payload.text_body = body.get("text_body", "")
+                        body_fields = body.get("fields", {})
+                        if body_fields:
+                            for key, value in body_fields.items():
+                                route.body_payload.fields.append(KeyValueItem(key=key, value=value))
+
+                    http_routes.append(route)
+
+                self.http_routes = http_routes
+
+            # Populate project and service
+            project_iid = run_data.get("project_iid", "")
+            service_iid = run_data.get("service_iid", "")
+            if project_iid:
+                self.on_select_project(project_iid)
+            if service_iid:
+                self.selected_service_iid = service_iid
         except Exception:
             # If loading fails, just skip
             pass
@@ -776,6 +898,39 @@ class LoadTestState(rx.State):
     @rx.var
     def http_payload_preview(self) -> str:
         return json.dumps(self.http_payload, indent=2, ensure_ascii=True)
+
+    def get_serialized_routes(self) -> list[dict]:
+        """Serialize http_routes to dict format for API submission."""
+        routes = []
+        for route in self.http_routes:
+            routes.append(
+                {
+                    "method": route.method,
+                    "path": route.path,
+                    "scheme": (
+                        None
+                        if route.scheme == "inherit"
+                        else route.scheme
+                    ),
+                    "http_version": (
+                        None
+                        if route.http_version == "inherit"
+                        else route.http_version
+                    ),
+                    "headers": self._items_to_dict(route.headers),
+                    "query_params": self._items_to_dict(route.query_params),
+                    "path_params": self._items_to_dict(route.path_params),
+                    "body_payload": self._build_body_payload_for_request(route.body_payload),
+                    "weight": int(route.weight or "0"),
+                    "success_criteria": {
+                        "expected_status_code": int(
+                            route.expected_status_code or "0"
+                        ),
+                        "p99_latency_ms": int(route.p99_latency_ms or "0"),
+                    },
+                }
+            )
+        return routes
 
     @rx.var
     def route_count_label(self) -> str:

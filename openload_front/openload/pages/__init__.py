@@ -8,7 +8,7 @@ from .create_test import create_test
 from .not_found_page import not_found
 from .analytics import analytics
 from .analytics_run import run_analytics  # imports from package/module
-from .scheduled_runs import scheduled_runs, scheduled_run_detail
+from .scheduled_runs import scheduled_runs, scheduled_run_detail, edit_scheduled_run
 from .compare import compare
 
 
@@ -25,5 +25,6 @@ __all__ = [
     "run_analytics",
     "scheduled_runs",
     "scheduled_run_detail",
+    "edit_scheduled_run",
     "compare",
 ]

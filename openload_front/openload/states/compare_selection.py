@@ -15,20 +15,19 @@ class CompareSelectionState(rx.State):
         ids = list(self.selected_run_ids)
 
         if run_id in ids:
-            # Removing a run
             ids.remove(run_id)
-            # If no runs left, clear project/service filters
             if not ids:
                 self.compare_project_iid = ""
                 self.compare_service_iid = ""
         else:
-            # Adding a run - validate project/service match
-            if ids and (project_iid != self.compare_project_iid or service_iid != self.compare_service_iid):
-                # Show toast error for mismatched project/service
+            # Enforce project/service lock only when the selection already has a project set.
+            # Runs not linked to any project (empty IIDs) are always compatible with each other.
+            if ids and self.compare_project_iid and (
+                project_iid != self.compare_project_iid or service_iid != self.compare_service_iid
+            ):
                 yield rx.toast.error("Can only compare runs from the same project and service")
                 return
 
-            # First run sets the project/service filter
             if not ids and project_iid and service_iid:
                 self.compare_project_iid = project_iid
                 self.compare_service_iid = service_iid
@@ -73,28 +72,27 @@ class CompareSelectionState(rx.State):
 
 
     def select_all_runs(self, runs: list[dict]) -> None:
-        """Select all runs from a filtered list (same project/service)."""
+        """Select all runs that share the same project/service as the first run.
+
+        Runs whose project_iid/service_iid differ from the first run are silently
+        skipped — the compare feature requires a homogeneous set.
+        """
         if not runs:
             return
 
-        # Get first run's project/service to validate
         first_run = runs[0]
         project_iid = first_run.get("project_iid", "")
         service_iid = first_run.get("service_iid", "")
 
-        # Clear current selection and set filters
         self.selected_run_ids = []
         self.compare_project_iid = project_iid
         self.compare_service_iid = service_iid
 
-        # Add all runs that match project/service
-        ids = []
-        for run in runs:
-            run_project = run.get("project_iid", "")
-            run_service = run.get("service_iid", "")
-            if run_project == project_iid and (
-                run_service == service_iid
-            ):
-                ids.append(run.get("run_id", ""))
-
+        ids = [
+            run.get("run_id", "")
+            for run in runs
+            if run.get("project_iid", "") == project_iid
+            and run.get("service_iid", "") == service_iid
+            and run.get("run_id", "")
+        ]
         self.selected_run_ids = ids

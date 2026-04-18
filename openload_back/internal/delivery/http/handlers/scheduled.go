@@ -130,6 +130,26 @@ func (h *ScheduledHandler) ToggleScheduledRun(c fiber.Ctx) error {
 	})
 }
 
+// UpdateScheduledRun updates an existing scheduled run.
+func (h *ScheduledHandler) UpdateScheduledRun(c fiber.Ctx) error {
+	scheduledRunID := c.Params("scheduled_run_id")
+	if scheduledRunID == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "scheduled_run_id is required"})
+	}
+
+	var req appscheduled.UpdateScheduledRunRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "invalid request body"})
+	}
+
+	resp, err := h.uc.UpdateScheduledRun(c.Context(), scheduledRunID, &req)
+	if err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	return c.JSON(resp)
+}
+
 // GetScheduledRunExecutions retrieves all runs executed by a scheduled run.
 func (h *ScheduledHandler) GetScheduledRunExecutions(c fiber.Ctx) error {
 	scheduledRunID := c.Params("scheduled_run_id")
