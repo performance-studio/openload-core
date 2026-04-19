@@ -4,6 +4,7 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domproj "openload-backend/internal/domain/project"
 	domscheduled "openload-backend/internal/domain/scheduled"
+	domseq "openload-backend/internal/domain/sequence"
 	"gorm.io/gorm"
 )
 
@@ -16,6 +17,7 @@ func Migrate(db *gorm.DB) error {
 		&domanalytics.Run{},
 		&domanalytics.RequestStat{},
 		&domscheduled.ScheduledRun{},
+		&domseq.Sequence{},
 	); err != nil {
 		return err
 	}
@@ -32,6 +34,11 @@ func Migrate(db *gorm.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_runs_scheduled_run_id ON runs(scheduled_run_id)`,
 		// request_stats.run_id — used for every stats fetch by run
 		`CREATE INDEX IF NOT EXISTS idx_request_stats_run_id ON request_stats(run_id)`,
+		// sequences.sequence_id — every GetSequence lookup hits this
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_sequences_sequence_id ON sequences(sequence_id)`,
+		// sequences FKs used for filtering
+		`CREATE INDEX IF NOT EXISTS idx_sequences_project_id ON sequences(project_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_sequences_service_id ON sequences(service_id)`,
 	}
 	for _, ddl := range indexes {
 		if err := db.Exec(ddl).Error; err != nil {

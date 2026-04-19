@@ -5,6 +5,7 @@ from .sidebar import SidebarState
 from .scheduled import ScheduledRunsState
 from .compare_selection import CompareSelectionState
 from ..features.projects.state import ProjectState
+from ..features.sequences.state import SequencesState
 
 
-__all__ = ['AnalyticsState', 'LoadTestState', 'RunAnalyticsState', 'SidebarState', 'ProjectState', 'ScheduledRunsState', 'CompareSelectionState']
+__all__ = ['AnalyticsState', 'LoadTestState', 'RunAnalyticsState', 'SidebarState', 'ProjectState', 'ScheduledRunsState', 'CompareSelectionState', 'SequencesState']

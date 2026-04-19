@@ -8,7 +8,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/logger"
 )
 
-func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler) *fiber.App {
+func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler) *fiber.App {
 	app := fiber.New()
 
 	app.Use(logger.New())
@@ -25,6 +25,6 @@ func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHa
 		AllowCredentials: false,
 	}))
 
-	router.Register(app, analytics, project, scheduled)
+	router.Register(app, analytics, project, scheduled, sequence)
 	return app
 }

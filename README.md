@@ -177,6 +177,7 @@ sequenceDiagram
 - **Continuous monitoring**: Run tests automatically on defined schedules
 - **Execution history**: Track all triggered runs and their results
 - **Active/Inactive control**: Enable/disable scheduled tests without deleting configuration
+- **Edit Scheduled Jobs**: Update run configurations, target URLs, load shapes, and routes without recreating scheduled tests
 
 ### 📄 Pagination & Filtering
 
@@ -190,9 +191,10 @@ sequenceDiagram
 - **Side-by-side run comparison**: Compare multiple load test runs to identify performance regressions
 - **Delta metrics**: View percentage changes in response time, throughput, and error rates relative to a baseline
 - **Baseline selection**: Set any run as baseline; all other runs compute deltas against it
-- **Run reordering**: Reorder runs with up/down buttons to organize comparison view
-- **Trend visualization**: Line charts showing metric trends across selected runs aggregated by date
-- **Metric tracking**: Compare avg time, P95, P99, requests/sec, and error percentage at a glance
+- **Run reordering**: Reorder runs with up/down buttons or set as baseline with crown icon
+- **Multi-metric trends**: Line charts showing avg time, mean, max, min, p50/p75/p95/p99, requests/sec, and error rates aggregated by date
+- **Cross-page selection**: Select and compare runs from both analytics and scheduled runs pages with validation
+- **Optimized data fetching**: Batch API endpoint reduces N×2 sequential requests to 1 request for faster comparisons
 
 ---
 
@@ -270,6 +272,10 @@ openload/
 - ✅ **Server-Side Pagination**: Backend pagination for runs with dynamic filtering and sorting
 - ✅ **Pagination UI**: Responsive pagination controls on analytics, projects, and services pages with centered alignment
 - ✅ **Comparative Analysis**: Side-by-side run comparison with delta metrics, baseline selection, and trend visualization
+- ✅ **Edit Scheduled Tests**: Update cron expressions, load configurations, routes, and project/service links on existing scheduled runs
+- ✅ **Batch Run Fetching**: Optimized API endpoint for comparing multiple runs in a single request (vs N×2 sequential requests)
+- ✅ **Database Performance**: Indexed queries on runs and request_stats tables; connection pooling (25 max connections, 10 idle)
+- ✅ **Cross-Page Run Selection**: Select and compare runs from analytics, scheduled runs, and service history pages with validation
 
 ### 2026 Strategic Roadmap
 
@@ -291,7 +297,7 @@ openload/
 
 - **Test Sequences / Workflows**: Model complex dependent API flows (setup → measure → teardown)
   - Backend: Ordered step execution, JSONPath/regex data extraction, variable substitution in URLs/headers/body
-  - Frontend: Sequence editor with drag-to-reorder steps, step type toggles (setup/measure/teardown), extraction field UI
+  - Frontend: Sequence editor with tabs-to-reorder(add\remove) steps, step type toggles (setup/measure/teardown), extraction field UI
   - Analytics: Per-step metrics (only "measure" steps count toward SLAs), sequence-level error tracking
   - Examples: Auth flows (login → fetch user → call endpoint → logout), data prep (create resource → test → delete)
   - Critical: Essential for real-world API testing; unlocks full test suite coverage
