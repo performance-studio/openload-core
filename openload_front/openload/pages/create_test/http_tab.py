@@ -4,28 +4,218 @@ import reflex as rx
 
 from ...states import LoadTestState
 from .common import top_field, key_value_editor, body_payload_editor, import_dialog
+from .scenarios_tab_bar import scenarios_tab_bar
+
+# Scenario roles
+SCENARIO_ROLE_PRE = "pre"
+SCENARIO_ROLE_POST = "post"
+SCENARIO_ROLE_MAIN = "main"
+
+# Extractor sources
+EXTRACTOR_SOURCE_BODY = "body"
+EXTRACTOR_SOURCE_HEADER = "header"
+EXTRACTOR_SOURCE_STATUS = "status"
+EXTRACTOR_SOURCE_OPTIONS = [EXTRACTOR_SOURCE_BODY, EXTRACTOR_SOURCE_HEADER, EXTRACTOR_SOURCE_STATUS]
+
+# Injection targets
+INJECTION_INTO_PATH = "path"
+INJECTION_INTO_QUERY = "query"
+INJECTION_INTO_HEADER = "header"
+INJECTION_INTO_BODY = "body"
+INJECTION_INTO_OPTIONS = [INJECTION_INTO_PATH, INJECTION_INTO_QUERY, INJECTION_INTO_HEADER, INJECTION_INTO_BODY]
 
 
 def route_change(index: int, field: str):
-    return lambda value: LoadTestState.update_http_route(index, field, value)  # type: ignore[reportCallIssue]
+    return lambda value: LoadTestState.update_active_http_route(index, field, value)  # type: ignore[reportCallIssue]
+
+
+def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
+    """Extractor and Injection editor for a route — enables cross-scenario variable passing."""
+
+    def extractor_row(ext: Any, idx: int) -> rx.Component:
+        return rx.hstack(
+            rx.select(
+                EXTRACTOR_SOURCE_OPTIONS,
+                value=ext.source,
+                on_change=lambda v: LoadTestState.update_active_extractor(route_index, idx, "source", v),  # type: ignore[reportCallIssue]
+                width="110px",
+            ),
+            rx.input(
+                value=ext.rule,
+                placeholder="$.id  or  token=([^&]+)",
+                on_change=lambda v: LoadTestState.update_active_extractor(route_index, idx, "rule", v),  # type: ignore[reportCallIssue]
+                flex="2",
+            ),
+            rx.input(
+                value=ext.var_name,
+                placeholder="var name  e.g. pet_id",
+                on_change=lambda v: LoadTestState.update_active_extractor(route_index, idx, "var_name", v),  # type: ignore[reportCallIssue]
+                flex="1",
+            ),
+            rx.icon_button(
+                rx.icon("trash-2"),
+                size="2",
+                variant="soft",
+                color_scheme="red",
+                on_click=LoadTestState.remove_active_extractor(route_index, idx),  # type: ignore[reportCallIssue]
+            ),
+            width="100%",
+            align="center",
+            spacing="2",
+        )
+
+    def injection_row(inj: Any, idx: int) -> rx.Component:
+        return rx.hstack(
+            rx.select(
+                INJECTION_INTO_OPTIONS,
+                value=inj.into,
+                on_change=lambda v: LoadTestState.update_active_injection(route_index, idx, "into", v),  # type: ignore[reportCallIssue]
+                width="90px",
+            ),
+            rx.input(
+                value=inj.key,
+                placeholder="key / placeholder",
+                on_change=lambda v: LoadTestState.update_active_injection(route_index, idx, "key", v),  # type: ignore[reportCallIssue]
+                flex="1",
+            ),
+            rx.input(
+                value=inj.var_name,
+                placeholder="var name  e.g. pet_id",
+                on_change=lambda v: LoadTestState.update_active_injection(route_index, idx, "var_name", v),  # type: ignore[reportCallIssue]
+                flex="1",
+            ),
+            rx.icon_button(
+                rx.icon("trash-2"),
+                size="2",
+                variant="soft",
+                color_scheme="red",
+                on_click=LoadTestState.remove_active_injection(route_index, idx),  # type: ignore[reportCallIssue]
+            ),
+            width="100%",
+            align="center",
+            spacing="2",
+        )
+
+    return rx.vstack(
+        rx.divider(),
+        # ── Extractors ────────────────────────────────────────────────────────
+        rx.hstack(
+            rx.vstack(
+                rx.hstack(
+                    rx.icon("arrow-down-from-line", size=14, color=rx.color("orange", 10)),
+                    rx.text("Extract from Response", size="3", weight="bold"),
+                    align="center",
+                    spacing="1",
+                ),
+                rx.text(
+                    "Pull values out of the response and store them as named variables "
+                    "available to later routes and scenarios.",
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                spacing="1",
+                align="start",
+            ),
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=14),
+                "Add Extractor",
+                size="2",
+                variant="soft",
+                color_scheme="orange",
+                on_click=LoadTestState.add_active_extractor(route_index),  # type: ignore[reportCallIssue]
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            route.extractors.length() > 0,
+            rx.vstack(
+                rx.hstack(
+                    rx.text("Source", size="2", color=rx.color("gray", 10), width="110px"),
+                    rx.text("Rule  (JSONPath or regex)", size="2", color=rx.color("gray", 10), flex="2"),
+                    rx.text("Variable name", size="2", color=rx.color("gray", 10), flex="1"),
+                    rx.box(width="32px"),
+                    width="100%",
+                    spacing="2",
+                ),
+                rx.foreach(route.extractors, extractor_row),
+                spacing="2",
+                width="100%",
+            ),
+            rx.box(
+                rx.text("No extractors. Add one to capture values from this response.", size="2", color=rx.color("gray", 10)),
+                padding="0.5rem",
+            ),
+        ),
+        # ── Injections ────────────────────────────────────────────────────────
+        rx.hstack(
+            rx.vstack(
+                rx.hstack(
+                    rx.icon("arrow-up-to-line", size=14, color=rx.color("blue", 10)),
+                    rx.text("Inject Variables", size="3", weight="bold"),
+                    align="center",
+                    spacing="1",
+                ),
+                rx.text(
+                    "Insert variables extracted by earlier routes (pre-requests) "
+                    "into this request's path, headers, or body.",
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                spacing="1",
+                align="start",
+            ),
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=14),
+                "Add Injection",
+                size="2",
+                variant="soft",
+                color_scheme="blue",
+                on_click=LoadTestState.add_active_injection(route_index),  # type: ignore[reportCallIssue]
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            route.injections.length() > 0,
+            rx.vstack(
+                rx.hstack(
+                    rx.text("Into", size="2", color=rx.color("gray", 10), width="90px"),
+                    rx.text("Key / placeholder", size="2", color=rx.color("gray", 10), flex="1"),
+                    rx.text("Variable name", size="2", color=rx.color("gray", 10), flex="1"),
+                    rx.box(width="32px"),
+                    width="100%",
+                    spacing="2",
+                ),
+                rx.foreach(route.injections, injection_row),
+                spacing="2",
+                width="100%",
+            ),
+            rx.box(
+                rx.text("No injections. Add one to use a captured variable in this request.", size="2", color=rx.color("gray", 10)),
+                padding="0.5rem",
+            ),
+        ),
+        spacing="3",
+        width="100%",
+        padding_top="0.5rem",
+    )
 
 
 def route_row(route: Any, index: int) -> rx.Component:
     return rx.card(
         rx.vstack(
             rx.hstack(
-                rx.badge(
-                    f"Route {index + 1}",
-                    size="2",
-                    color_scheme="blue",
-                ),
+                rx.badge(f"Route {index + 1}", size="2", color_scheme="blue"),
                 rx.spacer(),
                 rx.button(
                     "Remove",
                     size="2",
                     variant="soft",
                     color_scheme="red",
-                    on_click=LoadTestState.remove_http_route(index),  # type: ignore[reportCallIssue]
+                    on_click=LoadTestState.remove_active_http_route(index),  # type: ignore[reportCallIssue]
                 ),
                 width="100%",
                 align="center",
@@ -135,7 +325,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                 width="100%",
             ),
             body_payload_editor(index, route.body_payload),
-            rx.divider(),
+            extract_inject_editor(index, route),
             import_dialog(index),
             spacing="4",
             width="100%",
@@ -144,15 +334,15 @@ def route_row(route: Any, index: int) -> rx.Component:
     )
 
 
-def http_config_card() -> rx.Component:
+def scenario_config_card() -> rx.Component:
+    """Per-scenario: URL + Test Name."""
     return rx.card(
         rx.vstack(
             rx.hstack(
                 rx.vstack(
                     rx.heading("HTTP Load Test", size="6"),
                     rx.text(
-                        "Define a generic HTTP test contract now. "
-                        "Execution attaches to POST /api/v1/runs later.",
+                        "Configure the target URL and request routes for this scenario.",
                         size="3",
                         color=rx.color("gray", 11),
                     ),
@@ -160,70 +350,108 @@ def http_config_card() -> rx.Component:
                     align="start",
                 ),
                 rx.spacer(),
-                rx.badge("Phase 1", size="2", color_scheme="blue"),
+                rx.cond(
+                    LoadTestState.active_is_main,
+                    rx.badge("Main", size="2", color_scheme="green"),
+                    rx.badge("Scenario", size="2", color_scheme="gray"),
+                ),
                 width="100%",
                 align="center",
             ),
             rx.divider(),
             top_field(
                 "Main URL",
-                "Base host for the test. It stays full-width for long URLs.",
+                "Base host for this scenario.",
                 rx.input(
-                    value=LoadTestState.target_url,
+                    value=LoadTestState.active_scenario_target_url,
                     placeholder="https://api.example.com",
                     size="3",
-                    on_change=LoadTestState.set_target_url,  # type: ignore[reportArgumentType]
+                    on_change=LoadTestState.set_active_scenario_url,  # type: ignore[reportArgumentType]
                     width="100%",
                 ),
             ),
             rx.grid(
-                top_field(
-                    "Test Name",
-                    "Human-readable label for the future run entry.",
+                rx.vstack(
+                    rx.text("Test Name", size="3", weight="bold"),
                     rx.input(
-                        value=LoadTestState.test_name,
+                        value=LoadTestState.active_scenario_test_name,
                         placeholder="Checkout smoke",
-                        on_change=LoadTestState.set_test_name,  # type: ignore[reportArgumentType]
+                        on_change=LoadTestState.set_active_scenario_test_name,  # type: ignore[reportArgumentType]
+                        is_disabled=~LoadTestState.active_is_main,
+                        color=rx.cond(
+                            LoadTestState.active_is_main,
+                            rx.color("gray", 12),
+                            rx.color("gray", 8),
+                        ),
                     ),
+                    rx.text(
+                        rx.cond(
+                            LoadTestState.active_is_main,
+                            "Human-readable label for the run entry.",
+                            "(Only applies to main scenario)",
+                        ),
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    spacing="2",
+                    align="start",
+                    width="100%",
                 ),
                 columns="1",
                 spacing="4",
                 width="100%",
             ),
-            rx.grid(
-                top_field(
-                    "Project *",
-                    "Select the project for this test (required).",
-                    rx.select(
-                        LoadTestState.projects_list,
-                        value=LoadTestState.selected_project_iid,
-                        on_change=LoadTestState.on_select_project,  # type: ignore[reportArgumentType]
-                        placeholder="Choose project",
-                    ),
-                ),
-                rx.cond(
-                    LoadTestState.selected_project_iid != "",
+            # Project / service shown only on Main scenario
+            rx.cond(
+                LoadTestState.active_is_main,
+                rx.grid(
                     top_field(
-                        "Service *",
-                        "Select the service for this test (required).",
+                        "Project *",
+                        "Select the project for this test (required).",
                         rx.select(
-                            LoadTestState.services_list,
-                            value=LoadTestState.selected_service_iid,
-                            on_change=LoadTestState.on_select_service,  # type: ignore[reportArgumentType]
-                            placeholder="Choose service",
+                            LoadTestState.projects_list,
+                            value=LoadTestState.selected_project_iid,
+                            on_change=LoadTestState.on_select_project,  # type: ignore[reportArgumentType]
+                            placeholder="Choose project",
                         ),
                     ),
-                    rx.box(),
+                    rx.cond(
+                        LoadTestState.selected_project_iid != "",
+                        top_field(
+                            "Service *",
+                            "Select the service for this test (required).",
+                            rx.select(
+                                LoadTestState.services_list,
+                                value=LoadTestState.selected_service_iid,
+                                on_change=LoadTestState.on_select_service,  # type: ignore[reportArgumentType]
+                                placeholder="Choose service",
+                            ),
+                        ),
+                        rx.box(),
+                    ),
+                    columns="2",
+                    spacing="4",
+                    width="100%",
                 ),
-                columns="2",
-                spacing="4",
-                width="100%",
+                rx.box(),
             ),
+            spacing="5",
+            width="100%",
+        ),
+        width="100%",
+    )
+
+
+def global_load_config_card() -> rx.Component:
+    """Global load settings — shared across all scenarios."""
+    return rx.card(
+        rx.vstack(
+            rx.heading("Load Configuration", size="5"),
+            rx.divider(),
             rx.grid(
                 top_field(
                     "Load Profile",
-                    "Generic presets for common load shapes. Changing the shape "
-                    "fields below switches this to custom.",
+                    "Generic presets for common load shapes.",
                     rx.select(
                         LoadTestState.load_profile_options,
                         value=LoadTestState.load_profile,
@@ -232,7 +460,7 @@ def http_config_card() -> rx.Component:
                 ),
                 top_field(
                     "Load Mode",
-                    "How to apply load: Workers (concurrent) or RPS (rate-based).",
+                    "Workers (concurrent) or RPS (rate-based).",
                     rx.select(
                         ["workers", "rps"],
                         value=LoadTestState.load_mode,
@@ -240,16 +468,8 @@ def http_config_card() -> rx.Component:
                     ),
                 ),
                 top_field(
-                    rx.cond(
-                        LoadTestState.load_mode == "rps",
-                        "Target RPS",
-                        "Workers",
-                    ),
-                    rx.cond(
-                        LoadTestState.load_mode == "rps",
-                        "Target requests per second.",
-                        "Concurrent users or workers for the run.",
-                    ),
+                    rx.cond(LoadTestState.load_mode == "rps", "Target RPS", "Workers"),
+                    rx.cond(LoadTestState.load_mode == "rps", "Target requests per second.", "Concurrent workers for the run."),
                     rx.input(
                         value=LoadTestState.load_value,
                         type="number",
@@ -305,21 +525,21 @@ def routes_card() -> rx.Component:
                 ),
                 rx.spacer(),
                 rx.badge(
-                    LoadTestState.route_count_label,
+                    LoadTestState.active_scenario_route_count_label,
                     size="2",
                     color_scheme="gray",
                 ),
                 rx.button(
                     "Add Route",
                     size="2",
-                    on_click=LoadTestState.add_http_route,  # type: ignore[reportArgumentType]
+                    on_click=LoadTestState.add_active_http_route,  # type: ignore[reportArgumentType]
                 ),
                 width="100%",
                 align="center",
             ),
             rx.divider(),
             rx.vstack(
-                rx.foreach(LoadTestState.http_routes, route_row),
+                rx.foreach(LoadTestState.active_scenario_http_routes, route_row),
                 spacing="4",
                 width="100%",
             ),
@@ -358,8 +578,7 @@ def contract_and_payload_cards() -> rx.Component:
             rx.vstack(
                 rx.heading("Planned Payload", size="5"),
                 rx.text(
-                    "This is the payload the frontend will send to the future "
-                    "create-run endpoint.",
+                    "Full payload that will be sent to the create-run endpoint, including all scenarios.",
                     size="3",
                     color=rx.color("gray", 11),
                 ),
@@ -390,7 +609,6 @@ def contract_and_payload_cards() -> rx.Component:
 
 
 def warmup_settings_card() -> rx.Component:
-    """Card for warmup phase configuration."""
     return rx.card(
         rx.vstack(
             rx.hstack(
@@ -437,7 +655,7 @@ def warmup_settings_card() -> rx.Component:
                     LoadTestState.enable_warmup,
                     top_field(
                         "Warmup RPS (optional)",
-                        "Requests per second during warmup. Leave blank for auto (min 2 or 10% of main load).",
+                        "Requests per second during warmup. Leave blank for auto.",
                         rx.input(
                             value=LoadTestState.warmup_rps,
                             placeholder="auto",
@@ -460,7 +678,6 @@ def warmup_settings_card() -> rx.Component:
 
 
 def run_type_card() -> rx.Component:
-    """Card for selecting run type (single or scheduled)."""
     return rx.card(
         rx.vstack(
             rx.hstack(
@@ -493,7 +710,7 @@ def run_type_card() -> rx.Component:
                     LoadTestState.run_type == "scheduled",
                     top_field(
                         "Cron Expression",
-                        "Standard cron syntax (5 fields: minute hour day month weekday). See https://docs.gitlab.com/topics/cron/",
+                        "Standard cron syntax (5 fields). See https://docs.gitlab.com/topics/cron/",
                         rx.input(
                             value=LoadTestState.cron_expression,
                             placeholder="0 0 * * * (daily at midnight)",
@@ -582,8 +799,13 @@ def submission_card() -> rx.Component:
 
 def http_tab() -> rx.Component:
     return rx.vstack(
-        http_config_card(),
+        # ── Scenario tab bar ──────────────────────────────────────────────────
+        scenarios_tab_bar(),
+        # ── Per-scenario config (URL + Routes) ────────────────────────────────
+        scenario_config_card(),
         routes_card(),
+        # ── Global settings ───────────────────────────────────────────────────
+        global_load_config_card(),
         contract_and_payload_cards(),
         warmup_settings_card(),
         run_type_card(),

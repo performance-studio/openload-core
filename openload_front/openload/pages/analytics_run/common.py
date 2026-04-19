@@ -624,13 +624,41 @@ def run_analytics_loaded_view() -> rx.Component:
                 rx.vstack(
                     rx.heading("Planned Payload", size="5"),
                     rx.text(
-                        "Original request configuration sent to the load runner",
+                        "Full configuration stored by the backend when this run was created "
+                        "(includes name, target URL, load shape, routes, and SLA criteria). "
+                        "Scenario variable extraction/injection will appear here after the backend Phase 2 update.",
                         size="2",
                         color=rx.color("gray", 11),
                     ),
-                    rx.code_block(
-                        RunAnalyticsState.planned_payload_json,
-                        language="json",
+                    rx.cond(
+                        RunAnalyticsState.planned_payload_json != "",
+                        rx.box(
+                            rx.code_block(
+                                RunAnalyticsState.planned_payload_json,
+                                language="json",
+                                font_size="11px",
+                                width="100%",
+                                word_break="break-word",
+                                white_space="pre-wrap",
+                                overflow_wrap="break-word",
+                            ),
+                            width="100%",
+                            height="400px",
+                            overflow_y="auto",
+                            overflow_x="hidden",
+                            border=f"1px solid {rx.color('gray', 4)}",
+                            border_radius="0.75rem",
+                            padding="0.75rem",
+                            bg=rx.color("gray", 2),
+                        ),
+                        rx.box(
+                            rx.text(
+                                "No payload stored for this run.",
+                                size="2",
+                                color=rx.color("gray", 10),
+                            ),
+                            padding="1rem",
+                        ),
                     ),
                     spacing="4",
                     width="100%",

@@ -10,7 +10,6 @@ from .analytics import analytics
 from .analytics_run import run_analytics  # imports from package/module
 from .scheduled_runs import scheduled_runs, scheduled_run_detail, edit_scheduled_run
 from .compare import compare
-from .sequences import sequences_list, sequences_detail
 
 
 __all__ = [
@@ -28,6 +27,4 @@ __all__ = [
     "scheduled_run_detail",
     "edit_scheduled_run",
     "compare",
-    "sequences_list",
-    "sequences_detail",
 ]

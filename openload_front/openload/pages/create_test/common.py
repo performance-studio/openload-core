@@ -27,7 +27,7 @@ def route_item_change(
     item_index: int,
     field: str,
 ):
-    return lambda value: LoadTestState.update_http_route_item(  # type: ignore[reportCallIssue]
+    return lambda value: LoadTestState.update_active_route_item(  # type: ignore[reportCallIssue]
         route_index,
         collection,
         item_index,
@@ -44,8 +44,6 @@ def key_value_editor(
     items: Any,
 ) -> rx.Component:
     def item_row(item: Any, item_index: int) -> rx.Component:
-        # Multi-value items (imported): show compact badge with collapsible dropdown
-        # Single-value items: show editable input
         return rx.vstack(
             rx.hstack(
                 rx.input(
@@ -56,7 +54,6 @@ def key_value_editor(
                 ),
                 rx.cond(
                     item.strategy != "single",
-                    # Multi-value: compact display with badge
                     rx.hstack(
                         rx.badge(
                             rx.vstack(
@@ -70,7 +67,6 @@ def key_value_editor(
                         align="center",
                         flex="2",
                     ),
-                    # Single-value: editable input
                     rx.input(
                         value=item.value,
                         placeholder="value",
@@ -83,7 +79,7 @@ def key_value_editor(
                     size="2",
                     variant="soft",
                     color_scheme="red",
-                    on_click=LoadTestState.remove_http_route_item(  # type: ignore[reportCallIssue]
+                    on_click=LoadTestState.remove_active_route_item(  # type: ignore[reportCallIssue]
                         route_index, collection, item_index
                     ),
                 ),
@@ -91,7 +87,6 @@ def key_value_editor(
                 align="center",
                 spacing="2",
             ),
-            # Expandable list of values (only shown for multi-value items)
             rx.cond(
                 item.strategy != "single",
                 rx.box(
@@ -143,7 +138,7 @@ def key_value_editor(
                     "Add",
                     size="2",
                     variant="soft",
-                    on_click=LoadTestState.add_http_route_item(route_index, collection),  # type: ignore[reportCallIssue]
+                    on_click=LoadTestState.add_active_route_item(route_index, collection),  # type: ignore[reportCallIssue]
                 ),
                 spacing="2",
             ),
@@ -172,44 +167,39 @@ def key_value_editor(
 
 
 def body_payload_editor(route_index: int, body_payload: Any) -> rx.Component:
-    """Editor for body payload with content-type selector."""
-
     def body_field_item_row(item: Any, item_index: int) -> rx.Component:
         return rx.hstack(
             rx.input(
                 value=item.key,
                 placeholder="key",
-                on_change=lambda val: LoadTestState.update_body_field(route_index, item_index, "key", val),  # type: ignore[reportCallIssue]
+                on_change=lambda val: LoadTestState.update_active_body_field(route_index, item_index, "key", val),  # type: ignore[reportCallIssue]
             ),
             rx.input(
                 value=item.value,
                 placeholder="value",
-                on_change=lambda val: LoadTestState.update_body_field(route_index, item_index, "value", val),  # type: ignore[reportCallIssue]
+                on_change=lambda val: LoadTestState.update_active_body_field(route_index, item_index, "value", val),  # type: ignore[reportCallIssue]
             ),
             rx.icon_button(
                 rx.icon("trash-2"),
                 size="2",
                 variant="soft",
                 color_scheme="red",
-                on_click=LoadTestState.remove_body_field(route_index, item_index),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.remove_active_body_field(route_index, item_index),  # type: ignore[reportCallIssue]
             ),
             width="100%",
             align="center",
         )
 
     return rx.vstack(
-        # Content-Type Selector
         top_field(
             "Body Content-Type",
             "Select the format for the request body.",
             rx.select(
                 BODY_CONTENT_TYPE_OPTIONS,
                 value=body_payload.content_type,
-                on_change=lambda val: LoadTestState.set_body_content_type(route_index, val),  # type: ignore[reportCallIssue]
+                on_change=lambda val: LoadTestState.set_active_body_content_type(route_index, val),  # type: ignore[reportCallIssue]
             ),
         ),
-
-        # Text-based payloads (json, text, raw)
         rx.cond(
             (body_payload.content_type == "json") | (body_payload.content_type == "text") | (body_payload.content_type == "raw"),
             rx.vstack(
@@ -219,7 +209,7 @@ def body_payload_editor(route_index: int, body_payload: Any) -> rx.Component:
                     rx.text_area(
                         value=body_payload.text_body,
                         min_height="180px",
-                        on_change=lambda val: LoadTestState.set_body_text(route_index, val),  # type: ignore[reportCallIssue]
+                        on_change=lambda val: LoadTestState.set_active_body_text(route_index, val),  # type: ignore[reportCallIssue]
                         placeholder="Your content here...",
                     ),
                 ),
@@ -227,8 +217,6 @@ def body_payload_editor(route_index: int, body_payload: Any) -> rx.Component:
                 width="100%",
             ),
         ),
-
-        # Form-data and URL-encoded payloads
         rx.cond(
             (body_payload.content_type == "form-data") | (body_payload.content_type == "urlencoded"),
             rx.vstack(
@@ -256,7 +244,7 @@ def body_payload_editor(route_index: int, body_payload: Any) -> rx.Component:
                             "Add Field",
                             size="2",
                             variant="soft",
-                            on_click=LoadTestState.add_body_field(route_index),  # type: ignore[reportCallIssue]
+                            on_click=LoadTestState.add_active_body_field(route_index),  # type: ignore[reportCallIssue]
                         ),
                         spacing="2",
                     ),
@@ -282,7 +270,6 @@ def body_payload_editor(route_index: int, body_payload: Any) -> rx.Component:
                 width="100%",
             ),
         ),
-
         spacing="4",
         width="100%",
     )
@@ -293,8 +280,6 @@ def import_dialog(route_index: int) -> rx.Component:
     return rx.dialog(
         rx.vstack(
             rx.heading("Import from Text", size="4"),
-
-            # Row 1: Target collection + Mode (same line)
             rx.grid(
                 rx.vstack(
                     rx.text("Target Field", size="2", weight="bold", color=rx.color("gray", 11)),
@@ -337,10 +322,7 @@ def import_dialog(route_index: int) -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-
             rx.divider(),
-
-            # Single mode fields: Key Name + Strategy
             rx.cond(
                 LoadTestState.import_mode == "single",
                 rx.grid(
@@ -370,8 +352,6 @@ def import_dialog(route_index: int) -> rx.Component:
                 ),
                 rx.box(),
             ),
-
-            # Text area — hint and placeholder change by mode
             rx.vstack(
                 rx.text("Values", size="3", weight="bold"),
                 rx.text(
@@ -396,7 +376,6 @@ def import_dialog(route_index: int) -> rx.Component:
                 spacing="2",
                 width="100%",
             ),
-
             rx.hstack(
                 rx.button(
                     "Cancel",

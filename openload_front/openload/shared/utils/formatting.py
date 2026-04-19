@@ -12,13 +12,27 @@ def format_date(date_str: str) -> str:
         return date_str
 
 
+def _truncate_long_values(obj: object, max_len: int = 100) -> object:
+    """Recursively truncate string values longer than max_len to prevent layout issues."""
+    if isinstance(obj, str):
+        if len(obj) > max_len:
+            return obj[:80] + "... [truncated]"
+        return obj
+    elif isinstance(obj, dict):
+        return {k: _truncate_long_values(v, max_len) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [_truncate_long_values(item, max_len) for item in obj]
+    return obj
+
+
 def format_json(json_str: str | None) -> str:
-    """Format JSON string with indentation for display."""
+    """Format JSON string with indentation for display, truncating very long values."""
     if not json_str:
         return ""
     try:
         import json
         parsed = json.loads(json_str)
-        return json.dumps(parsed, indent=2)
+        truncated = _truncate_long_values(parsed, max_len=100)
+        return json.dumps(truncated, indent=2)
     except Exception:
         return json_str or ""

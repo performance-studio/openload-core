@@ -3,6 +3,7 @@ package sequence
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 
 	"github.com/PaesslerAG/jsonpath"
 )
@@ -18,8 +19,7 @@ type Extractor struct {
 func (e *Extractor) Extract(statusCode int, headers map[string][]string, body []byte) (string, error) {
 	switch e.Source {
 	case "status":
-		// Extract status code as string
-		return string(rune(statusCode)), nil
+		return strconv.Itoa(statusCode), nil
 
 	case "header":
 		// Extract from response header using regex
@@ -63,7 +63,7 @@ func stringify(v interface{}) string {
 	case string:
 		return val
 	case float64:
-		return string(rune(int(val)))
+		return strconv.FormatFloat(val, 'f', -1, 64)
 	case bool:
 		if val {
 			return "true"

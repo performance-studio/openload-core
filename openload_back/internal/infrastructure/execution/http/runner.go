@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"golang.org/x/time/rate"
 
 	domexec "openload-backend/internal/domain/execution"
+	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
 const defaultRunnerRequestTimeout = 10 * time.Second
@@ -367,6 +369,19 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 	var metricsLock sync.Mutex
 	metricsStarted := false
 
+	// Separate pre/post scenarios sorted by Order
+	var preScenarios, postScenarios []domexec.Scenario
+	for _, s := range plan.Scenarios {
+		switch s.Role {
+		case domexec.RolePre:
+			preScenarios = append(preScenarios, s)
+		case domexec.RolePost:
+			postScenarios = append(postScenarios, s)
+		}
+	}
+	sort.Slice(preScenarios, func(i, j int) bool { return preScenarios[i].Order < preScenarios[j].Order })
+	sort.Slice(postScenarios, func(i, j int) bool { return postScenarios[i].Order < postScenarios[j].Order })
+
 	for workerIndex := 0; workerIndex < numWorkers; workerIndex++ {
 		workersGroup.Add(1)
 		go func(index int) {
@@ -387,11 +402,32 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 			activeUsers.Add(1)
 			defer activeUsers.Add(-1)
 
+			// Each VU maintains its own variable scope (map) across all iterations.
+			// Variables extracted in pre-scenarios persist across iterations until overwritten.
+			// This enables stateful test flows like: create resource → extract ID → use in main → cleanup in post.
+			vars := make(map[string]string)
+
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				default:
+				}
+
+				// Run pre scenario routes: extract variables, track failures.
+				// If any pre-route fails, the entire iteration is marked failed (preSuccess=false).
+				// This failure cascades to the main request metric: if pre fails, main is marked failed even if main route succeeds.
+				preSuccess := true
+				for _, scenario := range preScenarios {
+					targetURL := scenario.TargetURL
+					if targetURL == "" {
+						targetURL = plan.TargetURL
+					}
+					for _, preRoute := range scenario.Routes {
+						if !executeSetupRoute(ctx, defaultClient, httpOneClient, targetURL, preRoute, vars) {
+							preSuccess = false
+						}
+					}
 				}
 
 				// For RPS mode, wait for rate limiter token
@@ -412,10 +448,28 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 					client,
 					plan.TargetURL,
 					route,
+					vars,
 				)
 				if !recorded {
 					continue
 				}
+
+				// Run post scenario routes: apply injections, track failures
+				postSuccess := true
+				for _, scenario := range postScenarios {
+					targetURL := scenario.TargetURL
+					if targetURL == "" {
+						targetURL = plan.TargetURL
+					}
+					for _, postRoute := range scenario.Routes {
+						if !executeSetupRoute(ctx, defaultClient, httpOneClient, targetURL, postRoute, vars) {
+							postSuccess = false
+						}
+					}
+				}
+
+				// Mark request as failed if any pre/post route failed, or if main route failed
+				finalSuccess := success && preSuccess && postSuccess
 
 				// Check if warmup phase has ended
 				now := time.Now()
@@ -433,7 +487,7 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 					accumulator.record(
 						route,
 						responseTimeMS,
-						success,
+						finalSuccess,
 						statusCode,
 						contentLength,
 						int(activeUsers.Load()),
@@ -447,12 +501,120 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 	return accumulator.finalize(), nil
 }
 
+// executeSetupRoute executes a single pre/post scenario route without recording metrics.
+// It applies injections from vars, then runs extractors against the response, mutating vars.
+// Returns true if the route succeeded, false otherwise.
+func executeSetupRoute(ctx context.Context, defaultClient, httpOneClient *http.Client, targetURL string, route domexec.RouteDefinition, vars map[string]string) bool {
+	route = applyInjections(route, vars)
+
+	requestURL, err := buildRouteURL(targetURL, route)
+	if err != nil {
+		return false
+	}
+
+	bodyBytes, err := buildRequestBody(route)
+	if err != nil {
+		return false
+	}
+
+	req, err := http.NewRequestWithContext(ctx, route.Method, requestURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return false
+	}
+
+	for key, value := range route.Headers {
+		req.Header.Set(key, fmt.Sprint(value))
+	}
+	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	client := defaultClient
+	if route.HTTPVersion != nil && *route.HTTPVersion == "1.1" {
+		client = httpOneClient
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+
+	success := resp.StatusCode == route.SLA.ExpectedStatusCode
+
+	if len(route.Extractors) > 0 {
+		body, _ := io.ReadAll(resp.Body)
+		for _, ext := range route.Extractors {
+			seqExt := seqpkg.Extractor{Source: ext.Source, Rule: ext.Rule, VarName: ext.VarName}
+			val, err := seqExt.Extract(resp.StatusCode, resp.Header, body)
+			if err != nil {
+				// Extraction error (parse failure, etc.)
+				continue
+			}
+			if val == "" {
+				// Extraction succeeded but matched nothing (rule didn't find a value)
+				continue
+			}
+			vars[ext.VarName] = val
+		}
+	}
+
+	return success
+}
+
+// applyInjections returns a copy of route with variable values substituted into path, query, headers, and body.
+// Note: Similar injection logic exists in sequence/injector.go for step-level injection.
+// Future refactoring: Consolidate to a shared utility in domain/execution/ to avoid duplication.
+func applyInjections(route domexec.RouteDefinition, vars map[string]string) domexec.RouteDefinition {
+	if len(route.Injections) == 0 || len(vars) == 0 {
+		return route
+	}
+
+	for _, inj := range route.Injections {
+		value, ok := vars[inj.VarName]
+		if !ok {
+			continue
+		}
+		switch inj.Into {
+		case domexec.InjectionIntoPath:
+			route.Path = strings.ReplaceAll(route.Path, "{"+inj.Key+"}", value)
+		case domexec.InjectionIntoQuery:
+			// Query param injection: add or override query parameter.
+			// Note: This is a newer addition; ensure tested with edge cases (special chars, existing params, etc.)
+			newQueryParams := make(map[string]any, len(route.QueryParams)+1)
+			for k, v := range route.QueryParams {
+				newQueryParams[k] = v
+			}
+			newQueryParams[inj.Key] = value
+			route.QueryParams = newQueryParams
+		case domexec.InjectionIntoHeader:
+			newHeaders := make(map[string]any, len(route.Headers)+1)
+			for k, v := range route.Headers {
+				newHeaders[k] = v
+			}
+			newHeaders[inj.Key] = value
+			route.Headers = newHeaders
+		case domexec.InjectionIntoBody:
+			newBody := make(map[string]any, len(route.BodyPayload)+1)
+			for k, v := range route.BodyPayload {
+				newBody[k] = v
+			}
+			newBody[inj.Key] = value
+			route.BodyPayload = newBody
+		}
+	}
+	return route
+}
+
 func executeRouteRequest(
 	ctx context.Context,
 	client *http.Client,
 	targetURL string,
 	route domexec.RouteDefinition,
+	vars map[string]string,
 ) (bool, float64, bool, int, int) {
+	route = applyInjections(route, vars)
+
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {
 		return true, 0, false, 0, 0

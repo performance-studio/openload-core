@@ -413,23 +413,57 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	return u.repo.UpdateRun(run)
 }
 
+func buildRouteDefinition(r RouteDefinitionRequest) domexec.RouteDefinition {
+	extractors := make([]domexec.Extractor, len(r.Extractors))
+	for i, e := range r.Extractors {
+		extractors[i] = domexec.Extractor{Source: e.Source, Rule: e.Rule, VarName: e.VarName}
+	}
+	injections := make([]domexec.Injection, len(r.Injections))
+	for i, inj := range r.Injections {
+		injections[i] = domexec.Injection{Into: inj.Into, Key: inj.Key, VarName: inj.VarName}
+	}
+	return domexec.RouteDefinition{
+		Method:      r.Method,
+		Path:        r.Path,
+		Scheme:      r.Scheme,
+		HTTPVersion: r.HTTPVersion,
+		Headers:     r.Headers,
+		QueryParams: r.QueryParams,
+		PathParams:  r.PathParams,
+		BodyPayload: r.BodyPayload,
+		Weight:      r.Weight,
+		SLA: domexec.RouteSLA{
+			ExpectedStatusCode: r.SuccessCriteria.ExpectedStatusCode,
+			P99LatencyMS:       r.SuccessCriteria.P99LatencyMS,
+		},
+		Extractors: extractors,
+		Injections: injections,
+	}
+}
+
 func (u *Usecase) buildExecutionPlan(req CreateRunRequest) domexec.Plan {
 	routes := make([]domexec.RouteDefinition, len(req.Routes))
 	for i, r := range req.Routes {
-		routes[i] = domexec.RouteDefinition{
-			Method:      r.Method,
-			Path:        r.Path,
-			Scheme:      r.Scheme,
-			HTTPVersion: r.HTTPVersion,
-			Headers:     r.Headers,
-			QueryParams: r.QueryParams,
-			PathParams:  r.PathParams,
-			BodyPayload: r.BodyPayload,
-			Weight:      r.Weight,
-			SLA: domexec.RouteSLA{
-				ExpectedStatusCode: r.SuccessCriteria.ExpectedStatusCode,
-				P99LatencyMS:       r.SuccessCriteria.P99LatencyMS,
-			},
+		routes[i] = buildRouteDefinition(r)
+	}
+
+	scenarios := make([]domexec.Scenario, len(req.Scenarios))
+	for i, s := range req.Scenarios {
+		// Validate scenario role
+		role := strings.TrimSpace(s.Role)
+		if role != domexec.RolePre && role != domexec.RolePost {
+			continue // Skip invalid roles (only pre/post are valid)
+		}
+		scenarioRoutes := make([]domexec.RouteDefinition, len(s.Routes))
+		for j, r := range s.Routes {
+			scenarioRoutes[j] = buildRouteDefinition(r)
+		}
+		scenarios[i] = domexec.Scenario{
+			Role:      role,
+			Label:     s.Label,
+			Order:     s.Order,
+			TargetURL: strings.TrimSpace(s.TargetURL),
+			Routes:    scenarioRoutes,
 		}
 	}
 
@@ -442,6 +476,7 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) domexec.Plan {
 		RampUpSeconds:     req.LoadShape.RampUpSeconds,
 		DurationSeconds:   req.LoadShape.DurationSeconds,
 		Routes:            routes,
+		Scenarios:         scenarios,
 		WarmupDurationSec: req.LoadShape.WarmupDurationSec,
 		WarmupRPS:         req.LoadShape.WarmupRPS,
 	}

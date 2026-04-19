@@ -15,6 +15,28 @@ const (
 	LoadModeRPS     = "rps"
 )
 
+// Scenario role constants
+const (
+	RolePre  = "pre"
+	RolePost = "post"
+	RoleMain = "main"
+)
+
+// Extractor source constants
+const (
+	ExtractorSourceBody   = "body"
+	ExtractorSourceHeader = "header"
+	ExtractorSourceStatus = "status"
+)
+
+// Injection target constants
+const (
+	InjectionIntoPath   = "path"
+	InjectionIntoQuery  = "query"
+	InjectionIntoHeader = "header"
+	InjectionIntoBody   = "body"
+)
+
 // Plan is the protocol-agnostic description of a load test to execute.
 type Plan struct {
 	Kind              string
@@ -25,8 +47,9 @@ type Plan struct {
 	RampUpSeconds     int
 	DurationSeconds   int
 	Routes            []RouteDefinition
-	WarmupDurationSec int // Duration of warmup phase in seconds (0 = no warmup)
-	WarmupRPS         int // Requests per second during warmup (0 = auto: min 2 or 10% of LoadValue)
+	Scenarios         []Scenario // pre/post scenarios; main routes live in Routes
+	WarmupDurationSec int        // Duration of warmup phase in seconds (0 = no warmup)
+	WarmupRPS         int        // Requests per second during warmup (0 = auto: min 2 or 10% of LoadValue)
 }
 
 type RouteDefinition struct {
@@ -40,9 +63,31 @@ type RouteDefinition struct {
 	BodyPayload map[string]any
 	Weight      int
 	SLA         RouteSLA
+	Extractors  []Extractor
+	Injections  []Injection
 }
 
 type RouteSLA struct {
 	ExpectedStatusCode int
 	P99LatencyMS       int
+}
+
+type Extractor struct {
+	Source  string // "body" | "header" | "status"
+	Rule    string // JSONPath expression or regex pattern
+	VarName string // variable name to store extracted value
+}
+
+type Injection struct {
+	Into    string // "path" | "query" | "header" | "body"
+	Key     string // path placeholder name, query param name, header name, or body field key
+	VarName string // variable name to read value from
+}
+
+type Scenario struct {
+	Role      string // "pre" | "post"
+	Label     string
+	Order     int
+	TargetURL string // overrides plan.TargetURL when non-empty
+	Routes    []RouteDefinition
 }

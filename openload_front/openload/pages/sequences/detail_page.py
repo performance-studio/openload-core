@@ -99,8 +99,6 @@ def sequences_detail() -> rx.Component:
             width="100%",
             spacing="4",
             padding="4",
-            on_mount=lambda: SequencesState.on_mount_detail(
-                rx.router.page.path.split("/")[-1]
-            ),
+            on_mount=SequencesState.on_mount_detail,
         ),
     )

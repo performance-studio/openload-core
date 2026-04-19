@@ -99,10 +99,11 @@ class SequencesState(rx.State):
         finally:
             self.is_loading = False
 
-    def on_mount_detail(self, sequence_id: str) -> None:
+    def on_mount_detail(self) -> None:
         self.is_loading = True
         try:
             from .api import SequenceAPIClient
+            sequence_id = self.router.page.params.get("sequence_id", "")
             seq = SequenceAPIClient.get_sequence(sequence_id)
             self.current_sequence = SequenceData(**seq)
             self.seq_edit_name = self.current_sequence.name
