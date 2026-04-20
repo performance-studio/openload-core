@@ -144,6 +144,17 @@ func (h *AnalyticsHandler) BatchGetRuns(c fiber.Ctx) error {
 	return c.JSON(result)
 }
 
+func (h *AnalyticsHandler) ExpandRunRanges(c fiber.Ctx) error {
+	var req struct {
+		Ranges string `json:"ranges"`
+	}
+	if err := c.Bind().Body(&req); err != nil || req.Ranges == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"detail": "ranges required"})
+	}
+	runIDs := h.usecase.ExpandRunRanges(req.Ranges)
+	return c.JSON(fiber.Map{"run_ids": runIDs})
+}
+
 func (h *AnalyticsHandler) CancelRun(c fiber.Ctx) error {
 	runID := c.Params("run_id")
 

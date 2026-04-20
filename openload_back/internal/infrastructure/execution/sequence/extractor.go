@@ -2,6 +2,7 @@ package sequence
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strconv"
 
@@ -13,6 +14,25 @@ type Extractor struct {
 	Source  string // "body" | "header" | "status"
 	Rule    string // JSONPath or regex pattern
 	VarName string // Variable name to store result
+	// Cached compiled regex (if Rule is a regex)
+	compiledRegex *regexp.Regexp
+}
+
+// ValidateRule validates the extractor rule (must be valid regex or JSONPath).
+// Call this at config time to catch errors early and prevent ReDoS at runtime.
+func (e *Extractor) ValidateRule() error {
+	if len(e.Rule) > 10000 {
+		return fmt.Errorf("rule too long (max 10000 chars, got %d)", len(e.Rule))
+	}
+	// Attempt to compile as regex to catch syntax errors early
+	if e.Source == "header" || e.Source == "body" {
+		compiled, err := regexp.Compile(e.Rule)
+		if err != nil {
+			return fmt.Errorf("invalid regex rule: %w", err)
+		}
+		e.compiledRegex = compiled
+	}
+	return nil
 }
 
 // Extract extracts a value from response data based on the extractor rule.
@@ -23,10 +43,13 @@ func (e *Extractor) Extract(statusCode int, headers map[string][]string, body []
 
 	case "header":
 		// Extract from response header using regex
+		if e.compiledRegex == nil {
+			return "", fmt.Errorf("regex not validated: call ValidateRule first")
+		}
 		for _, values := range headers {
 			if values != nil && len(values) > 0 {
 				for _, val := range values {
-					matches := regexp.MustCompile(e.Rule).FindStringSubmatch(val)
+					matches := e.compiledRegex.FindStringSubmatch(val)
 					if len(matches) > 1 {
 						return matches[1], nil
 					}
@@ -47,7 +70,10 @@ func (e *Extractor) Extract(statusCode int, headers map[string][]string, body []
 		}
 
 		// Fall back to regex
-		matches := regexp.MustCompile(e.Rule).FindStringSubmatch(string(body))
+		if e.compiledRegex == nil {
+			return "", fmt.Errorf("regex not validated: call ValidateRule first")
+		}
+		matches := e.compiledRegex.FindStringSubmatch(string(body))
 		if len(matches) > 1 {
 			return matches[1], nil
 		}

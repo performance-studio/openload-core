@@ -53,18 +53,25 @@ type Plan struct {
 }
 
 type RouteDefinition struct {
-	Method      string
-	Path        string
-	Scheme      *string
-	HTTPVersion *string
-	Headers     map[string]any
-	QueryParams map[string]any
-	PathParams  map[string]any
-	BodyPayload map[string]any
-	Weight      int
-	SLA         RouteSLA
-	Extractors  []Extractor
-	Injections  []Injection
+	Method       string
+	Path         string
+	Scheme       *string
+	HTTPVersion  *string
+	Headers      map[string]any
+	QueryParams  map[string]any
+	PathParams   map[string]any
+	BodyPayload  map[string]any
+	BodyTemplate string      // Raw body text with $varname placeholders; used when BodyParams is non-empty
+	BodyParams   []BodyParam // Per-VU round-robin substitution values
+	Weight       int
+	SLA          RouteSLA
+	Extractors   []Extractor
+	Injections   []Injection
+}
+
+type BodyParam struct {
+	Name   string
+	Values []string
 }
 
 type RouteSLA struct {

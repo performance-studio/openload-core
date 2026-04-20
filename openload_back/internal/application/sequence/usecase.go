@@ -108,8 +108,11 @@ func (uc *UseCase) ListSequences(ctx context.Context, req *ListSequencesRequest)
 	// Resolve project/service IIDs to IDs
 	if req.ProjectIID != "" {
 		proj, err := uc.projectRepo.GetProject(req.ProjectIID)
-		if err != nil || proj == nil {
-			return []SequenceResponse{}, nil // No results if project not found
+		if err != nil {
+			return nil, err
+		}
+		if proj == nil {
+			return nil, fmt.Errorf("project not found: %s", req.ProjectIID)
 		}
 		filter.ProjectID = &proj.ID
 
@@ -123,7 +126,7 @@ func (uc *UseCase) ListSequences(ctx context.Context, req *ListSequencesRequest)
 				}
 			}
 			if !found {
-				return []SequenceResponse{}, nil // No results if service not found
+				return nil, fmt.Errorf("service not found: %s/%s", req.ProjectIID, req.ServiceIID)
 			}
 		}
 	}

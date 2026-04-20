@@ -324,7 +324,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-            body_payload_editor(index, route.body_payload),
+            body_payload_editor(index, route.body_payload, route.body_params),
             extract_inject_editor(index, route),
             import_dialog(index),
             spacing="4",

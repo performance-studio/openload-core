@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -150,6 +151,41 @@ type RunWithStats struct {
 }
 
 // GetRunsBatch fetches summary + stats for multiple run IDs in 2 bulk queries.
+var runRangePattern = regexp.MustCompile(`^(run_\w+)-(run_\w+)$`)
+
+// ExpandRunRanges parses a compact runs string (e.g. "run_A-run_B,run_C") and returns all matching run IDs.
+// Range segments ("run_A-run_B") expand to all run IDs in [fromID, toID] sorted by run_id.
+func (u *Usecase) ExpandRunRanges(rangesStr string) []string {
+	seen := make(map[string]struct{})
+	var result []string
+
+	for _, segment := range strings.Split(rangesStr, ",") {
+		segment = strings.TrimSpace(segment)
+		if segment == "" {
+			continue
+		}
+		if m := runRangePattern.FindStringSubmatch(segment); m != nil {
+			fromID, toID := m[1], m[2]
+			ids, err := u.repo.ListRunIDsInRange(fromID, toID)
+			if err != nil {
+				continue
+			}
+			for _, id := range ids {
+				if _, ok := seen[id]; !ok {
+					seen[id] = struct{}{}
+					result = append(result, id)
+				}
+			}
+		} else {
+			if _, ok := seen[segment]; !ok {
+				seen[segment] = struct{}{}
+				result = append(result, segment)
+			}
+		}
+	}
+	return result
+}
+
 func (u *Usecase) GetRunsBatch(runIDs []string) map[string]*RunWithStats {
 	if len(runIDs) == 0 {
 		return map[string]*RunWithStats{}
@@ -422,16 +458,22 @@ func buildRouteDefinition(r RouteDefinitionRequest) domexec.RouteDefinition {
 	for i, inj := range r.Injections {
 		injections[i] = domexec.Injection{Into: inj.Into, Key: inj.Key, VarName: inj.VarName}
 	}
+	bodyParams := make([]domexec.BodyParam, len(r.BodyParams))
+	for i, bp := range r.BodyParams {
+		bodyParams[i] = domexec.BodyParam{Name: bp.Name, Values: bp.Values}
+	}
 	return domexec.RouteDefinition{
-		Method:      r.Method,
-		Path:        r.Path,
-		Scheme:      r.Scheme,
-		HTTPVersion: r.HTTPVersion,
-		Headers:     r.Headers,
-		QueryParams: r.QueryParams,
-		PathParams:  r.PathParams,
-		BodyPayload: r.BodyPayload,
-		Weight:      r.Weight,
+		Method:       r.Method,
+		Path:         r.Path,
+		Scheme:       r.Scheme,
+		HTTPVersion:  r.HTTPVersion,
+		Headers:      r.Headers,
+		QueryParams:  r.QueryParams,
+		PathParams:   r.PathParams,
+		BodyPayload:  r.BodyPayload,
+		BodyTemplate: r.BodyTemplate,
+		BodyParams:   bodyParams,
+		Weight:       r.Weight,
 		SLA: domexec.RouteSLA{
 			ExpectedStatusCode: r.SuccessCriteria.ExpectedStatusCode,
 			P99LatencyMS:       r.SuccessCriteria.P99LatencyMS,
@@ -447,8 +489,8 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) domexec.Plan {
 		routes[i] = buildRouteDefinition(r)
 	}
 
-	scenarios := make([]domexec.Scenario, len(req.Scenarios))
-	for i, s := range req.Scenarios {
+	scenarios := []domexec.Scenario{}
+	for _, s := range req.Scenarios {
 		// Validate scenario role
 		role := strings.TrimSpace(s.Role)
 		if role != domexec.RolePre && role != domexec.RolePost {
@@ -458,13 +500,13 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) domexec.Plan {
 		for j, r := range s.Routes {
 			scenarioRoutes[j] = buildRouteDefinition(r)
 		}
-		scenarios[i] = domexec.Scenario{
+		scenarios = append(scenarios, domexec.Scenario{
 			Role:      role,
 			Label:     s.Label,
 			Order:     s.Order,
 			TargetURL: strings.TrimSpace(s.TargetURL),
 			Routes:    scenarioRoutes,
-		}
+		})
 	}
 
 	return domexec.Plan{

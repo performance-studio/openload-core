@@ -34,10 +34,17 @@ type RouteDefinitionRequest struct {
 	QueryParams     map[string]any              `json:"query_params,omitempty"`
 	PathParams      map[string]any              `json:"path_params,omitempty"`
 	BodyPayload     map[string]any              `json:"body_payload,omitempty"`
+	BodyTemplate    string                      `json:"body_template,omitempty"`
+	BodyParams      []BodyParamRequest          `json:"body_params,omitempty"`
 	Weight          int                         `json:"weight"`
 	SuccessCriteria RouteSuccessCriteriaRequest `json:"success_criteria"`
 	Extractors      []ExtractorRequest          `json:"extractors,omitempty"`
 	Injections      []InjectionRequest          `json:"injections,omitempty"`
+}
+
+type BodyParamRequest struct {
+	Name   string   `json:"name"`
+	Values []string `json:"values"`
 }
 
 type RouteSuccessCriteriaRequest struct {

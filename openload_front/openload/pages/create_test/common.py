@@ -166,7 +166,25 @@ def key_value_editor(
     )
 
 
-def body_payload_editor(route_index: int, body_payload: Any) -> rx.Component:
+def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = None) -> rx.Component:
+    def body_param_chip(param: Any, idx: int) -> rx.Component:
+        return rx.hstack(
+            rx.badge(
+                "$" + param.name + " = [" + param.values_str + "]",
+                color_scheme="violet",
+                size="1",
+            ),
+            rx.icon_button(
+                rx.icon("x", size=10),
+                size="1",
+                variant="ghost",
+                color_scheme="red",
+                on_click=LoadTestState.remove_active_body_param(route_index, idx),  # type: ignore[reportCallIssue]
+            ),
+            spacing="1",
+            align="center",
+        )
+
     def body_field_item_row(item: Any, item_index: int) -> rx.Component:
         return rx.hstack(
             rx.input(
@@ -205,12 +223,51 @@ def body_payload_editor(route_index: int, body_payload: Any) -> rx.Component:
             rx.vstack(
                 top_field(
                     f"{body_payload.content_type.to_string().upper()} Body",
-                    f"Paste your {body_payload.content_type.to_string()} content here.",
+                    f"Paste your {body_payload.content_type.to_string()} content here. Use $varname as placeholder — numbers/booleans are auto-detected, strings are auto-quoted.",
                     rx.text_area(
                         value=body_payload.text_body,
                         min_height="180px",
                         on_change=lambda val: LoadTestState.set_active_body_text(route_index, val),  # type: ignore[reportCallIssue]
-                        placeholder="Your content here...",
+                        placeholder='{"id": $id, "status": $status}',
+                    ),
+                ),
+                rx.cond(
+                    body_params.length() > 0,
+                    rx.vstack(
+                        rx.hstack(
+                            rx.text("Body Params", size="2", weight="bold", color=rx.color("violet", 11)),
+                            rx.spacer(),
+                            rx.button(
+                                rx.icon("plus", size=13),
+                                "Add / Edit",
+                                size="1",
+                                variant="soft",
+                                color_scheme="violet",
+                                on_click=LoadTestState.open_import_dialog(route_index, "body_params"),  # type: ignore[reportCallIssue]
+                            ),
+                            width="100%",
+                            align="center",
+                        ),
+                        rx.hstack(
+                            rx.foreach(body_params, body_param_chip),
+                            wrap="wrap",
+                            spacing="2",
+                        ),
+                        spacing="2",
+                        width="100%",
+                    ),
+                    rx.hstack(
+                        rx.text("No body params.", size="2", color=rx.color("gray", 10)),
+                        rx.button(
+                            rx.icon("plus", size=13),
+                            "Add Body Params",
+                            size="1",
+                            variant="soft",
+                            color_scheme="violet",
+                            on_click=LoadTestState.open_import_dialog(route_index, "body_params"),  # type: ignore[reportCallIssue]
+                        ),
+                        spacing="3",
+                        align="center",
                     ),
                 ),
                 spacing="3",
@@ -302,6 +359,13 @@ def import_dialog(route_index: int) -> rx.Component:
                             variant=rx.cond(LoadTestState.import_collection == "headers", "solid", "soft"),
                             on_click=LoadTestState.set_import_collection("headers"),  # type: ignore[reportCallIssue]
                         ),
+                        rx.button(
+                            "Body Params",
+                            size="2",
+                            variant=rx.cond(LoadTestState.import_collection == "body_params", "solid", "soft"),
+                            color_scheme=rx.cond(LoadTestState.import_collection == "body_params", "violet", "gray"),
+                            on_click=LoadTestState.set_import_collection("body_params"),  # type: ignore[reportCallIssue]
+                        ),
                         spacing="2",
                         wrap="wrap",
                     ),
@@ -356,9 +420,17 @@ def import_dialog(route_index: int) -> rx.Component:
                 rx.text("Values", size="3", weight="bold"),
                 rx.text(
                     rx.cond(
-                        LoadTestState.import_mode == "multi",
-                        "One param per line: {key}=value  (type auto-detected)",
-                        "One value per line — rotated per request. Type is auto-detected.",
+                        LoadTestState.import_collection == "body_params",
+                        rx.cond(
+                            LoadTestState.import_mode == "multi",
+                            "One param per line: varname=val1,val2,val3  (numbers/booleans auto-detected, strings auto-quoted)",
+                            "One value per line — cycled round-robin per VU iteration. Use $varname in the JSON body template.",
+                        ),
+                        rx.cond(
+                            LoadTestState.import_mode == "multi",
+                            "One param per line: {key}=value  (type auto-detected)",
+                            "One value per line — rotated per request. Type is auto-detected.",
+                        ),
                     ),
                     size="2",
                     color=rx.color("gray", 11),
@@ -367,9 +439,17 @@ def import_dialog(route_index: int) -> rx.Component:
                     value=LoadTestState.import_text,
                     min_height="180px",
                     placeholder=rx.cond(
-                        LoadTestState.import_mode == "multi",
-                        "{id}=1\n{item}=book",
-                        "1\n2\n3",
+                        LoadTestState.import_collection == "body_params",
+                        rx.cond(
+                            LoadTestState.import_mode == "multi",
+                            "id=1,2,3,4,5\nstatus=old,new",
+                            "1\n2\n3\n4\n5",
+                        ),
+                        rx.cond(
+                            LoadTestState.import_mode == "multi",
+                            "{id}=1\n{item}=book",
+                            "1\n2\n3",
+                        ),
                     ),
                     on_change=LoadTestState.set_import_text,  # type: ignore[reportArgumentType]
                 ),

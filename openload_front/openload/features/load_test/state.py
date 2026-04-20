@@ -82,6 +82,11 @@ class InjectionConfig(BaseModel):
     var_name: str = ""      # which variable to inject
 
 
+class BodyParamConfig(BaseModel):
+    name: str = ""          # variable name, used as $name in body template
+    values_str: str = ""    # comma-separated list of values to cycle through
+
+
 class HTTPRouteConfig(BaseModel):
     method: str = "GET"
     path: str = "/"
@@ -91,6 +96,7 @@ class HTTPRouteConfig(BaseModel):
     query_params: list[KeyValueItem] = Field(default_factory=list)
     path_params: list[KeyValueItem] = Field(default_factory=list)
     body_payload: BodyPayloadConfig = Field(default_factory=BodyPayloadConfig)
+    body_params: list[BodyParamConfig] = Field(default_factory=list)
     weight: str = "100"
     expected_status_code: str = "200"
     p99_latency_ms: str = "199"
@@ -552,6 +558,24 @@ class LoadTestState(rx.State):
         setattr(routes[route_index].injections[idx], field, value)
         self._set_active_routes(routes)
 
+    # ── Active-scenario body params ────────────────────────────────────────────
+
+    def add_active_body_param(self, route_index: int) -> None:
+        routes = self._get_active_routes()
+        routes[route_index].body_params.append(BodyParamConfig())
+        self._set_active_routes(routes)
+
+    def remove_active_body_param(self, route_index: int, idx: int) -> None:
+        routes = self._get_active_routes()
+        if 0 <= idx < len(routes[route_index].body_params):
+            routes[route_index].body_params.pop(idx)
+        self._set_active_routes(routes)
+
+    def update_active_body_param(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = self._get_active_routes()
+        setattr(routes[route_index].body_params[idx], field, value)
+        self._set_active_routes(routes)
+
     # ── Import dialog ──────────────────────────────────────────────────────────
 
     def open_import_dialog(self, route_index: int, collection: str) -> None:
@@ -608,39 +632,69 @@ class LoadTestState(rx.State):
                 return
             routes = deepcopy(target_sc.http_routes)
 
-        if self.import_collection == "body_fields":
-            items = routes[self.import_route_index].body_payload.fields
+        if self.import_collection == "body_params":
+            body_params = routes[self.import_route_index].body_params
+            if self.import_mode == "multi":
+                for line in self.import_text.splitlines():
+                    line = line.strip()
+                    if not line or "=" not in line:
+                        continue
+                    name, _, vals = line.partition("=")
+                    name = name.strip()
+                    if not name:
+                        continue
+                    existing_idx = next((i for i, p in enumerate(body_params) if p.name == name), None)
+                    param = BodyParamConfig(name=name, values_str=vals.strip())
+                    if existing_idx is not None:
+                        body_params[existing_idx] = param
+                    else:
+                        body_params.append(param)
+            else:
+                if not self.import_key.strip():
+                    return
+                lines = [l.strip() for l in self.import_text.splitlines() if l.strip()]
+                if not lines:
+                    return
+                name = self.import_key.strip()
+                param = BodyParamConfig(name=name, values_str=", ".join(lines))
+                existing_idx = next((i for i, p in enumerate(body_params) if p.name == name), None)
+                if existing_idx is not None:
+                    body_params[existing_idx] = param
+                else:
+                    body_params.append(param)
         else:
-            items = getattr(routes[self.import_route_index], self.import_collection, [])
-
-        if self.import_mode == "multi":
-            for line in self.import_text.splitlines():
-                line = line.strip()
-                if not line or "=" not in line:
-                    continue
-                key, _, val = line.partition("=")
-                key = key.strip()
-                val = val.strip()
-                if not key:
-                    continue
-                new_item = KeyValueItem(key=key, value=val, values=[val], strategy="single")
-                existing_idx = next((i for i, item in enumerate(items) if item.key == key), None)
+            if self.import_collection == "body_fields":
+                items = routes[self.import_route_index].body_payload.fields
+            else:
+                items = getattr(routes[self.import_route_index], self.import_collection, [])
+            if self.import_mode == "multi":
+                for line in self.import_text.splitlines():
+                    line = line.strip()
+                    if not line or "=" not in line:
+                        continue
+                    key, _, val = line.partition("=")
+                    key = key.strip()
+                    val = val.strip()
+                    if not key:
+                        continue
+                    new_item = KeyValueItem(key=key, value=val, values=[val], strategy="single")
+                    existing_idx = next((i for i, item in enumerate(items) if item.key == key), None)
+                    if existing_idx is not None:
+                        items[existing_idx] = new_item
+                    else:
+                        items.append(new_item)
+            else:
+                if not self.import_key.strip():
+                    return
+                lines = [l.strip() for l in self.import_text.splitlines() if l.strip()]
+                if not lines:
+                    return
+                new_item = KeyValueItem(key=self.import_key, value=lines[0], values=lines, strategy=self.import_strategy)
+                existing_idx = next((i for i, item in enumerate(items) if item.key == self.import_key), None)
                 if existing_idx is not None:
                     items[existing_idx] = new_item
                 else:
                     items.append(new_item)
-        else:
-            if not self.import_key.strip():
-                return
-            lines = [l.strip() for l in self.import_text.splitlines() if l.strip()]
-            if not lines:
-                return
-            new_item = KeyValueItem(key=self.import_key, value=lines[0], values=lines, strategy=self.import_strategy)
-            existing_idx = next((i for i, item in enumerate(items) if item.key == self.import_key), None)
-            if existing_idx is not None:
-                items[existing_idx] = new_item
-            else:
-                items.append(new_item)
 
         if self.import_scenario_id == "main":
             self.http_routes = routes
@@ -748,13 +802,19 @@ class LoadTestState(rx.State):
                 "headers": self._items_to_dict(route.headers),
                 "query_params": self._items_to_dict(route.query_params),
                 "path_params": self._items_to_dict(route.path_params),
-                "body_payload": self._build_body_payload_for_request(route.body_payload),
+                "body_payload": self._build_body_payload_for_request(route.body_payload, route.body_params),
                 "weight": int(route.weight or "0"),
                 "success_criteria": {
                     "expected_status_code": int(route.expected_status_code or "0"),
                     "p99_latency_ms": int(route.p99_latency_ms or "0"),
                 },
             }
+            if route.body_params:
+                rd["body_template"] = route.body_payload.text_body
+                rd["body_params"] = [
+                    {"name": p.name, "values": [v.strip() for v in p.values_str.split(",") if v.strip()]}
+                    for p in route.body_params if p.name
+                ]
             if route.extractors:
                 rd["extractors"] = [
                     {"source": e.source, "rule": e.rule, "var_name": e.var_name}
@@ -1009,6 +1069,18 @@ class LoadTestState(rx.State):
                 var_name=inj_config.get("var_name", ""),
             ))
 
+        # Load body params
+        body_template = route_config.get("body_template", "")
+        if body_template:
+            route.body_payload.text_body = body_template
+            route.body_payload.content_type = "json"
+        for bp_config in route_config.get("body_params", []):
+            values = bp_config.get("values", [])
+            route.body_params.append(BodyParamConfig(
+                name=bp_config.get("name", ""),
+                values_str=", ".join(values),
+            ))
+
         return route
 
     def _load_repeat_run(self, run_id: str) -> None:
@@ -1144,10 +1216,13 @@ class LoadTestState(rx.State):
                 payload[key] = item.values[0] if item.values else item.value
         return payload
 
-    def _build_body_payload_for_request(self, body_config: BodyPayloadConfig) -> dict:
+    def _build_body_payload_for_request(self, body_config: BodyPayloadConfig, body_params: list | None = None) -> dict:
         if body_config.content_type == "none":
             return {}
         if body_config.content_type in ("json", "text", "raw"):
+            # When body_params are set, backend handles template substitution — skip JSON parsing here
+            if body_params:
+                return {}
             # For JSON, parse text_body as JSON and return the object directly
             if body_config.content_type == "json" and body_config.text_body:
                 try:
