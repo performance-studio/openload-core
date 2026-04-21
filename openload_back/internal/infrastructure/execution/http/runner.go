@@ -566,49 +566,6 @@ func extractVars(route domexec.RouteDefinition, statusCode int, header http.Head
 	}
 }
 
-// applyInjections returns a copy of route with variable values substituted into path, query, headers, and body.
-// Note: Similar injection logic exists in sequence/injector.go for step-level injection.
-// Future refactoring: Consolidate to a shared utility in domain/execution/ to avoid duplication.
-func applyInjections(route domexec.RouteDefinition, vars map[string]string) domexec.RouteDefinition {
-	if len(route.Injections) == 0 || len(vars) == 0 {
-		return route
-	}
-
-	for _, inj := range route.Injections {
-		value, ok := vars[inj.VarName]
-		if !ok {
-			continue
-		}
-		switch inj.Into {
-		case domexec.InjectionIntoPath:
-			route.Path = strings.ReplaceAll(route.Path, "{"+inj.Key+"}", value)
-		case domexec.InjectionIntoQuery:
-			// Query param injection: add or override query parameter.
-			// Note: This is a newer addition; ensure tested with edge cases (special chars, existing params, etc.)
-			newQueryParams := make(map[string]any, len(route.QueryParams)+1)
-			for k, v := range route.QueryParams {
-				newQueryParams[k] = v
-			}
-			newQueryParams[inj.Key] = value
-			route.QueryParams = newQueryParams
-		case domexec.InjectionIntoHeader:
-			newHeaders := make(map[string]any, len(route.Headers)+1)
-			for k, v := range route.Headers {
-				newHeaders[k] = v
-			}
-			newHeaders[inj.Key] = value
-			route.Headers = newHeaders
-		case domexec.InjectionIntoBody:
-			newBody := make(map[string]any, len(route.BodyPayload)+1)
-			for k, v := range route.BodyPayload {
-				newBody[k] = v
-			}
-			newBody[inj.Key] = value
-			route.BodyPayload = newBody
-		}
-	}
-	return route
-}
 
 func executeRouteRequest(
 	ctx context.Context,
@@ -618,7 +575,7 @@ func executeRouteRequest(
 	vars map[string]string,
 	iterationCount int,
 ) (bool, float64, bool, int, int) {
-	route = applyInjections(route, vars)
+	route = domexec.ApplyInjections(route, vars)
 	route = applyBodyParams(route, iterationCount)
 
 	requestURL, err := buildRouteURL(targetURL, route)

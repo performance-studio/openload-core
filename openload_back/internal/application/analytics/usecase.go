@@ -14,6 +14,7 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
 type Usecase struct {
@@ -296,7 +297,10 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 	}
 
 	// Convert DTO to domain execution plan
-	plan := u.buildExecutionPlan(request)
+	plan, err := u.buildExecutionPlan(request)
+	if err != nil {
+		return nil, err
+	}
 
 	// Look up runner for protocol
 	runner, ok := u.runners.Get(plan.Kind)
@@ -449,9 +453,14 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	return u.repo.UpdateRun(run)
 }
 
-func buildRouteDefinition(r RouteDefinitionRequest) domexec.RouteDefinition {
+func buildRouteDefinition(r RouteDefinitionRequest) (domexec.RouteDefinition, error) {
 	extractors := make([]domexec.Extractor, len(r.Extractors))
 	for i, e := range r.Extractors {
+		// Validate extractor rule at config time (fail fast, prevent ReDoS at runtime)
+		seqExt := seqpkg.Extractor{Source: e.Source, Rule: e.Rule, VarName: e.VarName}
+		if err := seqExt.ValidateRule(); err != nil {
+			return domexec.RouteDefinition{}, fmt.Errorf("invalid extractor %q: %w", e.VarName, err)
+		}
 		extractors[i] = domexec.Extractor{Source: e.Source, Rule: e.Rule, VarName: e.VarName}
 	}
 	injections := make([]domexec.Injection, len(r.Injections))
@@ -483,10 +492,14 @@ func buildRouteDefinition(r RouteDefinitionRequest) domexec.RouteDefinition {
 	}
 }
 
-func (u *Usecase) buildExecutionPlan(req CreateRunRequest) domexec.Plan {
+func (u *Usecase) buildExecutionPlan(req CreateRunRequest) (domexec.Plan, error) {
 	routes := make([]domexec.RouteDefinition, len(req.Routes))
 	for i, r := range req.Routes {
-		routes[i] = buildRouteDefinition(r)
+		route, err := buildRouteDefinition(r)
+		if err != nil {
+			return domexec.Plan{}, err
+		}
+		routes[i] = route
 	}
 
 	scenarios := []domexec.Scenario{}
@@ -498,7 +511,11 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) domexec.Plan {
 		}
 		scenarioRoutes := make([]domexec.RouteDefinition, len(s.Routes))
 		for j, r := range s.Routes {
-			scenarioRoutes[j] = buildRouteDefinition(r)
+			route, err := buildRouteDefinition(r)
+			if err != nil {
+				return domexec.Plan{}, err
+			}
+			scenarioRoutes[j] = route
 		}
 		scenarios = append(scenarios, domexec.Scenario{
 			Role:      role,
@@ -521,7 +538,7 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) domexec.Plan {
 		Scenarios:         scenarios,
 		WarmupDurationSec: req.LoadShape.WarmupDurationSec,
 		WarmupRPS:         req.LoadShape.WarmupRPS,
-	}
+	}, nil
 }
 
 func buildRunID() string {
