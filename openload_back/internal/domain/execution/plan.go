@@ -53,20 +53,22 @@ type Plan struct {
 }
 
 type RouteDefinition struct {
-	Method       string
-	Path         string
-	Scheme       *string
-	HTTPVersion  *string
-	Headers      map[string]any
-	QueryParams  map[string]any
-	PathParams   map[string]any
-	BodyPayload  map[string]any
-	BodyTemplate string      // Raw body text with $varname placeholders; used when BodyParams is non-empty
-	BodyParams   []BodyParam // Per-VU round-robin substitution values
-	Weight       int
-	SLA          RouteSLA
-	Extractors   []Extractor
-	Injections   []Injection
+	Method            string
+	Path              string
+	Scheme            *string
+	HTTPVersion       *string
+	Headers           map[string]any
+	QueryParams       map[string]any
+	PathParams        map[string]any
+	BodyPayload       map[string]any
+	BodyTemplate      string      // Raw body text with $varname placeholders; used when BodyParams is non-empty
+	BodyParams        []BodyParam // Per-VU round-robin substitution values
+	Weight            int
+	SLA               RouteSLA
+	Extractors        []Extractor
+	Injections        []Injection
+	MessageIntervalMS int // WebSocket: delay between message iterations (ms); 0 = no delay
+	ReadTimeoutMS     int // WebSocket: timeout waiting for server response (ms); 0 = 5000
 }
 
 type BodyParam struct {

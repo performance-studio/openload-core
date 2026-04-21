@@ -508,7 +508,7 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 // It applies injections from vars, then runs extractors against the response, mutating vars.
 // Returns true if the route succeeded, false otherwise.
 func executeSetupRoute(ctx context.Context, defaultClient, httpOneClient *http.Client, targetURL string, route domexec.RouteDefinition, vars map[string]string) bool {
-	route = applyInjections(route, vars)
+	route = domexec.ApplyInjections(route, vars)
 
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {

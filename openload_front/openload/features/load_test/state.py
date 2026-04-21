@@ -104,14 +104,26 @@ class HTTPRouteConfig(BaseModel):
     injections: list[InjectionConfig] = Field(default_factory=list)
 
 
+class WebSocketRouteConfig(BaseModel):
+    path: str = "/ws"
+    headers: list[KeyValueItem] = Field(default_factory=list)
+    message_payload: str = ""
+    message_interval_ms: str = "0"
+    read_timeout_ms: str = "5000"
+    extractors: list[ExtractorConfig] = Field(default_factory=list)
+    injections: list[InjectionConfig] = Field(default_factory=list)
+
+
 class ScenarioConfig(BaseModel):
     scenario_id: str = ""
     label: str = "Main"
     role: str = "main"   # "pre" | "main" | "post"
     order: int = 0
+    kind: str = "http"   # "http" | "websocket"
     target_url: str = ""
     test_name: str = ""
     http_routes: list[HTTPRouteConfig] = Field(default_factory=lambda: [HTTPRouteConfig()])
+    ws_routes: list[WebSocketRouteConfig] = Field(default_factory=list)
 
 
 def default_kv_item() -> KeyValueItem:
@@ -120,6 +132,10 @@ def default_kv_item() -> KeyValueItem:
 
 def default_route() -> HTTPRouteConfig:
     return HTTPRouteConfig()
+
+
+def default_ws_route() -> WebSocketRouteConfig:
+    return WebSocketRouteConfig()
 
 
 class LoadTestState(rx.State):
@@ -132,6 +148,7 @@ class LoadTestState(rx.State):
     ramp_up_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["ramp_up_seconds"]
     duration_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["duration_seconds"]
     http_routes: list[HTTPRouteConfig] = [default_route()]
+    ws_routes: list[WebSocketRouteConfig] = [default_ws_route()]
     grpc_service: str = ""
     grpc_method: str = ""
     grpc_notes: str = ""
@@ -321,6 +338,74 @@ class LoadTestState(rx.State):
         routes = deepcopy(self.http_routes)
         setattr(routes[route_index].body_payload.fields[field_index], field_name, value)
         self.http_routes = routes
+
+    # ── WebSocket route management ─────────────────────────────────────────────
+
+    def add_ws_route(self) -> None:
+        routes = deepcopy(self.ws_routes)
+        routes.append(WebSocketRouteConfig())
+        self.ws_routes = routes
+
+    def remove_ws_route(self, index: int) -> None:
+        routes = deepcopy(self.ws_routes)
+        if len(routes) == 1:
+            routes[0] = WebSocketRouteConfig()
+        else:
+            routes.pop(index)
+        self.ws_routes = routes
+
+    def update_ws_route(self, index: int, field: str, value: str) -> None:
+        routes = deepcopy(self.ws_routes)
+        setattr(routes[index], field, value)
+        self.ws_routes = routes
+
+    def add_ws_header(self, route_index: int) -> None:
+        routes = deepcopy(self.ws_routes)
+        routes[route_index].headers.append(default_kv_item())
+        self.ws_routes = routes
+
+    def remove_ws_header(self, route_index: int, header_index: int) -> None:
+        routes = deepcopy(self.ws_routes)
+        if 0 <= header_index < len(routes[route_index].headers):
+            routes[route_index].headers.pop(header_index)
+        self.ws_routes = routes
+
+    def update_ws_header(self, route_index: int, header_index: int, field: str, value: str) -> None:
+        routes = deepcopy(self.ws_routes)
+        setattr(routes[route_index].headers[header_index], field, value)
+        self.ws_routes = routes
+
+    def add_ws_extractor(self, route_index: int) -> None:
+        routes = deepcopy(self.ws_routes)
+        routes[route_index].extractors.append(ExtractorConfig())
+        self.ws_routes = routes
+
+    def remove_ws_extractor(self, route_index: int, extractor_index: int) -> None:
+        routes = deepcopy(self.ws_routes)
+        if 0 <= extractor_index < len(routes[route_index].extractors):
+            routes[route_index].extractors.pop(extractor_index)
+        self.ws_routes = routes
+
+    def update_ws_extractor(self, route_index: int, extractor_index: int, field: str, value: str) -> None:
+        routes = deepcopy(self.ws_routes)
+        setattr(routes[route_index].extractors[extractor_index], field, value)
+        self.ws_routes = routes
+
+    def add_ws_injection(self, route_index: int) -> None:
+        routes = deepcopy(self.ws_routes)
+        routes[route_index].injections.append(InjectionConfig())
+        self.ws_routes = routes
+
+    def remove_ws_injection(self, route_index: int, injection_index: int) -> None:
+        routes = deepcopy(self.ws_routes)
+        if 0 <= injection_index < len(routes[route_index].injections):
+            routes[route_index].injections.pop(injection_index)
+        self.ws_routes = routes
+
+    def update_ws_injection(self, route_index: int, injection_index: int, field: str, value: str) -> None:
+        routes = deepcopy(self.ws_routes)
+        setattr(routes[route_index].injections[injection_index], field, value)
+        self.ws_routes = routes
 
     # ── Scenario management ────────────────────────────────────────────────────
 
@@ -886,6 +971,96 @@ class LoadTestState(rx.State):
     def http_payload_preview(self) -> str:
         return json.dumps(self.http_payload, indent=2, ensure_ascii=True)
 
+    def _build_ws_route_dicts(self, routes: list[WebSocketRouteConfig]) -> list[dict]:
+        result = []
+        for route in routes:
+            rd: dict = {
+                "method": "WS",
+                "path": route.path,
+                "headers": self._items_to_dict(route.headers),
+                "body_payload": {"content_type": "text", "text_body": route.message_payload},
+                "message_interval_ms": int(route.message_interval_ms or "0"),
+                "read_timeout_ms": int(route.read_timeout_ms or "5000"),
+            }
+            if route.extractors:
+                rd["extractors"] = [
+                    {"source": e.source, "rule": e.rule, "var_name": e.var_name}
+                    for e in route.extractors if e.var_name and e.rule
+                ]
+            if route.injections:
+                rd["injections"] = [
+                    {"into": inj.into, "key": inj.key, "var_name": inj.var_name}
+                    for inj in route.injections if inj.var_name and inj.key
+                ]
+            result.append(rd)
+        return result
+
+    @rx.var
+    def ws_payload(self) -> dict:
+        main_routes = self._build_ws_route_dicts(self.ws_routes)
+
+        scenario_list = []
+        for sc in sorted([s for s in self.scenarios if s.role == "pre"], key=lambda s: s.order):
+            if sc.kind == "websocket":
+                routes = self._build_ws_route_dicts(sc.ws_routes)
+            else:
+                routes = self._build_route_dicts(sc.http_routes)
+            scenario_list.append({
+                "role": "pre",
+                "label": sc.label,
+                "order": sc.order,
+                "target_url": sc.target_url,
+                "routes": routes,
+            })
+        scenario_list.append({
+            "role": "main",
+            "label": "Main",
+            "order": 0,
+            "target_url": self.target_url,
+            "routes": main_routes,
+        })
+        for sc in sorted([s for s in self.scenarios if s.role == "post"], key=lambda s: s.order):
+            if sc.kind == "websocket":
+                routes = self._build_ws_route_dicts(sc.ws_routes)
+            else:
+                routes = self._build_route_dicts(sc.http_routes)
+            scenario_list.append({
+                "role": "post",
+                "label": sc.label,
+                "order": sc.order,
+                "target_url": sc.target_url,
+                "routes": routes,
+            })
+
+        load_shape = {
+            "load_value": int(self.load_value or "0") if self.load_value else None,
+            "ramp_up_seconds": int(self.ramp_up_seconds or "0") if self.ramp_up_seconds else None,
+            "duration_seconds": int(self.duration_seconds or "0") if self.duration_seconds else None,
+        }
+        if self.enable_warmup:
+            load_shape["warmup_duration_seconds"] = (
+                int(self.warmup_duration_seconds or "0") if self.warmup_duration_seconds else 0
+            )
+            if self.warmup_rps:
+                load_shape["warmup_rps"] = int(self.warmup_rps or "0")
+
+        return {
+            "name": self.test_name or "Untitled load test",
+            "kind": "websocket",
+            "target_url": self.target_url,
+            "load_profile": self.load_profile,
+            "load_mode": self.load_mode,
+            "load_shape": load_shape,
+            "routes": main_routes,
+            "scenarios": scenario_list,
+            "project_iid": self.selected_project_iid,
+            "service_iid": self.selected_service_iid,
+        }
+
+    @rx.var
+    def ws_payload_preview(self) -> str:
+        return json.dumps(self.ws_payload, indent=2, ensure_ascii=True)
+
     def get_serialized_routes(self) -> list[dict]:
         return self._build_route_dicts(self.http_routes)
 
@@ -929,7 +1104,12 @@ class LoadTestState(rx.State):
                 self.is_submitting = False
                 return
 
-        payload = deepcopy(self.http_payload)
+        # Select payload based on active tab
+        if self.active_tab == "websocket":
+            payload = deepcopy(self.ws_payload)
+        else:
+            payload = deepcopy(self.http_payload)
+
         payload["run_type"] = self.run_type
         if self.run_type == "scheduled":
             payload["cron_expression"] = self.cron_expression

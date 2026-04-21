@@ -179,6 +179,15 @@ sequenceDiagram
 - **Active/Inactive control**: Enable/disable scheduled tests without deleting configuration
 - **Edit Scheduled Jobs**: Update run configurations, target URLs, load shapes, and routes without recreating scheduled tests
 
+### 🔀 Scenarios, Variable Extraction & Injection (Phase 2)
+
+- **Pre/post scenarios**: Setup (extract tokens, login) → Main routes → Cleanup operations
+- **Variable extraction**: JSONPath and regex-based extraction from response bodies/headers
+- **Variable injection**: Inject extracted variables into path params, query params, headers, and request body
+- **Per-VU isolation**: Each virtual user maintains its own variable scope across iterations
+- **Parameterized bodies**: Template syntax `$varname` for dynamic request bodies with auto-detected types (numbers/booleans unquoted, strings auto-quoted)
+- **Stateful workflows**: Support for multi-step flows that depend on extracted data (e.g., login → extract token → use token in operations → cleanup with token)
+
 ### 📄 Pagination & Filtering
 
 - **Server-side pagination** for analytics runs with dynamic filtering (search, status, project, service)
@@ -232,7 +241,8 @@ openload/
 │   │   │   ├── analytics/      # Analytics & runs
 │   │   │   ├── compare/        # Comparative analysis (side-by-side run comparison)
 │   │   │   ├── scheduled/      # Scheduled runs management
-│   │   │   └── load_test/      # Load testing (with protocol plugins)
+│   │   │   ├── sequences/      # Reusable workflow sequences (Phase 2)
+│   │   │   └── load_test/      # Load testing (with protocol plugins, scenarios, variable extraction/injection)
 │   │   └── pages/              # Thin routing layer
 │   └── requirements.txt        # Python dependencies
 │
@@ -276,6 +286,11 @@ openload/
 - ✅ **Batch Run Fetching**: Optimized API endpoint for comparing multiple runs in a single request (vs N×2 sequential requests)
 - ✅ **Database Performance**: Indexed queries on runs and request_stats tables; connection pooling (25 max connections, 10 idle)
 - ✅ **Cross-Page Run Selection**: Select and compare runs from analytics, scheduled runs, and service history pages with validation
+- ✅ **Phase 2: Test Scenarios & Variable Extraction/Injection**: Pre/post scenarios with JSONPath and regex-based data extraction, variable substitution in paths/headers/body
+- ✅ **Parameterized Request Bodies**: Template syntax with `$varname` and auto-detected types (integers unquoted, strings auto-quoted, booleans/null as literals)
+- ✅ **Per-VU Variable Isolation**: Each virtual user maintains isolated variable scope across iterations for stateful flows
+- ✅ **Sequence Management API**: CRUD operations for reusable workflow sequences with step-level control
+- ✅ **Regex & ReDoS Protection**: Validates extractor rules at test creation time (fail-fast); prevents pathological regex patterns
 
 ### 2026 Strategic Roadmap
 
@@ -293,14 +308,13 @@ openload/
   - Share: Results with non-technical teams, management, and external stakeholders
   - Use: Post-test reporting, compliance documentation, performance reviews
 
-#### 3: Test Orchestration
+#### 3: Test Orchestration (Phase 2 ✅ Completed)
 
-- **Test Sequences / Workflows**: Model complex dependent API flows (setup → measure → teardown)
-  - Backend: Ordered step execution, JSONPath/regex data extraction, variable substitution in URLs/headers/body
-  - Frontend: Sequence editor with tabs-to-reorder(add\remove) steps, step type toggles (setup/measure/teardown), extraction field UI
-  - Analytics: Per-step metrics (only "measure" steps count toward SLAs), sequence-level error tracking
-  - Examples: Auth flows (login → fetch user → call endpoint → logout), data prep (create resource → test → delete)
-  - Critical: Essential for real-world API testing; unlocks full test suite coverage
+- **✅ Test Scenarios & Variable Extraction**: Pre-scenario setup, main routes, post-scenario cleanup with JSONPath/regex-based data extraction
+- **✅ Variable Injection**: Substitute extracted variables into paths, query params, headers, and request bodies
+- **✅ Parameterized Bodies**: Template syntax `$varname` with automatic type detection (numbers, booleans, strings)
+- **✅ Per-VU Variable Isolation**: Each virtual user maintains independent variable scope for stateful flows
+- **Remaining for v2**: Sequence editor UI, per-step metrics (only "measure" steps count toward SLAs), sequence-level error tracking, execution step-by-step debugging
 
 #### 4: Intelligence & Automation
 

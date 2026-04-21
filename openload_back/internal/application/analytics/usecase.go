@@ -299,7 +299,7 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 	// Convert DTO to domain execution plan
 	plan, err := u.buildExecutionPlan(request)
 	if err != nil {
-		return nil, err
+		return
 	}
 
 	// Look up runner for protocol
@@ -489,7 +489,7 @@ func buildRouteDefinition(r RouteDefinitionRequest) (domexec.RouteDefinition, er
 		},
 		Extractors: extractors,
 		Injections: injections,
-	}
+	}, nil
 }
 
 func (u *Usecase) buildExecutionPlan(req CreateRunRequest) (domexec.Plan, error) {
