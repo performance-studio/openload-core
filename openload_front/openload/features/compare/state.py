@@ -1,6 +1,7 @@
 """Comparative analysis feature state."""
 
 import logging
+import re
 
 import reflex as rx
 
@@ -133,6 +134,7 @@ class CompareState(rx.State):
 
             row = {
                 "run_id": run_id,
+                "run_url": f"/analytics/run/?run_id={run_id}",
                 "index": i,
                 "is_baseline": is_baseline,
                 "name": run.get("name", ""),
@@ -297,13 +299,19 @@ class CompareState(rx.State):
     # --- Event handlers ---
 
     def on_mount(self) -> None:
-        """Load runs from URL params and fetch their data."""
+        """Load runs from URL params and fetch their data.
+
+        Supports compact range syntax: ?runs=run_A-run_B,run_C,run_D-run_E
+        Ranges are expanded via the backend before fetching data.
+        """
         try:
-            # Get run IDs from URL query parameters
             url = str(self.router.url)
             runs_param = parse_query_param(url, "runs")
             if runs_param:
-                self.run_order = [rid.strip() for rid in runs_param.split(',') if rid.strip()]
+                if re.search(r'run_\w+-run_\w+', runs_param):
+                    self.run_order = AnalyticsAPIClient.expand_run_ranges(runs_param)
+                else:
+                    self.run_order = [rid.strip() for rid in runs_param.split(',') if rid.strip()]
                 logger.debug(f"Loaded run_order from URL: {self.run_order}")
         except Exception as e:
             logger.debug(f"Failed to parse URL params: {e}", exc_info=True)
@@ -312,7 +320,6 @@ class CompareState(rx.State):
             logger.debug("No runs selected for comparison")
             return
 
-        # Fetch data for each run
         self._fetch_all_runs()
 
     def _apply_batch_result(self, batch: dict) -> None:

@@ -1,0 +1,114 @@
+"""Scenario tab bar: [ + Pre ] [ Pre 1 ← → × ] ... [ Main ] ... [ Post 1 ← → × ] [ + Post ]"""
+
+from typing import Any
+
+import reflex as rx
+
+from ...states import LoadTestState
+
+
+def _scenario_pill(scenario: Any, role: str) -> rx.Component:
+    """Single pre or post scenario tab pill with move arrows and delete."""
+    is_active = LoadTestState.active_scenario_id == scenario.scenario_id
+    return rx.hstack(
+        rx.icon_button(
+            rx.icon("chevron-left", size=12),
+            size="1",
+            variant="ghost",
+            on_click=LoadTestState.move_scenario_left(scenario.scenario_id),
+            color_scheme="gray",
+        ),
+        rx.button(
+            scenario.label,
+            size="2",
+            variant=rx.cond(is_active, "solid", "soft"),
+            color_scheme=rx.cond(
+                rx.cond(role == "pre", True, False),
+                "orange",
+                "blue",
+            ),
+            on_click=LoadTestState.set_active_scenario(scenario.scenario_id),
+            flex="1",
+        ),
+        rx.icon_button(
+            rx.icon("chevron-right", size=12),
+            size="1",
+            variant="ghost",
+            on_click=LoadTestState.move_scenario_right(scenario.scenario_id),
+            color_scheme="gray",
+        ),
+        rx.icon_button(
+            rx.icon("x", size=12),
+            size="1",
+            variant="ghost",
+            color_scheme="red",
+            on_click=LoadTestState.delete_scenario(scenario.scenario_id),
+        ),
+        align="center",
+        spacing="1",
+        padding_x="0.25rem",
+        padding_y="0.25rem",
+        border=rx.cond(
+            is_active,
+            f"1px solid {rx.color('gray', 7)}",
+            f"1px solid {rx.color('gray', 4)}",
+        ),
+        border_radius="0.5rem",
+        bg=rx.cond(is_active, rx.color("gray", 3), "transparent"),
+    )
+
+
+def _pre_pill(scenario: Any) -> rx.Component:
+    return _scenario_pill(scenario, "pre")
+
+
+def _post_pill(scenario: Any) -> rx.Component:
+    return _scenario_pill(scenario, "post")
+
+
+def scenarios_tab_bar() -> rx.Component:
+    """Full scenario tab bar rendered inside each protocol tab."""
+    main_active = LoadTestState.active_is_main
+    return rx.box(
+        rx.hstack(
+            # + Pre button
+            rx.button(
+                rx.icon("plus", size=14),
+                "Pre",
+                size="2",
+                variant="soft",
+                color_scheme="orange",
+                on_click=LoadTestState.add_pre_scenario,
+            ),
+            # Pre scenario pills
+            rx.foreach(LoadTestState.pre_scenarios, _pre_pill),
+            # Main tab (fixed, never deletable)
+            rx.button(
+                "Main",
+                size="2",
+                variant=rx.cond(main_active, "solid", "soft"),
+                color_scheme="green",
+                on_click=LoadTestState.set_active_scenario("main"),
+            ),
+            # Post scenario pills
+            rx.foreach(LoadTestState.post_scenarios, _post_pill),
+            # + Post button
+            rx.button(
+                rx.icon("plus", size=14),
+                "Post",
+                size="2",
+                variant="soft",
+                color_scheme="blue",
+                on_click=LoadTestState.add_post_scenario,
+            ),
+            align="center",
+            spacing="2",
+            wrap="wrap",
+            width="100%",
+            padding="0.75rem",
+            bg=rx.color("gray", 2),
+            border=f"1px solid {rx.color('gray', 4)}",
+            border_radius="0.75rem",
+        ),
+        width="100%",
+    )

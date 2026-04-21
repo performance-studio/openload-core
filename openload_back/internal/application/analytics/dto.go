@@ -10,6 +10,7 @@ type CreateRunRequest struct {
 	LoadMode    string                   `json:"load_mode"`
 	LoadShape   LoadShapeRequest         `json:"load_shape"`
 	Routes      []RouteDefinitionRequest `json:"routes"`
+	Scenarios   []ScenarioRequest        `json:"scenarios,omitempty"`
 	ProjectIID  string                   `json:"project_iid,omitempty"`
 	ServiceIID  string                   `json:"service_iid,omitempty"`
 	ProjectID   *uint                    `json:"-"`
@@ -33,11 +34,40 @@ type RouteDefinitionRequest struct {
 	QueryParams     map[string]any              `json:"query_params,omitempty"`
 	PathParams      map[string]any              `json:"path_params,omitempty"`
 	BodyPayload     map[string]any              `json:"body_payload,omitempty"`
+	BodyTemplate    string                      `json:"body_template,omitempty"`
+	BodyParams      []BodyParamRequest          `json:"body_params,omitempty"`
 	Weight          int                         `json:"weight"`
 	SuccessCriteria RouteSuccessCriteriaRequest `json:"success_criteria"`
+	Extractors      []ExtractorRequest          `json:"extractors,omitempty"`
+	Injections      []InjectionRequest          `json:"injections,omitempty"`
+}
+
+type BodyParamRequest struct {
+	Name   string   `json:"name"`
+	Values []string `json:"values"`
 }
 
 type RouteSuccessCriteriaRequest struct {
 	ExpectedStatusCode int `json:"expected_status_code"`
 	P99LatencyMS       int `json:"p99_latency_ms"`
+}
+
+type ExtractorRequest struct {
+	Source  string `json:"source"`
+	Rule    string `json:"rule"`
+	VarName string `json:"var_name"`
+}
+
+type InjectionRequest struct {
+	Into    string `json:"into"`
+	Key     string `json:"key"`
+	VarName string `json:"var_name"`
+}
+
+type ScenarioRequest struct {
+	Role      string                   `json:"role"`
+	Label     string                   `json:"label"`
+	Order     int                      `json:"order"`
+	TargetURL string                   `json:"target_url"`
+	Routes    []RouteDefinitionRequest `json:"routes"`
 }

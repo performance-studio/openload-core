@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"golang.org/x/time/rate"
 
 	domexec "openload-backend/internal/domain/execution"
+	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
 const defaultRunnerRequestTimeout = 10 * time.Second
@@ -367,6 +369,19 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 	var metricsLock sync.Mutex
 	metricsStarted := false
 
+	// Separate pre/post scenarios sorted by Order
+	var preScenarios, postScenarios []domexec.Scenario
+	for _, s := range plan.Scenarios {
+		switch s.Role {
+		case domexec.RolePre:
+			preScenarios = append(preScenarios, s)
+		case domexec.RolePost:
+			postScenarios = append(postScenarios, s)
+		}
+	}
+	sort.Slice(preScenarios, func(i, j int) bool { return preScenarios[i].Order < preScenarios[j].Order })
+	sort.Slice(postScenarios, func(i, j int) bool { return postScenarios[i].Order < postScenarios[j].Order })
+
 	for workerIndex := 0; workerIndex < numWorkers; workerIndex++ {
 		workersGroup.Add(1)
 		go func(index int) {
@@ -387,11 +402,33 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 			activeUsers.Add(1)
 			defer activeUsers.Add(-1)
 
+			// Each VU maintains its own variable scope (map) across all iterations.
+			// Variables extracted in pre-scenarios persist across iterations until overwritten.
+			// This enables stateful test flows like: create resource → extract ID → use in main → cleanup in post.
+			vars := make(map[string]string)
+			iterationCount := 0
+
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				default:
+				}
+
+				// Run pre scenario routes: extract variables, track failures.
+				// If any pre-route fails, the entire iteration is marked failed (preSuccess=false).
+				// This failure cascades to the main request metric: if pre fails, main is marked failed even if main route succeeds.
+				preSuccess := true
+				for _, scenario := range preScenarios {
+					targetURL := scenario.TargetURL
+					if targetURL == "" {
+						targetURL = plan.TargetURL
+					}
+					for _, preRoute := range scenario.Routes {
+						if !executeSetupRoute(ctx, defaultClient, httpOneClient, targetURL, preRoute, vars) {
+							preSuccess = false
+						}
+					}
 				}
 
 				// For RPS mode, wait for rate limiter token
@@ -412,10 +449,30 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 					client,
 					plan.TargetURL,
 					route,
+					vars,
+					iterationCount,
 				)
 				if !recorded {
 					continue
 				}
+				iterationCount++
+
+				// Run post scenario routes: apply injections, track failures
+				postSuccess := true
+				for _, scenario := range postScenarios {
+					targetURL := scenario.TargetURL
+					if targetURL == "" {
+						targetURL = plan.TargetURL
+					}
+					for _, postRoute := range scenario.Routes {
+						if !executeSetupRoute(ctx, defaultClient, httpOneClient, targetURL, postRoute, vars) {
+							postSuccess = false
+						}
+					}
+				}
+
+				// Mark request as failed if any pre/post route failed, or if main route failed
+				finalSuccess := success && preSuccess && postSuccess
 
 				// Check if warmup phase has ended
 				now := time.Now()
@@ -433,7 +490,7 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 					accumulator.record(
 						route,
 						responseTimeMS,
-						success,
+						finalSuccess,
 						statusCode,
 						contentLength,
 						int(activeUsers.Load()),
@@ -447,12 +504,80 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 	return accumulator.finalize(), nil
 }
 
+// executeSetupRoute executes a single pre/post scenario route without recording metrics.
+// It applies injections from vars, then runs extractors against the response, mutating vars.
+// Returns true if the route succeeded, false otherwise.
+func executeSetupRoute(ctx context.Context, defaultClient, httpOneClient *http.Client, targetURL string, route domexec.RouteDefinition, vars map[string]string) bool {
+	route = applyInjections(route, vars)
+
+	requestURL, err := buildRouteURL(targetURL, route)
+	if err != nil {
+		return false
+	}
+
+	bodyBytes, err := buildRequestBody(route)
+	if err != nil {
+		return false
+	}
+
+	req, err := http.NewRequestWithContext(ctx, route.Method, requestURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return false
+	}
+
+	for key, value := range route.Headers {
+		req.Header.Set(key, fmt.Sprint(value))
+	}
+	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	client := defaultClient
+	if route.HTTPVersion != nil && *route.HTTPVersion == "1.1" {
+		client = httpOneClient
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+
+	success := resp.StatusCode == route.SLA.ExpectedStatusCode
+
+	if len(route.Extractors) > 0 {
+		body, _ := io.ReadAll(resp.Body)
+		extractVars(route, resp.StatusCode, resp.Header, body, vars)
+	}
+
+	return success
+}
+
+// extractVars runs all route extractors against the response, writing non-empty results into vars.
+// Extraction errors are silently skipped; configure extractors with valid rules at test creation time.
+func extractVars(route domexec.RouteDefinition, statusCode int, header http.Header, body []byte, vars map[string]string) {
+	for _, ext := range route.Extractors {
+		seqExt := seqpkg.Extractor{Source: ext.Source, Rule: ext.Rule, VarName: ext.VarName}
+		val, err := seqExt.Extract(statusCode, header, body)
+		if err != nil || val == "" {
+			continue
+		}
+		vars[ext.VarName] = val
+	}
+}
+
+
 func executeRouteRequest(
 	ctx context.Context,
 	client *http.Client,
 	targetURL string,
 	route domexec.RouteDefinition,
+	vars map[string]string,
+	iterationCount int,
 ) (bool, float64, bool, int, int) {
+	route = domexec.ApplyInjections(route, vars)
+	route = applyBodyParams(route, iterationCount)
+
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {
 		return true, 0, false, 0, 0
@@ -491,7 +616,13 @@ func executeRouteRequest(
 	defer response.Body.Close()
 
 	contentLength := int(response.ContentLength)
-	if contentLength < 0 {
+	if len(route.Extractors) > 0 {
+		body, _ := io.ReadAll(response.Body)
+		if contentLength < 0 {
+			contentLength = len(body)
+		}
+		extractVars(route, response.StatusCode, response.Header, body, vars)
+	} else if contentLength < 0 {
 		contentLength = 0
 	}
 
@@ -534,6 +665,70 @@ func buildRouteURL(targetURL string, route domexec.RouteDefinition) (string, err
 	}
 	parsedURL.RawQuery = queryValues.Encode()
 	return parsedURL.String(), nil
+}
+
+// isAllDigits returns true if s is a non-empty sequence of ASCII digits (0-9),
+// optionally prefixed with a single '-' for negative integers.
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	start := 0
+	if s[0] == '-' {
+		start = 1
+		if len(s) == 1 {
+			return false
+		}
+	}
+	for i := start; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// jsonEncodeValue auto-resolves a raw string value to its JSON representation:
+// - All-digit values (integers) → substituted as-is (JSON number, no quotes)
+// - "true", "false", "null" → substituted as-is (JSON literals)
+// - Everything else → JSON-encoded as a string (quoted + escaped)
+func jsonEncodeValue(raw string) string {
+	if isAllDigits(raw) {
+		return raw
+	}
+	if raw == "true" || raw == "false" || raw == "null" {
+		return raw
+	}
+	b, _ := json.Marshal(raw)
+	return string(b)
+}
+
+// applyBodyParams substitutes $varname placeholders in BodyTemplate and parses the result into BodyPayload.
+// Each param's value is selected round-robin using iterationCount % len(values).
+// Uses json.Decoder with UseNumber to preserve integer representation through unmarshal/marshal
+// (prevents float64 round-trip from corrupting e.g. large integer IDs).
+func applyBodyParams(route domexec.RouteDefinition, iterationCount int) domexec.RouteDefinition {
+	if len(route.BodyParams) == 0 || route.BodyTemplate == "" {
+		return route
+	}
+
+	pairs := make([]string, 0, len(route.BodyParams)*2)
+	for _, param := range route.BodyParams {
+		if len(param.Values) == 0 {
+			continue
+		}
+		value := param.Values[iterationCount%len(param.Values)]
+		pairs = append(pairs, "$"+param.Name, jsonEncodeValue(value))
+	}
+
+	body := strings.NewReplacer(pairs...).Replace(route.BodyTemplate)
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.UseNumber()
+	var parsed map[string]any
+	if err := dec.Decode(&parsed); err == nil {
+		route.BodyPayload = parsed
+	}
+	return route
 }
 
 func buildRequestBody(route domexec.RouteDefinition) ([]byte, error) {

@@ -174,6 +174,21 @@ class AnalyticsAPIClient:
         except httpx.HTTPError:
             return {}
 
+    @classmethod
+    def expand_run_ranges(cls, ranges: str) -> list[str]:
+        """Expand a compact ranges string (e.g. 'run_A-run_B,run_C') to a full list of run IDs."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.post(
+                f"{base_url}/api/v1/runs/expand-ranges",
+                json={"ranges": ranges},
+            )
+            response.raise_for_status()
+            return response.json().get("run_ids", [])
+        except httpx.HTTPError:
+            return []
+
 
 class ProjectAPIClient:
     """Client for the OpenLoad projects/services API."""

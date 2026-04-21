@@ -72,7 +72,12 @@ def _table_row(row) -> rx.Component:
         ),
         rx.table.cell(
             rx.hstack(
-                rx.text(row["name"], size="2"),
+                rx.link(
+                    rx.text(row["name"], size="2"),
+                    href=row["run_url"],
+                    color=rx.color("blue", 11),
+                    underline="hover",
+                ),
                 rx.cond(
                     row["is_baseline"],
                     rx.badge("Baseline", color_scheme="amber", size="1"),

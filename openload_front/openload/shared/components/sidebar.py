@@ -34,7 +34,7 @@ def sidebar_items() -> rx.Component:
         sidebar_item("Analytics", "bar-chart-4", "/analytics"),
         sidebar_item("Compare", "git-compare-arrows", "/compare"),
         sidebar_item("Scheduled Runs", "calendar-clock", "/scheduled-runs"),
-        sidebar_item("Create Test", "test_tube_diagonal", "/create-test"),
+sidebar_item("Create Test", "test_tube_diagonal", "/create-test"),
         spacing="1",
         width="100%",
     )

@@ -11,6 +11,7 @@ import (
 	appanalytics "openload-backend/internal/application/analytics"
 	appproj "openload-backend/internal/application/project"
 	appscheduled "openload-backend/internal/application/scheduled"
+	appseq "openload-backend/internal/application/sequence"
 	"openload-backend/internal/database"
 	"openload-backend/internal/delivery/http"
 	"openload-backend/internal/delivery/http/handlers"
@@ -19,6 +20,7 @@ import (
 	graphqlrunner "openload-backend/internal/infrastructure/execution/graphql"
 	soaprunner "openload-backend/internal/infrastructure/execution/soap"
 	websocketrunner "openload-backend/internal/infrastructure/execution/websocket"
+	seqrunner "openload-backend/internal/infrastructure/execution/sequence"
 	infrascheduler "openload-backend/internal/infrastructure/scheduler"
 	infrapgres "openload-backend/internal/infrastructure/persistence/postgres"
 	infraclickhouse "openload-backend/internal/infrastructure/persistence/clickhouse"
@@ -53,6 +55,7 @@ func main() {
 	runners.Register("graphql", graphqlrunner.New())
 	runners.Register("soap", soaprunner.New())
 	runners.Register("websocket", websocketrunner.New())
+	runners.Register("sequence", seqrunner.New(""))
 
 	// Create context manager for handling run cancellations
 	contextManager := infraexec.NewRunContextManager()
@@ -61,20 +64,23 @@ func main() {
 	projectRepo := infrapgres.NewProjectRepository(db)
 	analyticsRepo := infrapgres.NewAnalyticsRepository(db)
 	scheduledRepo := infrapgres.NewScheduledRunRepository(db)
+	sequenceRepo := infrapgres.NewSequenceRepository(db)
 	historyRepo := infraclickhouse.NewHistoryRepository(chDB)
 
 	// Use cases
 	projectUsecase := appproj.New(projectRepo)
 	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager)
 	scheduledUsecase := appscheduled.NewUseCase(scheduledRepo, projectRepo, analyticsUsecase)
+	sequenceUsecase := appseq.NewUseCase(sequenceRepo, projectRepo)
 
 	// HTTP handlers
 	projectHandler := handlers.NewProjectHandler(projectUsecase)
 	analyticsHandler := handlers.NewAnalyticsHandler(analyticsUsecase, projectUsecase, contextManager)
 	scheduledHandler := handlers.NewScheduledHandler(scheduledUsecase, analyticsUsecase)
+	sequenceHandler := handlers.NewSequenceHandler(sequenceUsecase)
 
 	// HTTP server
-	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler)
+	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler)
 
 	// Scheduler for executing scheduled runs
 	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase)

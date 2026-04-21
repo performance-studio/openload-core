@@ -123,6 +123,17 @@ func (r *AnalyticsRepository) batchPopulateProjectServiceIID(runs []domanalytics
 	}
 }
 
+func (r *AnalyticsRepository) ListRunIDsInRange(fromID, toID string) ([]string, error) {
+	var runIDs []string
+	if err := r.db.Model(&domanalytics.Run{}).
+		Where("run_id BETWEEN ? AND ?", fromID, toID).
+		Order("run_id ASC").
+		Pluck("run_id", &runIDs).Error; err != nil {
+		return nil, err
+	}
+	return runIDs, nil
+}
+
 func (r *AnalyticsRepository) GetRequestStatsByPrimaryIDs(primaryIDs []uint) (map[uint][]domanalytics.RequestStat, error) {
 	if len(primaryIDs) == 0 {
 		return nil, nil
