@@ -15,21 +15,23 @@ class WebSocketProtocol(ProtocolPlugin):
 
     def render_config_form(self) -> rx.Component:
         """Render WebSocket-specific configuration (using main state config)."""
-        return rx.fragment()  # Config lives in main state (target URL, load profile, etc.)
+        return rx.fragment()
 
     def render_routes_editor(self) -> rx.Component:
-        """Render WebSocket route editor with message config, extractors, and injections."""
+        """Render WebSocket route editor."""
         return rx.vstack(
-            # Routes list
-            rx.foreach(
-                LoadTestState.ws_routes,
-                lambda route, idx=rx.cond(
-                    LoadTestState.ws_routes,
-                    rx.foreach(LoadTestState.ws_routes, lambda r: r).index(route),
-                    0,
-                ): self._render_ws_route(idx),
+            rx.cond(
+                LoadTestState.ws_routes.length() > 0,
+                rx.vstack(
+                    rx.foreach(
+                        LoadTestState.ws_routes,
+                        lambda route: self._render_route_card(route),
+                    ),
+                    spacing="4",
+                    width="100%",
+                ),
+                rx.text("No routes configured. Click 'Add Route' to get started.", color=rx.color("gray", 11)),
             ),
-            # Add route button
             rx.button(
                 rx.hstack(
                     rx.icon("plus", size=18),
@@ -46,96 +48,56 @@ class WebSocketProtocol(ProtocolPlugin):
             width="100%",
         )
 
-    def _render_ws_route(self, route_idx: int) -> rx.Component:
-        """Render a single WebSocket route configuration card."""
+    def _render_route_card(self, route) -> rx.Component:
+        """Render a single route card."""
         return rx.card(
             rx.vstack(
-                # Header with path and remove button
+                # Path header
                 rx.hstack(
                     rx.vstack(
-                        rx.label("WebSocket Path", size="2", weight="bold"),
+                        rx.text("WebSocket Path", size="2", weight="bold"),
                         rx.input(
                             placeholder="/ws/chat",
-                            value=LoadTestState.ws_routes[route_idx].path,
-                            on_change=lambda v: LoadTestState.update_ws_route(route_idx, "path", v),
+                            value=route.path,
                             width="100%",
                         ),
                         width="100%",
-                    ),
-                    rx.button(
-                        rx.icon("trash-2", size=18),
-                        on_click=lambda: LoadTestState.remove_ws_route(route_idx),
-                        color_scheme="red",
-                        variant="ghost",
-                        size="2",
+                        flex="1",
                     ),
                     width="100%",
                     spacing="2",
-                    align="end",
                 ),
-                # Headers section
-                rx.box(
-                    rx.vstack(
-                        rx.hstack(
-                            rx.text("Upgrade Headers", size="2", weight="bold"),
-                            rx.button(
-                                rx.icon("plus", size=16),
-                                on_click=lambda: LoadTestState.add_ws_header(route_idx),
-                                size="1",
-                                variant="ghost",
-                            ),
-                            width="100%",
-                            justify="between",
-                        ),
-                        rx.foreach(
-                            LoadTestState.ws_routes[route_idx].headers,
-                            lambda hdr, hi=rx.cond(
-                                LoadTestState.ws_routes[route_idx].headers,
-                                rx.foreach(LoadTestState.ws_routes[route_idx].headers, lambda h: h).index(hdr),
-                                0,
-                            ): self._render_kv_item(route_idx, "headers", hi),
-                        ),
-                        spacing="2",
-                        width="100%",
-                    ),
-                    width="100%",
-                    padding="2",
-                    border=f"1px solid {rx.color('gray', 6)}",
-                    border_radius="0.5rem",
-                ),
+                rx.divider(),
                 # Message payload
                 rx.vstack(
-                    rx.label("Message Payload (JSON or text)", size="2", weight="bold"),
+                    rx.text("Message Payload", size="2", weight="bold"),
                     rx.text_area(
-                        placeholder='{"type":"hello","message":"world"}',
-                        value=LoadTestState.ws_routes[route_idx].message_payload,
-                        on_change=lambda v: LoadTestState.update_ws_route(route_idx, "message_payload", v),
+                        placeholder="Enter message (JSON or text)",
+                        value=route.message_payload,
+                        height="100px",
                         width="100%",
-                        height="150px",
                     ),
+                    spacing="2",
                     width="100%",
-                    spacing="1",
                 ),
-                # Timing config
+                # Timing settings
                 rx.hstack(
                     rx.vstack(
-                        rx.label("Message Interval (ms)", size="2", weight="bold"),
+                        rx.text("Message Interval (ms)", size="1", weight="bold"),
                         rx.input(
+                            placeholder="1000",
+                            value=route.message_interval_ms,
                             type="number",
-                            placeholder="0",
-                            value=LoadTestState.ws_routes[route_idx].message_interval_ms,
-                            on_change=lambda v: LoadTestState.update_ws_route(route_idx, "message_interval_ms", v),
                             width="100%",
                         ),
                         width="100%",
                     ),
                     rx.vstack(
-                        rx.label("Read Timeout (ms)", size="2", weight="bold"),
+                        rx.text("Read Timeout (ms)", size="1", weight="bold"),
                         rx.input(
-                            type="number",
                             placeholder="5000",
-                            value=LoadTestState.ws_routes[route_idx].read_timeout_ms,
-                            on_change=lambda v: LoadTestState.update_ws_route(route_idx, "read_timeout_ms", v),
+                            value=route.read_timeout_ms,
+                            type="number",
                             width="100%",
                         ),
                         width="100%",
@@ -143,65 +105,12 @@ class WebSocketProtocol(ProtocolPlugin):
                     width="100%",
                     spacing="2",
                 ),
-                # Extractors section
-                rx.box(
-                    rx.vstack(
-                        rx.hstack(
-                            rx.text("Response Extractors", size="2", weight="bold"),
-                            rx.button(
-                                rx.icon("plus", size=16),
-                                on_click=lambda: LoadTestState.add_ws_extractor(route_idx),
-                                size="1",
-                                variant="ghost",
-                            ),
-                            width="100%",
-                            justify="between",
-                        ),
-                        rx.foreach(
-                            LoadTestState.ws_routes[route_idx].extractors,
-                            lambda ext, ei=rx.cond(
-                                LoadTestState.ws_routes[route_idx].extractors,
-                                rx.foreach(LoadTestState.ws_routes[route_idx].extractors, lambda e: e).index(ext),
-                                0,
-                            ): self._render_extractor(route_idx, ei),
-                        ),
-                        spacing="2",
-                        width="100%",
-                    ),
-                    width="100%",
-                    padding="2",
-                    border=f"1px solid {rx.color('gray', 6)}",
-                    border_radius="0.5rem",
-                ),
-                # Injections section
-                rx.box(
-                    rx.vstack(
-                        rx.hstack(
-                            rx.text("Variable Injections", size="2", weight="bold"),
-                            rx.button(
-                                rx.icon("plus", size=16),
-                                on_click=lambda: LoadTestState.add_ws_injection(route_idx),
-                                size="1",
-                                variant="ghost",
-                            ),
-                            width="100%",
-                            justify="between",
-                        ),
-                        rx.foreach(
-                            LoadTestState.ws_routes[route_idx].injections,
-                            lambda inj, ii=rx.cond(
-                                LoadTestState.ws_routes[route_idx].injections,
-                                rx.foreach(LoadTestState.ws_routes[route_idx].injections, lambda i: i).index(inj),
-                                0,
-                            ): self._render_injection(route_idx, ii),
-                        ),
-                        spacing="2",
-                        width="100%",
-                    ),
-                    width="100%",
-                    padding="2",
-                    border=f"1px solid {rx.color('gray', 6)}",
-                    border_radius="0.5rem",
+                rx.divider(),
+                # Info text
+                rx.text(
+                    "Full route configuration available via API. Set extractors and injections in the advanced settings.",
+                    size="1",
+                    color=rx.color("gray", 11),
                 ),
                 spacing="3",
                 width="100%",
@@ -209,99 +118,6 @@ class WebSocketProtocol(ProtocolPlugin):
             width="100%",
         )
 
-    def _render_kv_item(self, route_idx: int, collection: str, item_idx: int) -> rx.Component:
-        """Render a key-value item (header)."""
-        item = LoadTestState.ws_routes[route_idx].headers[item_idx]
-        return rx.hstack(
-            rx.input(
-                placeholder="Header name",
-                value=item.key,
-                on_change=lambda v: LoadTestState.update_ws_header(route_idx, item_idx, "key", v),
-                flex="1",
-            ),
-            rx.input(
-                placeholder="Header value",
-                value=item.value,
-                on_change=lambda v: LoadTestState.update_ws_header(route_idx, item_idx, "value", v),
-                flex="2",
-            ),
-            rx.button(
-                rx.icon("trash-2", size=16),
-                on_click=lambda: LoadTestState.remove_ws_header(route_idx, item_idx),
-                size="1",
-                variant="ghost",
-                color_scheme="red",
-            ),
-            width="100%",
-            spacing="1",
-        )
-
-    def _render_extractor(self, route_idx: int, ext_idx: int) -> rx.Component:
-        """Render an extractor configuration."""
-        ext = LoadTestState.ws_routes[route_idx].extractors[ext_idx]
-        return rx.hstack(
-            rx.select(
-                ["body", "header", "status"],
-                value=ext.source,
-                on_change=lambda v: LoadTestState.update_ws_extractor(route_idx, ext_idx, "source", v),
-                width="25%",
-            ),
-            rx.input(
-                placeholder="JSONPath or regex",
-                value=ext.rule,
-                on_change=lambda v: LoadTestState.update_ws_extractor(route_idx, ext_idx, "rule", v),
-                width="35%",
-            ),
-            rx.input(
-                placeholder="Variable name",
-                value=ext.var_name,
-                on_change=lambda v: LoadTestState.update_ws_extractor(route_idx, ext_idx, "var_name", v),
-                width="30%",
-            ),
-            rx.button(
-                rx.icon("trash-2", size=16),
-                on_click=lambda: LoadTestState.remove_ws_extractor(route_idx, ext_idx),
-                size="1",
-                variant="ghost",
-                color_scheme="red",
-            ),
-            width="100%",
-            spacing="1",
-        )
-
-    def _render_injection(self, route_idx: int, inj_idx: int) -> rx.Component:
-        """Render an injection configuration."""
-        inj = LoadTestState.ws_routes[route_idx].injections[inj_idx]
-        return rx.hstack(
-            rx.select(
-                ["path", "header", "body"],
-                value=inj.into,
-                on_change=lambda v: LoadTestState.update_ws_injection(route_idx, inj_idx, "into", v),
-                width="25%",
-            ),
-            rx.input(
-                placeholder="Key/field name",
-                value=inj.key,
-                on_change=lambda v: LoadTestState.update_ws_injection(route_idx, inj_idx, "key", v),
-                width="35%",
-            ),
-            rx.input(
-                placeholder="Variable to inject",
-                value=inj.var_name,
-                on_change=lambda v: LoadTestState.update_ws_injection(route_idx, inj_idx, "var_name", v),
-                width="30%",
-            ),
-            rx.button(
-                rx.icon("trash-2", size=16),
-                on_click=lambda: LoadTestState.remove_ws_injection(route_idx, inj_idx),
-                size="1",
-                variant="ghost",
-                color_scheme="red",
-            ),
-            width="100%",
-            spacing="1",
-        )
-
-    def validate_routes(self, routes: list[dict]) -> bool:
-        """Validate WebSocket routes."""
+    def validate_routes(self, routes: list) -> bool:
+        """Validate routes have required fields."""
         return all(r.get("path") for r in routes)
