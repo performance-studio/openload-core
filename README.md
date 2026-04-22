@@ -6,7 +6,7 @@ A full-stack load-testing analytics platform that helps teams measure, visualize
 
 OpenLoad is a modern load-testing analytics tool designed to:
 
-- **Create and manage load tests** for HTTP services (gRPC, GraphQL, SOAP, WebSocket architecture in place, full implementation Phase 2)
+- **Create and manage load tests** for HTTP and WebSocket services (gRPC, GraphQL, SOAP architecture in place)
 - **Schedule automated tests** with cron expressions for continuous performance monitoring
 - **Organize tests** by projects and services for better scalability tracking
 - **Capture detailed metrics** from test runs (response times, throughput, error rates)
@@ -121,7 +121,7 @@ graph TB
 - **Framework**: Fiber v3 HTTP server
 - **Database**: PostgreSQL for metadata, ClickHouse for analytics
 - **Architecture**: 4-layer clean architecture (domain → application → infrastructure → delivery)
-- **Protocols**: HTTP (fully implemented), gRPC/GraphQL/SOAP/WebSocket (stubs registered, Phase 2 implementation)
+- **Protocols**: HTTP (fully implemented), WebSocket (fully implemented with message throughput and validation), gRPC/GraphQL/SOAP (stubs registered)
 - **Scheduling**: Background cron scheduler for automated load test execution
 - **Location**: `openload_back/`
 
@@ -151,7 +151,7 @@ sequenceDiagram
 - Organize load tests by **projects** (e.g., "Mobile API")
 - Define **services** within projects (e.g., "User Auth", "Payment Gateway")
 - **Editable service identifiers** and metadata for better organization
-- **HTTP protocol fully supported**; gRPC, GraphQL, SOAP, WebSocket architecture in place (Phase 2 implementation)
+- **HTTP and WebSocket protocols fully supported**; gRPC, GraphQL, SOAP architecture in place
 
 ### 📊 Analytics & Metrics
 - **Response time percentiles**: p50, p75, p95, p99
@@ -179,7 +179,7 @@ sequenceDiagram
 - **Active/Inactive control**: Enable/disable scheduled tests without deleting configuration
 - **Edit Scheduled Jobs**: Update run configurations, target URLs, load shapes, and routes without recreating scheduled tests
 
-### 🔀 Scenarios, Variable Extraction & Injection (Phase 2)
+### 🔀 Scenarios, Variable Extraction & Injection
 
 - **Pre/post scenarios**: Setup (extract tokens, login) → Main routes → Cleanup operations
 - **Variable extraction**: JSONPath and regex-based extraction from response bodies/headers
@@ -187,6 +187,17 @@ sequenceDiagram
 - **Per-VU isolation**: Each virtual user maintains its own variable scope across iterations
 - **Parameterized bodies**: Template syntax `$varname` for dynamic request bodies with auto-detected types (numbers/booleans unquoted, strings auto-quoted)
 - **Stateful workflows**: Support for multi-step flows that depend on extracted data (e.g., login → extract token → use token in operations → cleanup with token)
+
+### 🔌 WebSocket Protocol Support
+
+- **Connection persistence**: Each virtual user maintains a single WebSocket connection for the entire test duration
+- **Message throughput testing**: Configurable message intervals and read timeouts to measure message round-trip latency
+- **Response validation**: Three validation modes (exact string match, regex pattern, JSONPath expression) to verify message correctness
+- **Variable support**: Extract values from WebSocket messages and inject variables into subsequent messages
+- **Mixed scenarios**: Pre/post scenarios can be HTTP (auth, setup) or WebSocket (connection init)
+- **Connection pooling**: Reuse connections across multiple routes targeting the same URL
+- **Failure tolerance**: Configurable failure percentage threshold for test status determination (default 5%)
+- **Warmup support**: Configurable warmup phase for both RPS and Workers modes to establish connections before metrics collection
 
 ### 📄 Pagination & Filtering
 
@@ -219,7 +230,7 @@ openload/
 │   │   ├── domain/             # Pure business logic (no external deps)
 │   │   ├── application/        # Use cases, DTOs, orchestration
 │   │   ├── infrastructure/     # Repos, runners, persistence
-│   │   │   ├── execution/      # Protocol runners (HTTP, gRPC, GraphQL, SOAP, WebSocket)
+│   │   │   ├── execution/      # Protocol runners (HTTP ✅, WebSocket ✅, gRPC, GraphQL, SOAP)
 │   │   │   ├── persistence/    # PostgreSQL, ClickHouse repos
 │   │   │   └── scheduler/      # Cron-based scheduler for automated test execution
 │   │   └── delivery/http/      # HTTP handlers, router, thin adapter
@@ -291,6 +302,7 @@ openload/
 - ✅ **Per-VU Variable Isolation**: Each virtual user maintains isolated variable scope across iterations for stateful flows
 - ✅ **Sequence Management API**: CRUD operations for reusable workflow sequences with step-level control
 - ✅ **Regex & ReDoS Protection**: Validates extractor rules at test creation time (fail-fast); prevents pathological regex patterns
+- ✅ **WebSocket Protocol Support**: Full WebSocket load testing with message throughput, response validation (exact/regex/jsonpath), variable extraction/injection, connection pooling, mixed HTTP/WebSocket scenarios, failure tolerance, and warmup support (RPS and Workers modes)
 
 ### 2026 Strategic Roadmap
 
@@ -308,13 +320,14 @@ openload/
   - Share: Results with non-technical teams, management, and external stakeholders
   - Use: Post-test reporting, compliance documentation, performance reviews
 
-#### 3: Test Orchestration (Phase 2 ✅ Completed)
+#### 3: Advanced Protocol Support (Phase 2 ✅ Completed)
 
-- **✅ Test Scenarios & Variable Extraction**: Pre-scenario setup, main routes, post-scenario cleanup with JSONPath/regex-based data extraction
-- **✅ Variable Injection**: Substitute extracted variables into paths, query params, headers, and request bodies
-- **✅ Parameterized Bodies**: Template syntax `$varname` with automatic type detection (numbers, booleans, strings)
-- **✅ Per-VU Variable Isolation**: Each virtual user maintains independent variable scope for stateful flows
-- **Remaining for v2**: Sequence editor UI, per-step metrics (only "measure" steps count toward SLAs), sequence-level error tracking, execution step-by-step debugging
+- **✅ WebSocket Load Testing**: Full implementation with message throughput testing, response validation (exact/regex/jsonpath), variable extraction/injection
+- **✅ Connection Persistence**: Per-VU WebSocket connections maintained across entire test duration
+- **✅ Connection Pooling**: Reuse connections across multiple routes with same target URL
+- **✅ Mixed Scenarios**: Support for both HTTP and WebSocket in pre/post scenarios
+- **✅ Failure Tolerance**: Configurable failure percentage threshold for test status determination
+- **✅ Warmup Support**: RPS and Workers mode warmup for both HTTP and WebSocket tests
 
 #### 4: Intelligence & Automation
 
