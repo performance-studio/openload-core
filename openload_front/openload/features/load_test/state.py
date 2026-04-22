@@ -82,6 +82,11 @@ class InjectionConfig(BaseModel):
     var_name: str = ""      # which variable to inject
 
 
+class ValidatorConfig(BaseModel):
+    type: str = "exact"     # "exact" | "regex" | "jsonpath"
+    rule: str = ""          # exact string, regex pattern, or jsonpath expression
+
+
 class BodyParamConfig(BaseModel):
     name: str = ""          # variable name, used as $name in body template
     values_str: str = ""    # comma-separated list of values to cycle through
@@ -112,6 +117,7 @@ class WebSocketRouteConfig(BaseModel):
     read_timeout_ms: str = "5000"
     extractors: list[ExtractorConfig] = Field(default_factory=list)
     injections: list[InjectionConfig] = Field(default_factory=list)
+    validators: list[ValidatorConfig] = Field(default_factory=list)
 
 
 class ScenarioConfig(BaseModel):
@@ -147,6 +153,7 @@ class LoadTestState(rx.State):
     load_value: str = LOAD_PROFILE_DEFAULTS["smoke"]["load_value"]
     ramp_up_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["ramp_up_seconds"]
     duration_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["duration_seconds"]
+    ws_failure_percentage: str = "5"
     http_routes: list[HTTPRouteConfig] = [default_route()]
     ws_routes: list[WebSocketRouteConfig] = [default_ws_route()]
     grpc_service: str = ""
@@ -185,6 +192,7 @@ class LoadTestState(rx.State):
     enable_warmup: bool = False
     warmup_duration_seconds: str = "0"
     warmup_rps: str = ""
+    warmup_workers: str = ""
 
     # --- Scenario management ---
     # "Main" scenario uses the flat fields above; pre/post are stored here.
@@ -207,6 +215,9 @@ class LoadTestState(rx.State):
 
     def set_load_mode(self, value: str) -> None:
         self.load_mode = value
+
+    def set_ws_failure_percentage(self, value: str) -> None:
+        self.ws_failure_percentage = value
 
     def set_load_value(self, value: str) -> None:
         self.load_value = value
@@ -246,6 +257,9 @@ class LoadTestState(rx.State):
 
     def set_warmup_rps(self, value: str) -> None:
         self.warmup_rps = value
+
+    def set_warmup_workers(self, value: str) -> None:
+        self.warmup_workers = value
 
     # ── Project / service ─────────────────────────────────────────────────────
 
@@ -406,6 +420,125 @@ class LoadTestState(rx.State):
         routes = deepcopy(self.ws_routes)
         setattr(routes[route_index].injections[injection_index], field, value)
         self.ws_routes = routes
+
+    # ── Active-scenario WS helpers ────────────────────────────────────────────
+
+    def _get_active_ws_routes(self) -> list[WebSocketRouteConfig]:
+        if self.active_scenario_id == "main":
+            return deepcopy(self.ws_routes)
+        for sc in self.scenarios:
+            if sc.scenario_id == self.active_scenario_id:
+                return deepcopy(sc.ws_routes)
+        return [default_ws_route()]
+
+    def _set_active_ws_routes(self, routes: list[WebSocketRouteConfig]) -> None:
+        if self.active_scenario_id == "main":
+            self.ws_routes = routes
+        else:
+            scenarios = deepcopy(self.scenarios)
+            for sc in scenarios:
+                if sc.scenario_id == self.active_scenario_id:
+                    sc.ws_routes = routes
+                    break
+            self.scenarios = scenarios
+
+    def set_active_scenario_kind(self, value: str) -> None:
+        """Toggle pre/post scenario between http and websocket."""
+        if self.active_scenario_id == "main":
+            return
+        scenarios = deepcopy(self.scenarios)
+        for sc in scenarios:
+            if sc.scenario_id == self.active_scenario_id:
+                sc.kind = value
+                if value == "websocket" and not sc.ws_routes:
+                    sc.ws_routes = [default_ws_route()]
+                if value == "http" and not sc.http_routes:
+                    sc.http_routes = [default_route()]
+                break
+        self.scenarios = scenarios
+
+    def add_active_ws_route(self) -> None:
+        routes = self._get_active_ws_routes()
+        routes.append(WebSocketRouteConfig())
+        self._set_active_ws_routes(routes)
+
+    def remove_active_ws_route(self, index: int) -> None:
+        routes = self._get_active_ws_routes()
+        if len(routes) == 1:
+            routes[0] = WebSocketRouteConfig()
+        elif 0 <= index < len(routes):
+            routes.pop(index)
+        self._set_active_ws_routes(routes)
+
+    def update_active_ws_route(self, index: int, field: str, value: str) -> None:
+        routes = self._get_active_ws_routes()
+        if 0 <= index < len(routes):
+            setattr(routes[index], field, value)
+        self._set_active_ws_routes(routes)
+
+    def add_active_ws_header(self, route_index: int) -> None:
+        routes = self._get_active_ws_routes()
+        routes[route_index].headers.append(default_kv_item())
+        self._set_active_ws_routes(routes)
+
+    def remove_active_ws_header(self, route_index: int, header_index: int) -> None:
+        routes = self._get_active_ws_routes()
+        if 0 <= header_index < len(routes[route_index].headers):
+            routes[route_index].headers.pop(header_index)
+        self._set_active_ws_routes(routes)
+
+    def update_active_ws_header(self, route_index: int, header_index: int, field: str, value: str) -> None:
+        routes = self._get_active_ws_routes()
+        setattr(routes[route_index].headers[header_index], field, value)
+        self._set_active_ws_routes(routes)
+
+    def add_active_ws_extractor(self, route_index: int) -> None:
+        routes = self._get_active_ws_routes()
+        routes[route_index].extractors.append(ExtractorConfig())
+        self._set_active_ws_routes(routes)
+
+    def remove_active_ws_extractor(self, route_index: int, idx: int) -> None:
+        routes = self._get_active_ws_routes()
+        if 0 <= idx < len(routes[route_index].extractors):
+            routes[route_index].extractors.pop(idx)
+        self._set_active_ws_routes(routes)
+
+    def update_active_ws_extractor(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = self._get_active_ws_routes()
+        setattr(routes[route_index].extractors[idx], field, value)
+        self._set_active_ws_routes(routes)
+
+    def add_active_ws_injection(self, route_index: int) -> None:
+        routes = self._get_active_ws_routes()
+        routes[route_index].injections.append(InjectionConfig())
+        self._set_active_ws_routes(routes)
+
+    def remove_active_ws_injection(self, route_index: int, idx: int) -> None:
+        routes = self._get_active_ws_routes()
+        if 0 <= idx < len(routes[route_index].injections):
+            routes[route_index].injections.pop(idx)
+        self._set_active_ws_routes(routes)
+
+    def update_active_ws_injection(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = self._get_active_ws_routes()
+        setattr(routes[route_index].injections[idx], field, value)
+        self._set_active_ws_routes(routes)
+
+    def add_active_ws_validator(self, route_index: int) -> None:
+        routes = self._get_active_ws_routes()
+        routes[route_index].validators.append(ValidatorConfig())
+        self._set_active_ws_routes(routes)
+
+    def remove_active_ws_validator(self, route_index: int, idx: int) -> None:
+        routes = self._get_active_ws_routes()
+        if 0 <= idx < len(routes[route_index].validators):
+            routes[route_index].validators.pop(idx)
+        self._set_active_ws_routes(routes)
+
+    def update_active_ws_validator(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = self._get_active_ws_routes()
+        setattr(routes[route_index].validators[idx], field, value)
+        self._set_active_ws_routes(routes)
 
     # ── Scenario management ────────────────────────────────────────────────────
 
@@ -800,6 +933,26 @@ class LoadTestState(rx.State):
         self.http_routes = [default_route()]
         self.scenarios = []
         self.active_scenario_id = "main"
+        self.enable_warmup = False
+        self.warmup_duration_seconds = "0"
+        self.warmup_rps = ""
+        self.warmup_workers = ""
+        self.submission_error = False
+        self.submission_message = ""
+        self.last_response = ""
+
+    def reset_ws_form(self) -> None:
+        self.test_name = ""
+        self.target_url = ""
+        self.set_load_profile("smoke")
+        self.ws_routes = [default_ws_route()]
+        self.scenarios = []
+        self.active_scenario_id = "main"
+        self.enable_warmup = False
+        self.warmup_duration_seconds = "0"
+        self.warmup_mode = "rps"
+        self.warmup_rps = ""
+        self.warmup_workers = ""
         self.submission_error = False
         self.submission_message = ""
         self.last_response = ""
@@ -859,6 +1012,47 @@ class LoadTestState(rx.State):
         return f"{count} route" if count == 1 else f"{count} routes"
 
     @rx.var
+    def active_scenario_kind(self) -> str:
+        if self.active_scenario_id == "main":
+            return self.active_tab
+        for sc in self.scenarios:
+            if sc.scenario_id == self.active_scenario_id:
+                return sc.kind
+        return "http"
+
+    @rx.var
+    def active_scenario_is_ws(self) -> bool:
+        if self.active_scenario_id == "main":
+            return self.active_tab == "websocket"
+        for sc in self.scenarios:
+            if sc.scenario_id == self.active_scenario_id:
+                return sc.kind == "websocket"
+        return False
+
+    @rx.var
+    def active_scenario_ws_routes(self) -> list[WebSocketRouteConfig]:
+        if self.active_scenario_id == "main":
+            return self.ws_routes
+        for sc in self.scenarios:
+            if sc.scenario_id == self.active_scenario_id:
+                return sc.ws_routes
+        return [default_ws_route()]
+
+    @rx.var
+    def active_scenario_ws_route_count_label(self) -> str:
+        count = len(self.active_scenario_ws_routes)
+        return f"{count} route" if count == 1 else f"{count} routes"
+
+    @rx.var
+    def ws_route_count_label(self) -> str:
+        count = len(self.ws_routes)
+        return f"{count} route" if count == 1 else f"{count} routes"
+
+    @rx.var
+    def warmup_mode(self) -> str:
+        return self.load_mode
+
+    @rx.var
     def load_profile_options(self) -> list[str]:
         return LOAD_PROFILE_OPTIONS
 
@@ -869,6 +1063,10 @@ class LoadTestState(rx.State):
     @rx.var
     def protocol_options(self) -> list[str]:
         return PROTOCOL_OPTIONS
+
+    @rx.var
+    def scenario_kind_options(self) -> list[str]:
+        return ["http", "websocket"]
 
     @rx.var
     def http_version_options(self) -> list[str]:
@@ -951,8 +1149,10 @@ class LoadTestState(rx.State):
             load_shape["warmup_duration_seconds"] = (
                 int(self.warmup_duration_seconds or "0") if self.warmup_duration_seconds else 0
             )
-            if self.warmup_rps:
+            if self.warmup_mode == "rps" and self.warmup_rps:
                 load_shape["warmup_rps"] = int(self.warmup_rps or "0")
+            elif self.warmup_mode == "workers" and self.warmup_workers:
+                load_shape["warmup_workers"] = int(self.warmup_workers or "0")
 
         return {
             "name": self.test_name or "Untitled load test",
@@ -981,6 +1181,8 @@ class LoadTestState(rx.State):
                 "body_payload": {"content_type": "text", "text_body": route.message_payload},
                 "message_interval_ms": int(route.message_interval_ms or "0"),
                 "read_timeout_ms": int(route.read_timeout_ms or "5000"),
+                "weight": 100,
+                "success_criteria": {"expected_status_code": 200, "p99_latency_ms": 5000},
             }
             if route.extractors:
                 rd["extractors"] = [
@@ -991,6 +1193,11 @@ class LoadTestState(rx.State):
                 rd["injections"] = [
                     {"into": inj.into, "key": inj.key, "var_name": inj.var_name}
                     for inj in route.injections if inj.var_name and inj.key
+                ]
+            if route.validators:
+                rd["validators"] = [
+                    {"type": v.type, "rule": v.rule}
+                    for v in route.validators if v.rule
                 ]
             result.append(rd)
         return result
@@ -1041,8 +1248,10 @@ class LoadTestState(rx.State):
             load_shape["warmup_duration_seconds"] = (
                 int(self.warmup_duration_seconds or "0") if self.warmup_duration_seconds else 0
             )
-            if self.warmup_rps:
+            if self.warmup_mode == "rps" and self.warmup_rps:
                 load_shape["warmup_rps"] = int(self.warmup_rps or "0")
+            elif self.warmup_mode == "workers" and self.warmup_workers:
+                load_shape["warmup_workers"] = int(self.warmup_workers or "0")
 
         return {
             "name": self.test_name or "Untitled load test",
@@ -1055,6 +1264,7 @@ class LoadTestState(rx.State):
             "scenarios": scenario_list,
             "project_iid": self.selected_project_iid,
             "service_iid": self.selected_service_iid,
+            "ws_failure_percentage": int(self.ws_failure_percentage or "5") if self.ws_failure_percentage else 5,
         }
 
     @rx.var
@@ -1081,6 +1291,19 @@ class LoadTestState(rx.State):
             if not route.expected_status_code.strip():
                 return False
             if not route.p99_latency_ms.strip():
+                return False
+        return True
+
+    @rx.var
+    def can_submit_ws(self) -> bool:
+        if not self.selected_project_iid or not self.selected_service_iid:
+            return False
+        if not self.target_url.strip():
+            return False
+        if not self.ws_routes:
+            return False
+        for route in self.ws_routes:
+            if not route.path.strip():
                 return False
         return True
 
@@ -1199,7 +1422,7 @@ class LoadTestState(rx.State):
 
             if target_url:
                 self.target_url = target_url
-            if tab and tab in ("http", "grpc"):
+            if tab and tab in ("http", "grpc", "graphql", "soap", "websocket"):
                 self.active_tab = tab
             if project_iid:
                 self.on_select_project(project_iid)

@@ -3,8 +3,12 @@ package websocket
 import (
 	"context"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"net/url"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -211,7 +215,9 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 		select {
 		case <-ctx.Done():
 			wg.Wait()
-			return accumulator.toResult(), nil
+			result := accumulator.toResult()
+			r.applyWebSocketStatus(&result, plan.WebSocketFailurePercentage)
+			return result, nil
 		case <-ticker.C:
 		}
 
@@ -226,25 +232,173 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 	}
 
 	wg.Wait()
-	return accumulator.toResult(), nil
+	result := accumulator.toResult()
+	r.applyWebSocketStatus(&result, plan.WebSocketFailurePercentage)
+	return result, nil
 }
 
 func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccumulator, activeUsers *atomic.Int32) {
 	vars := make(map[string]string)
-	targetURL := plan.TargetURL
+	connPool := make(map[string]*websocket.Conn) // Target URL → persistent connection
+	defer closeAllConnections(connPool)
 
-	// Execute all WebSocket routes
-	for _, route := range plan.Routes {
-		if strings.ToUpper(route.Method) == "WS" {
-			r.executeWebSocketRoute(ctx, route, vars, acc, &atomic.Int32{}, targetURL, plan.DurationSeconds)
+	// Execute pre-scenarios (setup/auth)
+	for _, scenario := range plan.Scenarios {
+		if scenario.Role == "pre" {
+			targetURL := strings.TrimSpace(scenario.TargetURL)
+			if targetURL == "" {
+				targetURL = plan.TargetURL
+			}
+			for _, route := range scenario.Routes {
+				r.executeScenarioRoute(ctx, route, vars, acc, activeUsers, targetURL)
+			}
 		}
 	}
+
+	// Execute main WebSocket routes (reuse connections across routes)
+	for _, route := range plan.Routes {
+		if strings.ToUpper(route.Method) == "WS" {
+			r.executeWebSocketRouteWithPool(ctx, route, vars, acc, activeUsers, plan.TargetURL, plan.DurationSeconds, connPool)
+		}
+	}
+
+	// Execute post-scenarios (cleanup)
+	for _, scenario := range plan.Scenarios {
+		if scenario.Role == "post" {
+			targetURL := strings.TrimSpace(scenario.TargetURL)
+			if targetURL == "" {
+				targetURL = plan.TargetURL
+			}
+			for _, route := range scenario.Routes {
+				r.executeScenarioRoute(ctx, route, vars, acc, activeUsers, targetURL)
+			}
+		}
+	}
+}
+
+func (r *Runner) executeScenarioRoute(ctx context.Context, route domexec.RouteDefinition,
+	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
+	if strings.ToUpper(route.Method) == "WS" {
+		r.executeScenarioWebSocketRoute(ctx, route, vars, acc, activeUsers, baseURL)
+	} else {
+		r.executeScenarioHTTPRoute(ctx, route, vars, acc, activeUsers, baseURL)
+	}
+}
+
+func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.RouteDefinition,
+	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+	}
+
+	targetURL := baseURL + route.Path
+	start := time.Now()
+	req, _ := http.NewRequest("GET", targetURL, nil)
+	resp, err := client.Do(req)
+	elapsed := float64(time.Since(start).Milliseconds())
+
+	success := err == nil && resp != nil
+	if success {
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+
+		for _, ext := range route.Extractors {
+			if ext.Rule != "" && ext.VarName != "" {
+				seqExt := seqpkg.Extractor{Source: ext.Source, Rule: ext.Rule, VarName: ext.VarName}
+				val, _ := seqExt.Extract(resp.StatusCode, resp.Header, body)
+				if val != "" {
+					vars[ext.VarName] = val
+				}
+			}
+		}
+		acc.record(route, elapsed, true, resp.StatusCode, len(body), int(activeUsers.Load()))
+	} else {
+		acc.record(route, elapsed, false, 0, 0, int(activeUsers.Load()))
+	}
+}
+
+func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexec.RouteDefinition,
+	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
+	targetURL := wsURL(baseURL, route.Path)
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 10 * time.Second,
+	}
+
+	start := time.Now()
+	conn, _, err := dialer.DialContext(ctx, targetURL, nil)
+	dialLatency := float64(time.Since(start).Milliseconds())
+
+	if err != nil {
+		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()))
+		return
+	}
+	defer conn.Close()
+
+	msg := extractMessageText(route.BodyPayload)
+	msg = applyInjections(msg, vars)
+	start = time.Now()
+	err = conn.WriteMessage(websocket.TextMessage, []byte(msg))
+	sendLatency := float64(time.Since(start).Milliseconds())
+
+	if err != nil {
+		acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()))
+		return
+	}
+
+	readTimeout := time.Duration(route.ReadTimeoutMS) * time.Millisecond
+	if readTimeout == 0 {
+		readTimeout = 5 * time.Second
+	}
+
+	conn.SetReadDeadline(time.Now().Add(readTimeout))
+	start = time.Now()
+	_, data, err := conn.ReadMessage()
+	recvLatency := float64(time.Since(start).Milliseconds())
+
+	if err == nil {
+		for _, ext := range route.Extractors {
+			if ext.Rule != "" && ext.VarName != "" {
+				seqExt := seqpkg.Extractor{Source: ext.Source, Rule: ext.Rule, VarName: ext.VarName}
+				val, _ := seqExt.Extract(200, nil, data)
+				if val != "" {
+					vars[ext.VarName] = val
+				}
+			}
+		}
+		acc.record(route, recvLatency, true, 200, len(data), int(activeUsers.Load()))
+	} else {
+		acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()))
+	}
+}
+
+func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexec.RouteDefinition,
+	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string, durationSec int,
+	connPool map[string]*websocket.Conn) {
+
+	targetURL := wsURL(baseURL, route.Path)
+
+	// Get or create connection from pool
+	conn, exists := connPool[targetURL]
+	if !exists || conn == nil {
+		// First route for this target: dial and add to pool
+		var err error
+		conn, err = dialWebSocket(ctx, targetURL)
+		if err != nil {
+			// Don't record dial failure - connection pool couldn't establish
+			return
+		}
+		connPool[targetURL] = conn
+		// Don't record dial success - only message metrics count
+	}
+
+	// Send/receive on shared connection
+	r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, durationSec)
 }
 
 func (r *Runner) executeWebSocketRoute(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string, durationSec int) {
 
-	// Persistent WebSocket connection for test duration
+	// Persistent WebSocket connection for test duration (independent connection, not pooled)
 	targetURL := wsURL(baseURL, route.Path)
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
@@ -261,7 +415,13 @@ func (r *Runner) executeWebSocketRoute(ctx context.Context, route domexec.RouteD
 	defer conn.Close()
 	acc.record(route, dialLatency, true, 200, 0, int(activeUsers.Load()))
 
-	// Message send/receive loop for test duration
+	r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, durationSec)
+}
+
+func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefinition,
+	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32,
+	conn *websocket.Conn, durationSec int) {
+
 	messageInterval := time.Duration(route.MessageIntervalMS) * time.Millisecond
 	readTimeout := time.Duration(route.ReadTimeoutMS) * time.Millisecond
 	if readTimeout == 0 {
@@ -276,37 +436,39 @@ func (r *Runner) executeWebSocketRoute(ctx context.Context, route domexec.RouteD
 		default:
 		}
 
-		// Send message
-		msg := applyInjections(route.BodyPayload, vars)
-		start = time.Now()
-		err = conn.WriteMessage(websocket.TextMessage, []byte(msg))
-		sendLatency := float64(time.Since(start).Milliseconds())
+		// Send message with injections
+		msg := extractMessageText(route.BodyPayload)
+		msg = applyInjections(msg, vars)
+		sendStart := time.Now()
+		err := conn.WriteMessage(websocket.TextMessage, []byte(msg))
+		sendLatency := float64(time.Since(sendStart).Milliseconds())
 
 		if err != nil {
 			acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()))
 			return
 		}
-		acc.record(route, sendLatency, true, 200, len(msg), int(activeUsers.Load()))
 
-		// Receive with timeout
+		// Receive response with timeout
 		conn.SetReadDeadline(time.Now().Add(readTimeout))
-		start = time.Now()
+		recvStart := time.Now()
 		_, data, err := conn.ReadMessage()
-		recvLatency := float64(time.Since(start).Milliseconds())
+		recvLatency := float64(time.Since(recvStart).Milliseconds())
 
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
+				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()))
 				return
 			}
 			if strings.Contains(err.Error(), "i/o timeout") {
-				// Timeout recorded but not counted as failure for persistent connections
-				acc.record(route, recvLatency, true, 200, 0, int(activeUsers.Load()))
+				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()))
 			} else {
 				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()))
 				return
 			}
 		} else {
-			acc.record(route, recvLatency, true, 200, len(data), int(activeUsers.Load()))
+			// Validate response and record result
+			valid := r.validateResponse(route, data)
+			acc.record(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()))
 
 			// Extract variables from response
 			for _, ext := range route.Extractors {
@@ -355,8 +517,102 @@ func wsURL(baseURL, path string) string {
 	return u.String()
 }
 
-func applyInjections(payload interface{}, vars map[string]string) string {
-	msg := fmt.Sprintf("%v", payload)
+func dialWebSocket(ctx context.Context, targetURL string) (*websocket.Conn, error) {
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 10 * time.Second,
+	}
+	conn, _, err := dialer.DialContext(ctx, targetURL, nil)
+	return conn, err
+}
+
+func closeAllConnections(connPool map[string]*websocket.Conn) {
+	for _, conn := range connPool {
+		if conn != nil {
+			conn.Close()
+		}
+	}
+}
+
+func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPercent int) {
+	if result.Status == "" {
+		result.Status = "COMPLETED"
+	}
+
+	if len(result.Routes) == 0 {
+		return
+	}
+
+	// Calculate failure rate across all routes
+	totalRequests := 0
+	totalFailures := 0
+	for _, route := range result.Routes {
+		totalRequests += route.Requests
+		totalFailures += route.Failures
+	}
+
+	if totalRequests == 0 {
+		result.Status = "FAILED"
+		return
+	}
+
+	failurePercent := (totalFailures * 100) / totalRequests
+	if failurePercent > failureThresholdPercent {
+		result.Status = "COMPLETED_WITH_ERRORS"
+	} else {
+		result.Status = "COMPLETED"
+	}
+}
+
+func (r *Runner) validateResponse(route domexec.RouteDefinition, data []byte) bool {
+	if len(route.Validators) == 0 {
+		return true // No validators = always pass
+	}
+
+	responseStr := string(data)
+	for _, validator := range route.Validators {
+		switch validator.Type {
+		case domexec.ValidatorTypeExact:
+			if responseStr != validator.Rule {
+				return false
+			}
+		case domexec.ValidatorTypeRegex:
+			if re, err := regexp.Compile(validator.Rule); err == nil {
+				if !re.MatchString(responseStr) {
+					return false
+				}
+			} else {
+				return false
+			}
+		case domexec.ValidatorTypeJSONPath:
+			// JSONPath validation would require json parsing
+			// For now, try simple substring match as fallback
+			if !strings.Contains(responseStr, validator.Rule) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func extractMessageText(payload interface{}) string {
+	if payload == nil {
+		return ""
+	}
+
+	// If it's a map, try to extract text_body field (for BodyPayload structure)
+	if m, ok := payload.(map[string]interface{}); ok {
+		if text, exists := m["text_body"]; exists {
+			if str, ok := text.(string); ok {
+				return str
+			}
+		}
+	}
+
+	// Otherwise convert to string directly
+	return fmt.Sprintf("%v", payload)
+}
+
+func applyInjections(msg string, vars map[string]string) string {
 	for key, val := range vars {
 		msg = strings.ReplaceAll(msg, "$"+key, val)
 	}
@@ -371,17 +627,9 @@ func percentile(values []float64, p float64) float64 {
 		return values[0]
 	}
 
-	// Simple percentile calculation
 	sorted := make([]float64, len(values))
 	copy(sorted, values)
-	// Bubble sort for simplicity (in production, use proper sorting)
-	for i := 0; i < len(sorted); i++ {
-		for j := i + 1; j < len(sorted); j++ {
-			if sorted[j] < sorted[i] {
-				sorted[i], sorted[j] = sorted[j], sorted[i]
-			}
-		}
-	}
+	sort.Float64s(sorted)
 
 	idx := int(float64(len(sorted)-1) * p / 100)
 	if idx >= len(sorted) {

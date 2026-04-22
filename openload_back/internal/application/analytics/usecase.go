@@ -471,24 +471,37 @@ func buildRouteDefinition(r RouteDefinitionRequest) (domexec.RouteDefinition, er
 	for i, bp := range r.BodyParams {
 		bodyParams[i] = domexec.BodyParam{Name: bp.Name, Values: bp.Values}
 	}
+	validators := make([]domexec.Validator, len(r.Validators))
+	for i, v := range r.Validators {
+		// Validate validator rule at config time
+		if v.Type == domexec.ValidatorTypeRegex {
+			if _, err := regexp.Compile(v.Rule); err != nil {
+				return domexec.RouteDefinition{}, fmt.Errorf("invalid regex validator: %w", err)
+			}
+		}
+		validators[i] = domexec.Validator{Type: v.Type, Rule: v.Rule}
+	}
 	return domexec.RouteDefinition{
-		Method:       r.Method,
-		Path:         r.Path,
-		Scheme:       r.Scheme,
-		HTTPVersion:  r.HTTPVersion,
-		Headers:      r.Headers,
-		QueryParams:  r.QueryParams,
-		PathParams:   r.PathParams,
-		BodyPayload:  r.BodyPayload,
-		BodyTemplate: r.BodyTemplate,
-		BodyParams:   bodyParams,
-		Weight:       r.Weight,
+		Method:            r.Method,
+		Path:              r.Path,
+		Scheme:            r.Scheme,
+		HTTPVersion:       r.HTTPVersion,
+		Headers:           r.Headers,
+		QueryParams:       r.QueryParams,
+		PathParams:        r.PathParams,
+		BodyPayload:       r.BodyPayload,
+		BodyTemplate:      r.BodyTemplate,
+		BodyParams:        bodyParams,
+		Weight:            r.Weight,
+		MessageIntervalMS: r.MessageIntervalMS,
+		ReadTimeoutMS:     r.ReadTimeoutMS,
 		SLA: domexec.RouteSLA{
 			ExpectedStatusCode: r.SuccessCriteria.ExpectedStatusCode,
 			P99LatencyMS:       r.SuccessCriteria.P99LatencyMS,
 		},
 		Extractors: extractors,
 		Injections: injections,
+		Validators: validators,
 	}, nil
 }
 
@@ -526,18 +539,24 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) (domexec.Plan, error)
 		})
 	}
 
+	wsFailureThreshold := req.WebSocketFailurePercentage
+	if wsFailureThreshold <= 0 {
+		wsFailureThreshold = 5 // Default 5%
+	}
+
 	return domexec.Plan{
-		Kind:              strings.TrimSpace(req.Kind),
-		TargetURL:         strings.TrimSpace(req.TargetURL),
-		LoadProfile:       strings.TrimSpace(req.LoadProfile),
-		LoadMode:          strings.TrimSpace(req.LoadMode),
-		LoadValue:         req.LoadShape.LoadValue,
-		RampUpSeconds:     req.LoadShape.RampUpSeconds,
-		DurationSeconds:   req.LoadShape.DurationSeconds,
-		Routes:            routes,
-		Scenarios:         scenarios,
-		WarmupDurationSec: req.LoadShape.WarmupDurationSec,
-		WarmupRPS:         req.LoadShape.WarmupRPS,
+		Kind:                       strings.TrimSpace(req.Kind),
+		TargetURL:                  strings.TrimSpace(req.TargetURL),
+		LoadProfile:                strings.TrimSpace(req.LoadProfile),
+		LoadMode:                   strings.TrimSpace(req.LoadMode),
+		LoadValue:                  req.LoadShape.LoadValue,
+		RampUpSeconds:              req.LoadShape.RampUpSeconds,
+		DurationSeconds:            req.LoadShape.DurationSeconds,
+		Routes:                     routes,
+		Scenarios:                  scenarios,
+		WarmupDurationSec:          req.LoadShape.WarmupDurationSec,
+		WarmupRPS:                  req.LoadShape.WarmupRPS,
+		WebSocketFailurePercentage: wsFailureThreshold,
 	}, nil
 }
 
@@ -626,12 +645,15 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 			return fmt.Errorf("routes[%d].weight must be greater than 0", index)
 		}
 
-		if route.SuccessCriteria.ExpectedStatusCode < 100 || route.SuccessCriteria.ExpectedStatusCode > 599 {
-			return fmt.Errorf("routes[%d].success_criteria.expected_status_code must be a valid HTTP status", index)
-		}
+		// WebSocket routes don't require HTTP status codes
+		if strings.ToUpper(strings.TrimSpace(route.Method)) != "WS" {
+			if route.SuccessCriteria.ExpectedStatusCode < 100 || route.SuccessCriteria.ExpectedStatusCode > 599 {
+				return fmt.Errorf("routes[%d].success_criteria.expected_status_code must be a valid HTTP status", index)
+			}
 
-		if route.SuccessCriteria.P99LatencyMS <= 0 {
-			return fmt.Errorf("routes[%d].success_criteria.p99_latency_ms must be greater than 0", index)
+			if route.SuccessCriteria.P99LatencyMS <= 0 {
+				return fmt.Errorf("routes[%d].success_criteria.p99_latency_ms must be greater than 0", index)
+			}
 		}
 	}
 

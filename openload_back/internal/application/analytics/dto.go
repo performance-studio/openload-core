@@ -3,18 +3,19 @@ package analytics
 // Request/response DTOs for the analytics application use case.
 
 type CreateRunRequest struct {
-	Name        string                   `json:"name"`
-	Kind        string                   `json:"kind"`
-	TargetURL   string                   `json:"target_url"`
-	LoadProfile string                   `json:"load_profile"`
-	LoadMode    string                   `json:"load_mode"`
-	LoadShape   LoadShapeRequest         `json:"load_shape"`
-	Routes      []RouteDefinitionRequest `json:"routes"`
-	Scenarios   []ScenarioRequest        `json:"scenarios,omitempty"`
-	ProjectIID  string                   `json:"project_iid,omitempty"`
-	ServiceIID  string                   `json:"service_iid,omitempty"`
-	ProjectID   *uint                    `json:"-"`
-	ServiceID   *uint                    `json:"-"`
+	Name                       string                   `json:"name"`
+	Kind                       string                   `json:"kind"`
+	TargetURL                  string                   `json:"target_url"`
+	LoadProfile                string                   `json:"load_profile"`
+	LoadMode                   string                   `json:"load_mode"`
+	LoadShape                  LoadShapeRequest         `json:"load_shape"`
+	Routes                     []RouteDefinitionRequest `json:"routes"`
+	Scenarios                  []ScenarioRequest        `json:"scenarios,omitempty"`
+	ProjectIID                 string                   `json:"project_iid,omitempty"`
+	ServiceIID                 string                   `json:"service_iid,omitempty"`
+	WebSocketFailurePercentage int                      `json:"ws_failure_percentage,omitempty"`
+	ProjectID                  *uint                    `json:"-"`
+	ServiceID                  *uint                    `json:"-"`
 }
 
 type LoadShapeRequest struct {
@@ -26,20 +27,23 @@ type LoadShapeRequest struct {
 }
 
 type RouteDefinitionRequest struct {
-	Method          string                      `json:"method"`
-	Path            string                      `json:"path"`
-	Scheme          *string                     `json:"scheme,omitempty"`
-	HTTPVersion     *string                     `json:"http_version,omitempty"`
-	Headers         map[string]any              `json:"headers,omitempty"`
-	QueryParams     map[string]any              `json:"query_params,omitempty"`
-	PathParams      map[string]any              `json:"path_params,omitempty"`
-	BodyPayload     map[string]any              `json:"body_payload,omitempty"`
-	BodyTemplate    string                      `json:"body_template,omitempty"`
-	BodyParams      []BodyParamRequest          `json:"body_params,omitempty"`
-	Weight          int                         `json:"weight"`
-	SuccessCriteria RouteSuccessCriteriaRequest `json:"success_criteria"`
-	Extractors      []ExtractorRequest          `json:"extractors,omitempty"`
-	Injections      []InjectionRequest          `json:"injections,omitempty"`
+	Method            string                      `json:"method"`
+	Path              string                      `json:"path"`
+	Scheme            *string                     `json:"scheme,omitempty"`
+	HTTPVersion       *string                     `json:"http_version,omitempty"`
+	Headers           map[string]any              `json:"headers,omitempty"`
+	QueryParams       map[string]any              `json:"query_params,omitempty"`
+	PathParams        map[string]any              `json:"path_params,omitempty"`
+	BodyPayload       map[string]any              `json:"body_payload,omitempty"`
+	BodyTemplate      string                      `json:"body_template,omitempty"`
+	BodyParams        []BodyParamRequest          `json:"body_params,omitempty"`
+	Weight            int                         `json:"weight"`
+	MessageIntervalMS int                         `json:"message_interval_ms,omitempty"`
+	ReadTimeoutMS     int                         `json:"read_timeout_ms,omitempty"`
+	SuccessCriteria   RouteSuccessCriteriaRequest `json:"success_criteria"`
+	Extractors        []ExtractorRequest          `json:"extractors,omitempty"`
+	Injections        []InjectionRequest          `json:"injections,omitempty"`
+	Validators        []ValidatorRequest          `json:"validators,omitempty"`
 }
 
 type BodyParamRequest struct {
@@ -62,6 +66,11 @@ type InjectionRequest struct {
 	Into    string `json:"into"`
 	Key     string `json:"key"`
 	VarName string `json:"var_name"`
+}
+
+type ValidatorRequest struct {
+	Type string `json:"type"`
+	Rule string `json:"rule"`
 }
 
 type ScenarioRequest struct {

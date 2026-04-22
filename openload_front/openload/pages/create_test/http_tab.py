@@ -651,24 +651,45 @@ def warmup_settings_card() -> rx.Component:
                     ),
                     rx.box(),
                 ),
-                rx.cond(
-                    LoadTestState.enable_warmup,
-                    top_field(
-                        "Warmup RPS (optional)",
-                        "Requests per second during warmup. Leave blank for auto.",
-                        rx.input(
-                            value=LoadTestState.warmup_rps,
-                            placeholder="auto",
-                            type="number",
-                            size="3",
-                            on_change=LoadTestState.set_warmup_rps,  # type: ignore[reportArgumentType]
-                        ),
-                    ),
-                    rx.box(),
-                ),
                 columns="2",
                 spacing="2",
                 width="100%",
+            ),
+            rx.cond(
+                LoadTestState.enable_warmup,
+                rx.grid(
+                    rx.cond(
+                        LoadTestState.warmup_mode == "rps",
+                        top_field(
+                            "Warmup RPS (optional)",
+                            "Requests per second during warmup. Leave blank for auto.",
+                            rx.input(
+                                value=LoadTestState.warmup_rps,
+                                placeholder="auto",
+                                type="number",
+                                size="3",
+                                on_change=LoadTestState.set_warmup_rps,  # type: ignore[reportArgumentType]
+                            ),
+                        ),
+                        top_field(
+                            "Warmup Workers (optional)",
+                            "Number of concurrent workers during warmup. Leave blank for auto.",
+                            rx.input(
+                                value=LoadTestState.warmup_workers,
+                                placeholder="auto",
+                                type="number",
+                                min="1",
+                                max="100000",
+                                size="3",
+                                on_change=LoadTestState.set_warmup_workers,  # type: ignore[reportArgumentType]
+                            ),
+                        ),
+                    ),
+                    columns="1",
+                    spacing="2",
+                    width="100%",
+                ),
+                rx.box(),
             ),
             spacing="4",
             width="100%",

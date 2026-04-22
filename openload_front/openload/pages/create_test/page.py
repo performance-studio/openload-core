@@ -40,7 +40,7 @@ def create_test() -> rx.Component:
                                     rx.cond(
                                         LoadTestState.active_tab == "soap",
                                         rx.badge("SOAP (Phase 2)", size="2", color_scheme="yellow"),
-                                        rx.badge("WebSocket (Phase 2)", size="2", color_scheme="yellow"),
+                                        rx.badge("WebSocket ready", size="2", color_scheme="green"),
                                     ),
                                 ),
                             ),

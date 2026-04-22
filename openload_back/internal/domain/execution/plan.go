@@ -39,17 +39,18 @@ const (
 
 // Plan is the protocol-agnostic description of a load test to execute.
 type Plan struct {
-	Kind              string
-	TargetURL         string
-	LoadProfile       string
-	LoadMode          string // LoadModeWorkers or LoadModeRPS
-	LoadValue         int    // concurrency count (workers mode) or target RPS (rps mode)
-	RampUpSeconds     int
-	DurationSeconds   int
-	Routes            []RouteDefinition
-	Scenarios         []Scenario // pre/post scenarios; main routes live in Routes
-	WarmupDurationSec int        // Duration of warmup phase in seconds (0 = no warmup)
-	WarmupRPS         int        // Requests per second during warmup (0 = auto: min 2 or 10% of LoadValue)
+	Kind                        string
+	TargetURL                   string
+	LoadProfile                 string
+	LoadMode                    string // LoadModeWorkers or LoadModeRPS
+	LoadValue                   int    // concurrency count (workers mode) or target RPS (rps mode)
+	RampUpSeconds               int
+	DurationSeconds             int
+	Routes                      []RouteDefinition
+	Scenarios                   []Scenario // pre/post scenarios; main routes live in Routes
+	WarmupDurationSec           int        // Duration of warmup phase in seconds (0 = no warmup)
+	WarmupRPS                   int        // Requests per second during warmup (0 = auto: min 2 or 10% of LoadValue)
+	WebSocketFailurePercentage  int        // WebSocket: failure threshold (default 5); test fails if failures > threshold
 }
 
 type RouteDefinition struct {
@@ -67,8 +68,9 @@ type RouteDefinition struct {
 	SLA               RouteSLA
 	Extractors        []Extractor
 	Injections        []Injection
-	MessageIntervalMS int // WebSocket: delay between message iterations (ms); 0 = no delay
-	ReadTimeoutMS     int // WebSocket: timeout waiting for server response (ms); 0 = 5000
+	Validators        []Validator // WebSocket/HTTP: validate response matches criteria
+	MessageIntervalMS int         // WebSocket: delay between message iterations (ms); 0 = no delay
+	ReadTimeoutMS     int         // WebSocket: timeout waiting for server response (ms); 0 = 5000
 }
 
 type BodyParam struct {
@@ -92,6 +94,17 @@ type Injection struct {
 	Key     string // path placeholder name, query param name, header name, or body field key
 	VarName string // variable name to read value from
 }
+
+type Validator struct {
+	Type string // "regex" | "jsonpath" | "exact"
+	Rule string // regex pattern, jsonpath, or exact string to match
+}
+
+const (
+	ValidatorTypeRegex   = "regex"
+	ValidatorTypeJSONPath = "jsonpath"
+	ValidatorTypeExact   = "exact"
+)
 
 type Scenario struct {
 	Role      string // "pre" | "post"
