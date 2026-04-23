@@ -15,6 +15,8 @@ OpenLoad is a modern load-testing analytics tool designed to:
 
 ## Quick Start
 
+**Note**: This project uses Reflex 0.9.0+. See [Development Requirements](#development-requirements) below for compatibility notes on icon naming, component API changes, and port configuration.
+
 ### Option 1: Docker Compose (Recommended for QAs)
 
 The easiest way to get everything running locally:
@@ -92,6 +94,20 @@ docker compose up -d postgres clickhouse
 1. Open [http://localhost:8180](http://localhost:8180) in your browser
 2. Create a test project
 3. Check Backend health: [http://localhost:8182/health](http://localhost:8182/health) should return `{"status": "ok"}`
+
+---
+
+## Development Requirements
+
+### Reflex 0.9.0+ Compatibility
+
+This project uses **Reflex 0.9.0+**. The upgrade introduced breaking changes:
+
+- **Icon naming**: Icon names use underscores and follow the [Lucide icon naming convention](https://reflex.dev/docs/library/data-display/icon/#icons-list) (e.g., `message_circle_check` instead of `check-circle`)
+- **Callout component**: Requires named parameters: `rx.callout(text=..., icon=..., color_scheme=...)` instead of positional arguments
+- **Port configuration**: In dev mode, frontend and backend must run on different ports — use `--env dev` in Docker, not `--env prod`
+
+When running locally or developing the frontend, ensure `requirements.txt` specifies `reflex>=0.9.0`.
 
 ---
 
@@ -181,7 +197,8 @@ sequenceDiagram
 
 ### 🔀 Scenarios, Variable Extraction & Injection
 
-- **Pre/post scenarios**: Setup (extract tokens, login) → Main routes → Cleanup operations
+- **Pre/post scenarios** (Phase 1 ✅): Setup (extract tokens, login) → Main routes → Cleanup operations with inline editing and management
+- **Scenario role filtering** (Phase 1 ✅): Filter analytics metrics by phase—view all phases or main route metrics only; setup/cleanup metrics tracked separately
 - **Variable extraction**: JSONPath and regex-based extraction from response bodies/headers
 - **Variable injection**: Inject extracted variables into path params, query params, headers, and request body
 - **Per-VU isolation**: Each virtual user maintains its own variable scope across iterations
@@ -303,6 +320,15 @@ openload/
 - ✅ **Sequence Management API**: CRUD operations for reusable workflow sequences with step-level control
 - ✅ **Regex & ReDoS Protection**: Validates extractor rules at test creation time (fail-fast); prevents pathological regex patterns
 - ✅ **WebSocket Protocol Support**: Full WebSocket load testing with message throughput, response validation (exact/regex/jsonpath), variable extraction/injection, connection pooling, mixed HTTP/WebSocket scenarios, failure tolerance, and warmup support (RPS and Workers modes)
+- ✅ **Scenario-Based Test Orchestration** (Phase 1): Pre/main/post scenario management with inline editing, backend execution tracking with role differentiation, and analytics filtering by phase
+
+---
+
+## Infrastructure & Maintenance
+
+- ✅ **Reflex 0.9.0 Upgrade**: Updated frontend to latest Reflex version with icon naming and component API compatibility fixes
+
+---
 
 ### 2026 Strategic Roadmap
 
@@ -356,7 +382,7 @@ openload/
 
 ### Tech Stack
 - **Backend**: Go 1.21+, Fiber v3, GORM, PostgreSQL, ClickHouse
-- **Frontend**: Python 3.10+, Reflex, httpx
+- **Frontend**: Python 3.10+, Reflex 0.9.0+, httpx
 - **Infrastructure**: Docker, Docker Compose
 
 ### Common Commands

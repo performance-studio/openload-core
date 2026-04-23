@@ -22,8 +22,10 @@ class CompareSelectionState(rx.State):
         else:
             # Enforce project/service lock only when the selection already has a project set.
             # Runs not linked to any project (empty IIDs) are always compatible with each other.
-            if ids and self.compare_project_iid and (
-                project_iid != self.compare_project_iid or service_iid != self.compare_service_iid
+            if (
+                ids
+                and self.compare_project_iid
+                and (project_iid != self.compare_project_iid or service_iid != self.compare_service_iid)
             ):
                 yield rx.toast.error("Can only compare runs from the same project and service")
                 return
@@ -69,7 +71,6 @@ class CompareSelectionState(rx.State):
     def can_compare(self) -> bool:
         """Whether enough runs are selected to compare (minimum 2)."""
         return self.count >= 2
-
 
     def select_all_runs(self, runs: list[dict]) -> None:
         """Select all runs that share the same project/service as the first run.

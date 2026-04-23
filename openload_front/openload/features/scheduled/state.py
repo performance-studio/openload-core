@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 
 import reflex as rx
+
 from pydantic import BaseModel
 
 from ...core.api import ProjectAPIClient, ScheduledAPIClient
-from ...states.compare_selection import CompareSelectionState
 from ...core.services.project_service import get_projects
 from ...shared.utils import parse_query_param
+from ...states.compare_selection import CompareSelectionState
 
 logger = logging.getLogger(__name__)
 
@@ -19,8 +20,8 @@ def _kv_list_to_dict(items) -> dict:
     result = {}
     if isinstance(items, list):
         for item in items:
-            if hasattr(item, 'key') and item.key:
-                result[item.key] = getattr(item, 'value', '')
+            if hasattr(item, "key") and item.key:
+                result[item.key] = getattr(item, "value", "")
     return result
 
 
@@ -34,16 +35,16 @@ def serialize_http_routes(http_routes) -> list[dict]:
             route_dict = {
                 "method": route.method,
                 "path": route.path,
-                "scheme": None if getattr(route, 'scheme', 'inherit') == "inherit" else route.scheme,
-                "http_version": None if getattr(route, 'http_version', 'inherit') == "inherit" else route.http_version,
+                "scheme": None if getattr(route, "scheme", "inherit") == "inherit" else route.scheme,
+                "http_version": None if getattr(route, "http_version", "inherit") == "inherit" else route.http_version,
                 "headers": _kv_list_to_dict(route.headers),
                 "query_params": _kv_list_to_dict(route.query_params),
                 "path_params": _kv_list_to_dict(route.path_params),
                 "body_payload": {},  # Simplified for now
-                "weight": int(getattr(route, 'weight', '100') or "100"),
+                "weight": int(getattr(route, "weight", "100") or "100"),
                 "success_criteria": {
-                    "expected_status_code": int(getattr(route, 'expected_status_code', '200') or "200"),
-                    "p99_latency_ms": int(getattr(route, 'p99_latency_ms', '199') or "199"),
+                    "expected_status_code": int(getattr(route, "expected_status_code", "200") or "200"),
+                    "p99_latency_ms": int(getattr(route, "p99_latency_ms", "199") or "199"),
                 },
             }
             routes.append(route_dict)
@@ -171,7 +172,7 @@ class ScheduledRunsState(rx.State):
             self.load_scheduled_run_executions(scheduled_run_id)
         except Exception as e:
             logger.error(f"Load detail error: {e}", exc_info=True)
-            self.error_message = f"Error loading scheduled run: {str(e)}"
+            self.error_message = f"Error loading scheduled run: {e!s}"
             self.current_scheduled_run = ScheduledRunData()
         finally:
             self.is_loading = False
@@ -207,9 +208,7 @@ class ScheduledRunsState(rx.State):
             response = ScheduledAPIClient.delete_scheduled_run(scheduled_run_id)
             # Only update local state if API call succeeded
             if response.get("ok"):
-                self.scheduled_runs = [
-                    r for r in self.scheduled_runs if r.scheduled_run_id != scheduled_run_id
-                ]
+                self.scheduled_runs = [r for r in self.scheduled_runs if r.scheduled_run_id != scheduled_run_id]
             else:
                 self.error_message = response.get("error", "Failed to delete scheduled run")
         except Exception as e:
@@ -242,9 +241,7 @@ class ScheduledRunsState(rx.State):
                 # Only trigger redirect and clear state if deletion succeeded
                 if response.get("ok"):
                     # Remove from the list too
-                    self.scheduled_runs = [
-                        r for r in self.scheduled_runs if r.scheduled_run_id != sched_id
-                    ]
+                    self.scheduled_runs = [r for r in self.scheduled_runs if r.scheduled_run_id != sched_id]
                     self.current_scheduled_run = ScheduledRunData()
                     self.is_deleted = True
                 else:
@@ -369,7 +366,7 @@ class ScheduledRunsState(rx.State):
                 return
             self.current_scheduled_run = ScheduledRunData(**run_data)
         except Exception as e:
-            self.error_message = f"Error loading scheduled run: {str(e)}"
+            self.error_message = f"Error loading scheduled run: {e!s}"
             self.is_loading = False
             return
 
@@ -381,6 +378,7 @@ class ScheduledRunsState(rx.State):
     def update_scheduled_run(self) -> None:
         """Delegate update to LoadTestState which owns all form values."""
         from ..load_test.state import LoadTestState
+
         yield LoadTestState.submit_scheduled_run_edit()
 
     def on_mount_detail(self) -> None:

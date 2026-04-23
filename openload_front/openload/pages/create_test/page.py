@@ -1,11 +1,11 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...states import LoadTestState
 from ...shared.components.tabs import TabButton
-from .http_tab import http_tab
-from .grpc_tab import grpc_tab
+from ...states import LoadTestState
 from .graphql_tab import graphql_tab
+from .grpc_tab import grpc_tab
+from .http_tab import http_tab
 from .soap_tab import soap_tab
 from .websocket_tab import websocket_tab
 

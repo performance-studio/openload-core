@@ -1,7 +1,7 @@
 """Analytics service: fetch and transform data from API."""
 
-from ..entities import HistoryData, RequestStat, Run, ErrorEvent
 from ..api.client import AnalyticsAPIClient
+from ..entities import ErrorEvent, HistoryData, RequestStat, Run
 
 
 def get_runs(
@@ -35,22 +35,16 @@ def get_run(run_id: str) -> Run | None:
     return Run.from_dict(raw) if raw else None
 
 
-def get_request_stats(run_id: str) -> list[RequestStat]:
+def get_request_stats(run_id: str, scenario_role: str = "") -> list[RequestStat]:
     """Get request statistics for a run."""
-    raw_list = AnalyticsAPIClient.get_request_stats(run_id)
-    return (
-        [RequestStat.from_dict(item) for item in raw_list]
-        if raw_list else []
-    )
+    raw_list = AnalyticsAPIClient.get_request_stats(run_id, scenario_role)
+    return [RequestStat.from_dict(item) for item in raw_list] if raw_list else []
 
 
 def get_history_data(run_id: str) -> list[HistoryData]:
     """Get history data for a run."""
     raw_list = AnalyticsAPIClient.get_run_history(run_id)
-    return (
-        [HistoryData.from_dict(item) for item in raw_list]
-        if raw_list else []
-    )
+    return [HistoryData.from_dict(item) for item in raw_list] if raw_list else []
 
 
 def get_analytics_chart_data(history: list[HistoryData]) -> list[dict]:
@@ -75,7 +69,4 @@ def get_analytics_chart_data(history: list[HistoryData]) -> list[dict]:
 def get_error_events(run_id: str) -> list[ErrorEvent]:
     """Get error events for a run."""
     raw_list = AnalyticsAPIClient.get_error_events(run_id)
-    return (
-        [ErrorEvent.from_dict(item) for item in raw_list]
-        if raw_list else []
-    )
+    return [ErrorEvent.from_dict(item) for item in raw_list] if raw_list else []

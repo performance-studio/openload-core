@@ -1,11 +1,12 @@
 import reflex as rx
 
+from ..core.api import AnalyticsAPIClient
 from ..core.entities import (
+    AggregatedErrorItem,
+    ErrorEvent,
     HistoryData,
     RequestStat,
     Run,
-    ErrorEvent,
-    AggregatedErrorItem,
 )
 from ..core.services.analytics_service import (
     get_analytics_chart_data,
@@ -14,7 +15,6 @@ from ..core.services.analytics_service import (
     get_request_stats,
     get_run,
 )
-from ..core.api import AnalyticsAPIClient
 from ..shared.utils.formatting import format_json
 
 
@@ -40,6 +40,7 @@ class RunAnalyticsState(rx.State):
     response_time_chart_type: str = "basis"
     selected_route: str = ""
     back_url: str = "/analytics"  # Default back URL is analytics page
+    scenario_role_filter: str = ""  # "" (all), "main", "pre", "post"
 
     @rx.var
     def query_run_id(self) -> str | None:
@@ -48,7 +49,7 @@ class RunAnalyticsState(rx.State):
         try:
             url = getattr(self.router, "url", None)
             if url and hasattr(url, "params"):
-                params = getattr(url, "params")
+                params = url.params
                 if isinstance(params, dict):
                     val = params.get("run_id")
                     if val:
@@ -98,25 +99,25 @@ class RunAnalyticsState(rx.State):
         self._loading = True
         self._current_run_id = run_id
         self.selected_route = ""
+        self.scenario_role_filter = ""
 
         self.run_data = get_run(run_id)
         self.history_data = get_history_data(run_id)
-        self.request_stats = get_request_stats(run_id)
+        self.request_stats = get_request_stats(run_id, self.scenario_role_filter)
         self.error_events = get_error_events(run_id)
         self.analytics_chart_data = get_analytics_chart_data(self.history_data)
 
         self._loading = False
 
+    def set_scenario_role_filter(self, role: str) -> None:
+        self.scenario_role_filter = role if role else ""
+        if self._current_run_id:
+            self.request_stats = get_request_stats(self._current_run_id, self.scenario_role_filter)
+
     @rx.var
     def loaded_run_data(self) -> bool:
         """Check if we have run data from either run_data or request_stats."""
-        # If we have explicit run_data, we're loaded
-        if self.run_data is not None:
-            return True
-        # If we have request_stats, we can show data from there
-        if self.request_stats and len(self.request_stats) > 0:
-            return True
-        return False
+        return self.run_data is not None or bool(self.request_stats)
 
     @rx.var
     def run_id(self) -> str:
@@ -166,9 +167,7 @@ class RunAnalyticsState(rx.State):
         total = self.total_requests
         if total <= 0:
             return 0.0
-        weighted_sum = sum(
-            s.median * s.requests for s in (self.request_stats or [])
-        )
+        weighted_sum = sum(s.median * s.requests for s in (self.request_stats or []))
         return weighted_sum / total if total > 0 else 0.0
 
     @rx.var
@@ -179,9 +178,7 @@ class RunAnalyticsState(rx.State):
         total = self.total_requests
         if total <= 0:
             return 0.0
-        weighted_sum = sum(
-            s.avg * s.requests for s in (self.request_stats or [])
-        )
+        weighted_sum = sum(s.avg * s.requests for s in (self.request_stats or []))
         return weighted_sum / total if total > 0 else 0.0
 
     @rx.var
@@ -213,7 +210,7 @@ class RunAnalyticsState(rx.State):
     def error_status_breakdown(self) -> dict[int, int]:
         """Count errors by HTTP status code."""
         breakdown: dict[int, int] = {}
-        for event in (self.error_events or []):
+        for event in self.error_events or []:
             code = event.status_code
             breakdown[code] = breakdown.get(code, 0) + 1
         return breakdown
@@ -227,7 +224,7 @@ class RunAnalyticsState(rx.State):
     def aggregated_errors(self) -> list[AggregatedErrorItem]:
         """Aggregate errors by timestamp, method, path, and status code."""
         agg = {}
-        for evt in (self.error_events or []):
+        for evt in self.error_events or []:
             key = (int(evt.timestamp), evt.route_method, evt.route_path, evt.status_code)
             if key not in agg:
                 agg[key] = {
@@ -276,7 +273,6 @@ class RunAnalyticsState(rx.State):
         """Return max time formatted to 2 decimal places."""
         return f"{self.max_time:.2f}"
 
-
     @rx.var
     def planned_payload_json(self) -> str:
         """Return config_json formatted as pretty-printed JSON."""
@@ -309,16 +305,12 @@ class RunAnalyticsState(rx.State):
     def toggle_series(self, series_name: str) -> None:
         """Toggle visibility of a series in the performance chart."""
         if series_name in self.performance_series:
-            self.performance_series[series_name] = (
-                not self.performance_series[series_name]
-            )
+            self.performance_series[series_name] = not self.performance_series[series_name]
 
     def toggle_response_time_series(self, series_name: str) -> None:
         """Toggle visibility of a series in the response time chart."""
         if series_name in self.response_time_series:
-            self.response_time_series[series_name] = (
-                not self.response_time_series[series_name]
-            )
+            self.response_time_series[series_name] = not self.response_time_series[series_name]
 
     def set_chart_type(self, chart_type: str) -> None:
         """Set the performance chart interpolation type (basis or step)."""
@@ -374,7 +366,9 @@ class RunAnalyticsState(rx.State):
                     if part.startswith("back_url="):
                         # URL decode the back_url (reverse of custom encoding)
                         encoded = part.split("=", 1)[1]
-                        decoded = encoded.replace('%3F', '?').replace('%26', '&').replace('%2F', '/').replace('%3D', '=')
+                        decoded = (
+                            encoded.replace("%3F", "?").replace("%26", "&").replace("%2F", "/").replace("%3D", "=")
+                        )
                         return decoded
         except Exception:
             pass

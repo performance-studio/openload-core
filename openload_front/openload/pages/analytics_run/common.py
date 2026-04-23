@@ -1,5 +1,6 @@
 import reflex as rx
 
+from ...shared.components.badges import protocol_badge
 from ...shared.components.charts import (
     analytics_chart,
     response_time_chart,
@@ -19,9 +20,7 @@ def route_filter_dropdown() -> rx.Component:
                     rx.text("All Routes"),
                 ),
                 size="2",
-                variant=rx.cond(
-                    RunAnalyticsState.selected_route, "solid", "outline"
-                ),
+                variant=rx.cond(RunAnalyticsState.selected_route, "solid", "outline"),
             )
         ),
         rx.dropdown_menu.content(
@@ -34,9 +33,7 @@ def route_filter_dropdown() -> rx.Component:
                 RunAnalyticsState.route_names,
                 lambda name: rx.dropdown_menu.item(
                     name,
-                    on_click=lambda: RunAnalyticsState.set_selected_route(
-                        name
-                    ),
+                    on_click=lambda: RunAnalyticsState.set_selected_route(name),
                 ),
             ),
         ),
@@ -60,9 +57,7 @@ def performance_chart_controls() -> rx.Component:
                     rx.checkbox(
                         "Requests/s",
                         checked=RunAnalyticsState.performance_series["requests"],
-                        on_change=lambda _: RunAnalyticsState.toggle_series(
-                            "requests"
-                        ),
+                        on_change=lambda _: RunAnalyticsState.toggle_series("requests"),
                         size="2",
                     ),
                 ),
@@ -70,9 +65,7 @@ def performance_chart_controls() -> rx.Component:
                     rx.checkbox(
                         "Failures/s",
                         checked=RunAnalyticsState.performance_series["failures"],
-                        on_change=lambda _: RunAnalyticsState.toggle_series(
-                            "failures"
-                        ),
+                        on_change=lambda _: RunAnalyticsState.toggle_series("failures"),
                         size="2",
                     ),
                 ),
@@ -109,9 +102,7 @@ def response_time_chart_controls() -> rx.Component:
                     rx.checkbox(
                         "p50 (ms)",
                         checked=RunAnalyticsState.response_time_series["p50"],
-                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series(
-                            "p50"
-                        ),
+                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series("p50"),
                         size="2",
                     ),
                 ),
@@ -119,9 +110,7 @@ def response_time_chart_controls() -> rx.Component:
                     rx.checkbox(
                         "p75 (ms)",
                         checked=RunAnalyticsState.response_time_series["p75"],
-                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series(
-                            "p75"
-                        ),
+                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series("p75"),
                         size="2",
                     ),
                 ),
@@ -129,9 +118,7 @@ def response_time_chart_controls() -> rx.Component:
                     rx.checkbox(
                         "p95 (ms)",
                         checked=RunAnalyticsState.response_time_series["p95"],
-                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series(
-                            "p95"
-                        ),
+                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series("p95"),
                         size="2",
                     ),
                 ),
@@ -139,9 +126,7 @@ def response_time_chart_controls() -> rx.Component:
                     rx.checkbox(
                         "p99 (ms)",
                         checked=RunAnalyticsState.response_time_series["p99"],
-                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series(
-                            "p99"
-                        ),
+                        on_change=lambda _: RunAnalyticsState.toggle_response_time_series("p99"),
                         size="2",
                     ),
                 ),
@@ -457,7 +442,39 @@ def request_stats_section() -> rx.Component:
     return rx.cond(
         RunAnalyticsState.request_stats,
         rx.vstack(
-            rx.heading("Request Statistics", size="5"),
+            rx.hstack(
+                rx.heading("Request Statistics", size="5"),
+                rx.spacer(),
+                rx.hstack(
+                    rx.button(
+                        rx.cond(
+                            RunAnalyticsState.scenario_role_filter == "",
+                            "All Phases",
+                            "All Phases",
+                        ),
+                        size="1",
+                        variant=rx.cond(
+                            RunAnalyticsState.scenario_role_filter == "",
+                            "solid",
+                            "soft",
+                        ),
+                        on_click=lambda: RunAnalyticsState.set_scenario_role_filter(""),
+                    ),
+                    rx.button(
+                        "Main Only",
+                        size="1",
+                        variant=rx.cond(
+                            RunAnalyticsState.scenario_role_filter == "main",
+                            "solid",
+                            "soft",
+                        ),
+                        on_click=lambda: RunAnalyticsState.set_scenario_role_filter("main"),
+                    ),
+                    spacing="2",
+                ),
+                width="100%",
+                align="center",
+            ),
             rx.foreach(
                 RunAnalyticsState.request_stats,
                 lambda stat: rx.grid(
@@ -546,6 +563,7 @@ def run_analytics_loaded_view() -> rx.Component:
                             rx.badge("Scheduled Execution", color_scheme="blue"),
                             rx.box(),
                         ),
+                        protocol_badge(RunAnalyticsState.run_data.kind),
                         rx.spacer(),
                         width="100%",
                         align="center",
@@ -570,8 +588,7 @@ def run_analytics_loaded_view() -> rx.Component:
                         rx.vstack(
                             rx.heading("Performance Chart", size="5"),
                             rx.text(
-                                "Overall metrics over time "
-                                "(aggregate across all routes)",
+                                "Overall metrics over time (aggregate across all routes)",
                                 size="2",
                                 color=rx.color("gray", 11),
                             ),
@@ -598,8 +615,7 @@ def run_analytics_loaded_view() -> rx.Component:
                         rx.vstack(
                             rx.heading("Response Time", size="5"),
                             rx.text(
-                                "Latency percentiles over time "
-                                "(p50, p75, p95, p99 in ms)",
+                                "Latency percentiles over time (p50, p75, p95, p99 in ms)",
                                 size="2",
                                 color=rx.color("gray", 11),
                             ),

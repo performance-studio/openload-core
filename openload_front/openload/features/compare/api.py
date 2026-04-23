@@ -1,6 +1,7 @@
 """Compare feature API calls."""
 
 import logging
+
 from ...core.api.client import AnalyticsAPIClient
 from ...core.services.analytics_service import (
     get_runs,
@@ -55,8 +56,8 @@ def fetch_available_runs(
 
 
 __all__ = [
-    "fetch_run_summary",
-    "fetch_run_request_stats",
-    "fetch_run_history",
     "fetch_available_runs",
+    "fetch_run_history",
+    "fetch_run_request_stats",
+    "fetch_run_summary",
 ]

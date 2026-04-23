@@ -3,7 +3,7 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...states import ScheduledRunsState, CompareSelectionState
+from ...states import CompareSelectionState, ScheduledRunsState
 from ..analytics.common import run_card
 
 
@@ -312,9 +312,7 @@ def scheduled_run_detail() -> rx.Component:
                         rx.button(
                             rx.hstack(
                                 rx.icon("git-compare-arrows", size=16),
-                                rx.text(
-                                    f"Compare ({CompareSelectionState.count})"
-                                ),
+                                rx.text(f"Compare ({CompareSelectionState.count})"),
                                 spacing="2",
                             ),
                             on_click=CompareSelectionState.navigate_to_compare,

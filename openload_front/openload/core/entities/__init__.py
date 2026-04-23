@@ -1,21 +1,21 @@
 """Data entities for OpenLoad frontend."""
 
-from .run import HistoryData, RequestStat, Run, ErrorEvent, AggregatedErrorItem
-from .project import Project, Service, HTTPURLDef, GRPCMethodDef
-from .project_models import HTTPURLItem, GRPCMethodItem, ServiceModel, ProjectModel
+from .project import GRPCMethodDef, HTTPURLDef, Project, Service
+from .project_models import GRPCMethodItem, HTTPURLItem, ProjectModel, ServiceModel
+from .run import AggregatedErrorItem, ErrorEvent, HistoryData, RequestStat, Run
 
 __all__ = [
-    "Run",
-    "RequestStat",
-    "HistoryData",
-    "ErrorEvent",
     "AggregatedErrorItem",
-    "Project",
-    "Service",
-    "HTTPURLDef",
+    "ErrorEvent",
     "GRPCMethodDef",
-    "HTTPURLItem",
     "GRPCMethodItem",
-    "ServiceModel",
+    "HTTPURLDef",
+    "HTTPURLItem",
+    "HistoryData",
+    "Project",
     "ProjectModel",
+    "RequestStat",
+    "Run",
+    "Service",
+    "ServiceModel",
 ]

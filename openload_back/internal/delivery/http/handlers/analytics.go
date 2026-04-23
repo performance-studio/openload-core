@@ -75,7 +75,9 @@ func (h *AnalyticsHandler) GetRunHistory(c fiber.Ctx) error {
 }
 
 func (h *AnalyticsHandler) GetRunRequestStats(c fiber.Ctx) error {
-	stats, err := h.usecase.GetRunRequestStats(c.Params("run_id"))
+	runID := c.Params("run_id")
+	scenarioRole := c.Query("scenario_role", "")
+	stats, err := h.usecase.GetRunRequestStats(runID, scenarioRole)
 	if err != nil {
 		return WriteError(c, err)
 	}

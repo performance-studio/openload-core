@@ -1,12 +1,12 @@
 import reflex as rx
 
-from ...shared.components import base_page
-from ...states import LoadTestState
 from ...features.scheduled.state import ScheduledRunsState
+from ...shared.components import base_page
 from ...shared.components.tabs import TabButton
-from ..create_test.http_tab import http_tab
-from ..create_test.grpc_tab import grpc_tab
+from ...states import LoadTestState
 from ..create_test.graphql_tab import graphql_tab
+from ..create_test.grpc_tab import grpc_tab
+from ..create_test.http_tab import http_tab
 from ..create_test.soap_tab import soap_tab
 from ..create_test.websocket_tab import websocket_tab
 
@@ -73,9 +73,9 @@ def edit_scheduled_run() -> rx.Component:
                 rx.cond(
                     ScheduledRunsState.error_message != "",
                     rx.callout(
-                        ScheduledRunsState.error_message,
+                        text=ScheduledRunsState.error_message,
                         color_scheme="red",
-                        width="100%",
+                        icon="circle_alert",
                     ),
                     _edit_form(),
                 ),

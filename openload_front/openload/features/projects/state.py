@@ -3,27 +3,27 @@
 import json
 import logging
 import re
+
 from copy import deepcopy
 
 import reflex as rx
 
-from ...core.entities.project_models import (
-    HTTPURLItem,
-    GRPCMethodItem,
-    ServiceModel,
-    ProjectModel,
-)
 from ...core.api.client import ProjectAPIClient
+from ...core.entities.project_models import (
+    GRPCMethodItem,
+    HTTPURLItem,
+    ProjectModel,
+    ServiceModel,
+)
 from ...core.services.project_service import (
     create_project,
     create_service,
+    delete_project,
+    delete_service,
     get_project,
-    get_projects,
     get_service,
     update_project,
-    delete_project,
     update_service,
-    delete_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -361,20 +361,20 @@ class ProjectState(rx.State):
 
     # gRPC methods
     def add_grpc_method(self):
-        
+
         methods = deepcopy(self.s_grpc_methods)
         methods.append({"name": "", "description": "", "request_type": "", "response_type": ""})
         self.s_grpc_methods = methods
 
     def remove_grpc_method(self, idx: int):
-        
+
         methods = deepcopy(self.s_grpc_methods)
         if 0 <= idx < len(methods):
             methods.pop(idx)
         self.s_grpc_methods = methods
 
     def update_grpc_method(self, idx: int, field: str, value: str):
-        
+
         methods = deepcopy(self.s_grpc_methods)
         if 0 <= idx < len(methods):
             methods[idx][field] = value
@@ -586,7 +586,7 @@ class ProjectState(rx.State):
 
     def open_routes_edit_dialog(self):
         """Open the edit routes and methods dialog."""
-        
+
         self.re_http_urls = deepcopy(_to_dict_list(self.current_service.http_urls))
         self.re_grpc_methods = deepcopy(_to_dict_list(self.current_service.grpc_methods))
         self.show_routes_edit_dialog = True
@@ -598,14 +598,14 @@ class ProjectState(rx.State):
 
     def add_http_url_edit(self):
         """Add a new HTTP route to the edit form."""
-        
+
         urls = deepcopy(self.re_http_urls)
         urls.append({"method": "GET", "path": "", "description": ""})
         self.re_http_urls = urls
 
     def remove_http_url_edit(self, index: int):
         """Remove an HTTP route from the edit form."""
-        
+
         urls = deepcopy(self.re_http_urls)
         if len(urls) == 1:
             urls[0] = {"method": "GET", "path": "", "description": ""}
@@ -615,7 +615,7 @@ class ProjectState(rx.State):
 
     def update_http_url_edit(self, index: int, field: str, value: str):
         """Update a field in an HTTP route."""
-        
+
         urls = deepcopy(self.re_http_urls)
         if 0 <= index < len(urls):
             urls[index][field] = value
@@ -623,14 +623,14 @@ class ProjectState(rx.State):
 
     def add_grpc_method_edit(self):
         """Add a new gRPC method to the edit form."""
-        
+
         methods = deepcopy(self.re_grpc_methods)
         methods.append({"name": "", "description": "", "request_type": "", "response_type": ""})
         self.re_grpc_methods = methods
 
     def remove_grpc_method_edit(self, index: int):
         """Remove a gRPC method from the edit form."""
-        
+
         methods = deepcopy(self.re_grpc_methods)
         if len(methods) == 1:
             methods[0] = {"name": "", "description": "", "request_type": "", "response_type": ""}
@@ -640,7 +640,7 @@ class ProjectState(rx.State):
 
     def update_grpc_method_edit(self, index: int, field: str, value: str):
         """Update a field in a gRPC method."""
-        
+
         methods = deepcopy(self.re_grpc_methods)
         if 0 <= index < len(methods):
             methods[index][field] = value
@@ -665,7 +665,7 @@ class ProjectState(rx.State):
         if result.get("ok"):
             self.current_service = _parse_service(result["data"])
             # Sync se_http_urls and se_grpc_methods so Edit Service dialog has the latest
-            
+
             self.se_http_urls = deepcopy(_to_dict_list(self.current_service.http_urls))
             self.se_grpc_methods = deepcopy(_to_dict_list(self.current_service.grpc_methods))
             self.show_routes_edit_dialog = False
@@ -763,8 +763,7 @@ class ProjectState(rx.State):
         """Calculate total pages for projects."""
         return max(
             1,
-            (self.projects_total + self.projects_page_size - 1)
-            // self.projects_page_size,
+            (self.projects_total + self.projects_page_size - 1) // self.projects_page_size,
         )
 
     @rx.var
@@ -803,8 +802,7 @@ class ProjectState(rx.State):
         """Calculate total pages for services."""
         return max(
             1,
-            (len(self.current_services) + self.services_page_size - 1)
-            // self.services_page_size,
+            (len(self.current_services) + self.services_page_size - 1) // self.services_page_size,
         )
 
     @rx.var

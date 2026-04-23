@@ -1,7 +1,7 @@
 import reflex as rx
 
-from ...shared.components import base_page
 from ...features.projects.state import ProjectState
+from ...shared.components import base_page
 
 
 def _protocol_badge(protocol: rx.Var) -> rx.Component:
@@ -109,34 +109,22 @@ def _services_section() -> rx.Component:
                     rx.hstack(
                         rx.button(
                             "← Previous",
-                            on_click=(
-                                ProjectState.services_prev_page
-                            ),
-                            is_disabled=(
-                                ~ProjectState.services_has_prev
-                            ),
+                            on_click=(ProjectState.services_prev_page),
+                            is_disabled=(~ProjectState.services_has_prev),
                             size="1",
                         ),
                         rx.text(
                             rx.cond(
-                                ProjectState.services_total_pages
-                                > 0,
-                                f"Page "
-                                f"{ProjectState.services_page}"
-                                f" / "
-                                f"{ProjectState.services_total_pages}",
+                                ProjectState.services_total_pages > 0,
+                                f"Page {ProjectState.services_page} / {ProjectState.services_total_pages}",
                                 "No services",
                             ),
                             size="2",
                         ),
                         rx.button(
                             "Next →",
-                            on_click=(
-                                ProjectState.services_next_page
-                            ),
-                            is_disabled=(
-                                ~ProjectState.services_has_next
-                            ),
+                            on_click=(ProjectState.services_next_page),
+                            is_disabled=(~ProjectState.services_has_next),
                             size="1",
                         ),
                         spacing="2",
@@ -263,7 +251,7 @@ def project_detail() -> rx.Component:
                                     color="red",
                                 ),
                                 padding="1rem",
-                                border=f"1px solid red",
+                                border="1px solid red",
                                 border_radius="0.5rem",
                                 bg="rgba(255, 0, 0, 0.05)",
                                 width="100%",
@@ -312,7 +300,9 @@ def project_detail() -> rx.Component:
                             rx.divider(),
                             rx.hstack(
                                 rx.text("Internal ID", size="2", color=rx.color("gray", 11)),
-                                rx.code(rx.cond(ProjectState.current_project.id != 0, ProjectState.current_project.id, "—")),
+                                rx.code(
+                                    rx.cond(ProjectState.current_project.id != 0, ProjectState.current_project.id, "—")
+                                ),
                                 width="100%",
                             ),
                             rx.hstack(
@@ -391,7 +381,7 @@ def project_detail() -> rx.Component:
                                     color="red",
                                 ),
                                 padding="1rem",
-                                border=f"1px solid red",
+                                border="1px solid red",
                                 border_radius="0.5rem",
                                 bg="rgba(255, 0, 0, 0.05)",
                                 width="100%",

@@ -52,12 +52,8 @@ class Service:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Service":
-        http_urls = [
-            HTTPURLDef.from_dict(u) for u in (data.get("http_urls") or [])
-        ]
-        grpc_methods = [
-            GRPCMethodDef.from_dict(m) for m in (data.get("grpc_methods") or [])
-        ]
+        http_urls = [HTTPURLDef.from_dict(u) for u in (data.get("http_urls") or [])]
+        grpc_methods = [GRPCMethodDef.from_dict(m) for m in (data.get("grpc_methods") or [])]
         return cls(
             id=int(data.get("id", 0) or 0),
             project_id=int(data.get("project_id", 0) or 0),

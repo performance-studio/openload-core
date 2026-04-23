@@ -2,6 +2,7 @@ from urllib.parse import quote
 
 import reflex as rx
 
+from ...shared.components.badges import protocol_badge
 from ...states.compare_selection import CompareSelectionState
 
 
@@ -31,7 +32,7 @@ def formatted_time_cell(label: str, time_var: rx.Var) -> rx.Component:
     return stat_cell(
         label=label,
         value=rx.cond(
-            (time_var == "") | (time_var == None),
+            (time_var == "") | (time_var is None),
             "—",
             rx.text(rx.Var.create(f"({time_var}).toFixed(2)") + "ms"),
         ),
@@ -39,8 +40,9 @@ def formatted_time_cell(label: str, time_var: rx.Var) -> rx.Component:
 
 
 @rx.memo
-def run_card_header(name: str | rx.Var, has_report: bool | rx.Var) -> rx.Component:
-    """Memoizable header section of run card with name and report badge."""
+def run_card_header(name: str | rx.Var, has_report: bool | rx.Var, kind: str | rx.Var = "http") -> rx.Component:
+    """Memoizable header section of run card with name, protocol badge, and report badge."""
+
     return rx.hstack(
         rx.icon(
             "activity",
@@ -49,6 +51,7 @@ def run_card_header(name: str | rx.Var, has_report: bool | rx.Var) -> rx.Compone
         ),
         rx.text(name, size="5", weight="bold"),
         rx.spacer(),
+        protocol_badge(kind),
         rx.cond(
             has_report,
             rx.badge("Report", size="2", color_scheme="green"),
@@ -60,9 +63,7 @@ def run_card_header(name: str | rx.Var, has_report: bool | rx.Var) -> rx.Compone
 
 
 @rx.memo
-def run_card_metadata(
-    project_iid: str | rx.Var, service_iid: str | rx.Var
-) -> rx.Component:
+def run_card_metadata(project_iid: str | rx.Var, service_iid: str | rx.Var) -> rx.Component:
     """Memoizable project/service links section of run card."""
     return rx.hstack(
         rx.cond(
@@ -164,7 +165,7 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
     if back_url is not None:
         # Handle both Reflex Var and string types
         if isinstance(back_url, str):
-            encoded_back_url = quote(back_url, safe='')
+            encoded_back_url = quote(back_url, safe="")
             href = f"/analytics/run/?run_id={run['run_id']}&back_url={encoded_back_url}"
         else:
             # For Reflex Var, the value should already be properly formatted from state
@@ -177,11 +178,9 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
             # Checkbox for comparison selection
             # Bind is_checked to whether this run is in selected_run_ids
             rx.checkbox(
-                checked=CompareSelectionState.selected_run_ids.contains(
-                    run["run_id"]
-                ),
+                checked=CompareSelectionState.selected_run_ids.contains(run["run_id"]),
                 on_change=lambda _: CompareSelectionState.toggle_run(
-                    run['run_id'], run["project_iid"], run["service_iid"]
+                    run["run_id"], run["project_iid"], run["service_iid"]
                 ),
             ),
             # Card content
@@ -191,6 +190,7 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
                         run_card_header(
                             name=run["name"],
                             has_report=run["has_report"],
+                            kind=run.get("kind", "http"),
                         ),
                         run_card_metadata(
                             project_iid=run["project_iid"],

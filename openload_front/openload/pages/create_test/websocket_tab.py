@@ -12,13 +12,15 @@ import reflex as rx
 from ...features.load_test.protocols import get_protocol
 from ...states import LoadTestState
 from .common import top_field
-from .scenarios_tab_bar import scenarios_tab_bar
 from .http_tab import (
     global_load_config_card,
-    warmup_settings_card,
     run_type_card,
+    warmup_settings_card,
+)
+from .http_tab import (
     route_row as http_route_row,
 )
+from .scenarios_tab_bar import scenarios_tab_bar
 
 
 def ws_scenario_config_card() -> rx.Component:
@@ -336,8 +338,7 @@ def ws_failure_percentage_card() -> rx.Component:
         rx.vstack(
             rx.heading("WebSocket Failure Tolerance", size="5"),
             rx.text(
-                "WebSocket is unstable. Define acceptable failure percentage. "
-                "Test completes if failures ≤ threshold.",
+                "WebSocket is unstable. Define acceptable failure percentage. Test completes if failures ≤ threshold.",
                 size="3",
                 color=rx.color("gray", 11),
             ),

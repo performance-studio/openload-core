@@ -44,6 +44,7 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 type routeAccumulator struct {
 	Method           string
 	Path             string
+	ScenarioRole     string // "" (main), "pre", or "post"
 	Requests         int
 	Failures         int
 	ResponseTimesMS  []float64
@@ -152,6 +153,71 @@ func (a *runAccumulator) record(
 	}
 }
 
+func (a *runAccumulator) recordWithRole(
+	route domexec.RouteDefinition,
+	responseTimeMS float64,
+	success bool,
+	statusCode int,
+	contentLength int,
+	activeUsers int,
+	role string,
+) {
+	elapsed := time.Since(a.startedAt).Seconds()
+	ts := math.Floor(elapsed) + 1
+	maxTS := float64(a.durationSec)
+	if ts < 1 {
+		ts = 1
+	}
+	if ts > maxTS {
+		ts = maxTS
+	}
+
+	key := routeKeyWithRole(route, role)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	routeMetrics := a.routes[key]
+	if routeMetrics == nil {
+		routeMetrics = &routeAccumulator{
+			Method:       route.Method,
+			Path:         route.Path,
+			ScenarioRole: role,
+			SLA:          route.SLA,
+		}
+		a.routes[key] = routeMetrics
+	}
+
+	routeMetrics.Requests++
+	routeMetrics.ResponseTimesMS = append(routeMetrics.ResponseTimesMS, responseTimeMS)
+	routeMetrics.ContentSizeTotal += int64(contentLength)
+	if !success {
+		routeMetrics.Failures++
+		a.errors = append(a.errors, domexec.ErrorEvent{
+			Timestamp:      ts,
+			Method:         route.Method,
+			Path:           route.Path,
+			StatusCode:     statusCode,
+			ResponseTimeMS: responseTimeMS,
+		})
+	}
+
+	tsInt := int(ts)
+	bucket, ok := a.history[tsInt]
+	if !ok {
+		bucket = &historyAccumulator{Timestamp: tsInt}
+		a.history[tsInt] = bucket
+	}
+	bucket.Requests++
+	bucket.ResponseTimes = append(bucket.ResponseTimes, responseTimeMS)
+	if !success {
+		bucket.Failures++
+	}
+	if activeUsers > bucket.UserCount {
+		bucket.UserCount = activeUsers
+	}
+}
+
 func (a *runAccumulator) finalize() domexec.Result {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -182,6 +248,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 		routes = append(routes, domexec.RouteResult{
 			Method:           metrics.Method,
 			Path:             metrics.Path,
+			ScenarioRole:     metrics.ScenarioRole,
 			Requests:         metrics.Requests,
 			Failures:         metrics.Failures,
 			ResponseTimesMS:  metrics.ResponseTimesMS,
@@ -415,6 +482,17 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 				default:
 				}
 
+				// Check if warmup phase has ended
+				now := time.Now()
+				metricsLock.Lock()
+				if warmupDurationSec > 0 && !metricsStarted && now.After(warmupEndTime) {
+					// Warmup phase just ended, reset accumulator for main test
+					metricsStarted = true
+					accumulator = newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
+				}
+				inWarmup := warmupDurationSec > 0 && !metricsStarted
+				metricsLock.Unlock()
+
 				// Run pre scenario routes: extract variables, track failures.
 				// If any pre-route fails, the entire iteration is marked failed (preSuccess=false).
 				// This failure cascades to the main request metric: if pre fails, main is marked failed even if main route succeeds.
@@ -425,8 +503,14 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 						targetURL = plan.TargetURL
 					}
 					for _, preRoute := range scenario.Routes {
-						if !executeSetupRoute(ctx, defaultClient, httpOneClient, targetURL, preRoute, vars) {
+						responseTimeMS, success := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, preRoute, vars)
+						if !success {
 							preSuccess = false
+						}
+						if !inWarmup {
+							metricsLock.Lock()
+							accumulator.recordWithRole(preRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "pre")
+							metricsLock.Unlock()
 						}
 					}
 				}
@@ -465,25 +549,20 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 						targetURL = plan.TargetURL
 					}
 					for _, postRoute := range scenario.Routes {
-						if !executeSetupRoute(ctx, defaultClient, httpOneClient, targetURL, postRoute, vars) {
+						responseTimeMS, success := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, postRoute, vars)
+						if !success {
 							postSuccess = false
+						}
+						if !inWarmup {
+							metricsLock.Lock()
+							accumulator.recordWithRole(postRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "post")
+							metricsLock.Unlock()
 						}
 					}
 				}
 
 				// Mark request as failed if any pre/post route failed, or if main route failed
 				finalSuccess := success && preSuccess && postSuccess
-
-				// Check if warmup phase has ended
-				now := time.Now()
-				metricsLock.Lock()
-				if warmupDurationSec > 0 && !metricsStarted && now.After(warmupEndTime) {
-					// Warmup phase just ended, reset accumulator for main test
-					metricsStarted = true
-					accumulator = newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
-				}
-				inWarmup := warmupDurationSec > 0 && !metricsStarted
-				metricsLock.Unlock()
 
 				// Record metrics only after warmup phase
 				if !inWarmup {
@@ -508,21 +587,33 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 // It applies injections from vars, then runs extractors against the response, mutating vars.
 // Returns true if the route succeeded, false otherwise.
 func executeSetupRoute(ctx context.Context, defaultClient, httpOneClient *http.Client, targetURL string, route domexec.RouteDefinition, vars map[string]string) bool {
+	_, success := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, route, vars)
+	return success
+}
+
+func executeSetupRouteWithMetrics(
+	ctx context.Context,
+	defaultClient, httpOneClient *http.Client,
+	targetURL string,
+	route domexec.RouteDefinition,
+	vars map[string]string,
+) (float64, bool) {
+	start := time.Now()
 	route = domexec.ApplyInjections(route, vars)
 
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {
-		return false
+		return 0, false
 	}
 
 	bodyBytes, err := buildRequestBody(route)
 	if err != nil {
-		return false
+		return 0, false
 	}
 
 	req, err := http.NewRequestWithContext(ctx, route.Method, requestURL, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return false
+		return 0, false
 	}
 
 	for key, value := range route.Headers {
@@ -539,7 +630,7 @@ func executeSetupRoute(ctx context.Context, defaultClient, httpOneClient *http.C
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	defer resp.Body.Close()
 
@@ -550,7 +641,8 @@ func executeSetupRoute(ctx context.Context, defaultClient, httpOneClient *http.C
 		extractVars(route, resp.StatusCode, resp.Header, body, vars)
 	}
 
-	return success
+	elapsed := time.Since(start).Seconds() * 1000 // Convert to milliseconds
+	return elapsed, success
 }
 
 // extractVars runs all route extractors against the response, writing non-empty results into vars.
@@ -889,6 +981,13 @@ func resolveParamValue(val any, stableKey string) string {
 
 func routeKey(route domexec.RouteDefinition) string {
 	return fmt.Sprintf("%s %s", route.Method, route.Path)
+}
+
+func routeKeyWithRole(route domexec.RouteDefinition, role string) string {
+	if role == "" {
+		return routeKey(route)
+	}
+	return fmt.Sprintf("%s %s [%s]", route.Method, route.Path, role)
 }
 
 func maxInt(left int, right int) int {

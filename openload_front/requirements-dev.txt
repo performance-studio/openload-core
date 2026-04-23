@@ -1,0 +1,5 @@
+# Development dependencies for OpenLoad frontend
+-r requirements.txt
+
+# Code quality tools
+ruff>=0.4.0

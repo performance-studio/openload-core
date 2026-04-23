@@ -1,7 +1,7 @@
 """Scenario manager abstraction to reduce state dispatch boilerplate."""
 
 from copy import deepcopy
-from typing import Any
+
 from .state import HTTPRouteConfig
 
 
@@ -62,6 +62,6 @@ class ScenarioManager:
     def get_active_body_fields(self) -> list:
         """Get body fields for currently active scenario."""
         routes = self.get_active_routes()
-        if routes and hasattr(routes[0], 'body_payload'):
+        if routes and hasattr(routes[0], "body_payload"):
             return routes[0].body_payload.fields
         return []

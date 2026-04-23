@@ -3,6 +3,7 @@
 
 class FilterValue:
     """Filter constant values."""
+
     ALL = "all"
     ACTIVE = "active"
     INACTIVE = "inactive"
@@ -10,6 +11,7 @@ class FilterValue:
 
 class SortField:
     """Sort field constants."""
+
     CREATED_AT = "created_at"
     NAME = "name"
     STATUS = "status"
@@ -18,6 +20,7 @@ class SortField:
 
 class RunStatus:
     """Run status constants."""
+
     QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -32,6 +35,7 @@ class RunStatus:
 
 class HTTPMethod:
     """HTTP method constants."""
+
     GET = "GET"
     POST = "POST"
     PUT = "PUT"
@@ -48,6 +52,7 @@ class HTTPMethod:
 
 class Protocol:
     """Protocol type constants."""
+
     HTTP = "http"
     GRPC = "grpc"
     GRAPHQL = "graphql"
@@ -62,6 +67,7 @@ class Protocol:
 
 class LoadProfile:
     """Load profile constants."""
+
     SMOKE = "smoke"
     LOAD = "load"
     STRESS = "stress"
@@ -77,6 +83,7 @@ class LoadProfile:
 
 class LoadMode:
     """Load mode constants (how to distribute load)."""
+
     WORKERS = "workers"
     RPS = "rps"
 
@@ -88,12 +95,14 @@ class LoadMode:
 
 class RunMode:
     """Run mode constants."""
+
     SINGLE = "single"
     SCHEDULED = "scheduled"
 
 
 class ImportStrategy:
     """Import strategy constants."""
+
     SINGLE = "single"
     ROUND_ROBIN = "round-robin"
     RANDOM = "random"
@@ -106,6 +115,7 @@ class ImportStrategy:
 
 class ImportMode:
     """Import mode constants."""
+
     SINGLE = "single"
     MULTI = "multi"
 
@@ -117,6 +127,7 @@ class ImportMode:
 
 class BodyContentType:
     """Body content type constants."""
+
     NONE = "none"
     JSON = "json"
     TEXT = "text"
@@ -132,6 +143,7 @@ class BodyContentType:
 
 class ParameterCollection:
     """Parameter collection constants."""
+
     PATH_PARAMS = "path_params"
     QUERY_PARAMS = "query_params"
     HEADERS = "headers"

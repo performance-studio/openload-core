@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 class HTTPURLItem(BaseModel):
     """HTTP URL definition for state."""
+
     method: str = "GET"
     path: str = ""
     description: str = ""
@@ -12,6 +13,7 @@ class HTTPURLItem(BaseModel):
 
 class GRPCMethodItem(BaseModel):
     """gRPC method definition for state."""
+
     name: str = ""
     description: str = ""
     request_type: str = ""
@@ -20,6 +22,7 @@ class GRPCMethodItem(BaseModel):
 
 class ServiceModel(BaseModel):
     """Service model for state."""
+
     id: int = 0
     project_id: int = 0
     iid: str = ""
@@ -36,6 +39,7 @@ class ServiceModel(BaseModel):
 
 class ProjectModel(BaseModel):
     """Project model for state."""
+
     id: int = 0
     iid: str = ""
     name: str = ""

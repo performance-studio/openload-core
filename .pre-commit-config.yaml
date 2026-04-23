@@ -1,0 +1,20 @@
+# Pre-commit hooks for OpenLoad
+# Install: pip install pre-commit
+# Setup: pre-commit install
+# Run manually: pre-commit run --all-files
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.4.0
+    hooks:
+      - id: ruff
+        args: [--fix, --config=openload_front/ruff.toml]
+        name: "Ruff - Fix Python issues"
+        language_version: python3
+        exclude: ^openload_front/(\.web|\.states|__pycache__)
+
+      - id: ruff-format
+        args: [--config=openload_front/ruff.toml]
+        name: "Ruff - Format Python code"
+        language_version: python3
+        exclude: ^openload_front/(\.web|\.states|__pycache__)

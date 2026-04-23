@@ -1,6 +1,6 @@
 import reflex as rx
 
-from ..shared.components import base_page, action_card
+from ..shared.components import action_card, base_page
 
 
 @rx.page(route="/", title="OpenLoad")

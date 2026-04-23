@@ -2,6 +2,8 @@
 
 import reflex as rx
 
+from ...shared.components.badges import protocol_badge_small
+
 
 def scheduled_run_card(scheduled_run: rx.Var) -> rx.Component:
     """Card component for displaying a scheduled run."""
@@ -11,10 +13,15 @@ def scheduled_run_card(scheduled_run: rx.Var) -> rx.Component:
                 rx.hstack(
                     rx.vstack(
                         rx.heading(scheduled_run.name, size="4"),
-                        rx.text(
-                            f"{scheduled_run.kind.upper()} • {scheduled_run.load_profile}",
-                            size="2",
-                            color=rx.color("gray", 11),
+                        rx.hstack(
+                            protocol_badge_small(scheduled_run.kind),
+                            rx.text(
+                                scheduled_run.load_profile,
+                                size="2",
+                                color=rx.color("gray", 11),
+                            ),
+                            spacing="2",
+                            align="center",
                         ),
                         spacing="1",
                         align="start",

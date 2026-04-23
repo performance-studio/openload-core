@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+
 from copy import deepcopy
 
 import reflex as rx
+
 from pydantic import BaseModel, Field
 
-from ...core.api import create_run_safe, ProjectAPIClient, ScheduledAPIClient, AnalyticsAPIClient
+from ...core.api import AnalyticsAPIClient, ProjectAPIClient, ScheduledAPIClient, create_run_safe
 from ...core.services.project_service import get_projects
 from ...shared.constants.filters import HTTPMethod, LoadProfile
 from ...shared.utils import parse_query_params
@@ -71,25 +73,25 @@ class BodyPayloadConfig(BaseModel):
 
 
 class ExtractorConfig(BaseModel):
-    source: str = "body"    # "body" | "header" | "status"
-    rule: str = ""          # JSONPath e.g. "$.id"  or regex e.g. "token=([^&]+)"
-    var_name: str = ""      # name of the variable to store the extracted value
+    source: str = "body"  # "body" | "header" | "status"
+    rule: str = ""  # JSONPath e.g. "$.id"  or regex e.g. "token=([^&]+)"
+    var_name: str = ""  # name of the variable to store the extracted value
 
 
 class InjectionConfig(BaseModel):
-    into: str = "path"      # "path" | "header" | "body"
-    key: str = ""           # path placeholder, header name, or body key
-    var_name: str = ""      # which variable to inject
+    into: str = "path"  # "path" | "header" | "body"
+    key: str = ""  # path placeholder, header name, or body key
+    var_name: str = ""  # which variable to inject
 
 
 class ValidatorConfig(BaseModel):
-    type: str = "exact"     # "exact" | "regex" | "jsonpath"
-    rule: str = ""          # exact string, regex pattern, or jsonpath expression
+    type: str = "exact"  # "exact" | "regex" | "jsonpath"
+    rule: str = ""  # exact string, regex pattern, or jsonpath expression
 
 
 class BodyParamConfig(BaseModel):
-    name: str = ""          # variable name, used as $name in body template
-    values_str: str = ""    # comma-separated list of values to cycle through
+    name: str = ""  # variable name, used as $name in body template
+    values_str: str = ""  # comma-separated list of values to cycle through
 
 
 class HTTPRouteConfig(BaseModel):
@@ -123,9 +125,9 @@ class WebSocketRouteConfig(BaseModel):
 class ScenarioConfig(BaseModel):
     scenario_id: str = ""
     label: str = "Main"
-    role: str = "main"   # "pre" | "main" | "post"
+    role: str = "main"  # "pre" | "main" | "post"
     order: int = 0
-    kind: str = "http"   # "http" | "websocket"
+    kind: str = "http"  # "http" | "websocket"
     target_url: str = ""
     test_name: str = ""
     http_routes: list[HTTPRouteConfig] = Field(default_factory=lambda: [HTTPRouteConfig()])
@@ -155,7 +157,7 @@ class LoadTestState(rx.State):
     duration_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["duration_seconds"]
     ws_failure_percentage: str = "5"
     http_routes: list[HTTPRouteConfig] = [default_route()]
-    ws_routes: list[WebSocketRouteConfig] = [default_ws_route()]
+    ws_routes: list[WebSocketRouteConfig] = []  # Start empty; user explicitly adds routes
     grpc_service: str = ""
     grpc_method: str = ""
     grpc_notes: str = ""
@@ -198,6 +200,8 @@ class LoadTestState(rx.State):
     # "Main" scenario uses the flat fields above; pre/post are stored here.
     scenarios: list[ScenarioConfig] = []
     active_scenario_id: str = "main"
+    editing_scenario_id: str = ""
+    editing_scenario_label: str = ""
 
     # ── Basic setters ──────────────────────────────────────────────────────────
 
@@ -322,7 +326,9 @@ class LoadTestState(rx.State):
         getattr(routes[route_index], collection).pop(item_index)
         self.http_routes = routes
 
-    def update_http_route_item(self, route_index: int, collection: str, item_index: int, field: str, value: str) -> None:
+    def update_http_route_item(
+        self, route_index: int, collection: str, item_index: int, field: str, value: str
+    ) -> None:
         routes = deepcopy(self.http_routes)
         setattr(getattr(routes[route_index], collection)[item_index], field, value)
         self.http_routes = routes
@@ -464,9 +470,7 @@ class LoadTestState(rx.State):
 
     def remove_active_ws_route(self, index: int) -> None:
         routes = self._get_active_ws_routes()
-        if len(routes) == 1:
-            routes[0] = WebSocketRouteConfig()
-        elif 0 <= index < len(routes):
+        if 0 <= index < len(routes):
             routes.pop(index)
         self._set_active_ws_routes(routes)
 
@@ -601,6 +605,32 @@ class LoadTestState(rx.State):
         group[idx].order, group[idx + 1].order = group[idx + 1].order, group[idx].order
         self.scenarios = scenarios
 
+    def start_rename_scenario(self, scenario_id: str) -> None:
+        for sc in self.scenarios:
+            if sc.scenario_id == scenario_id:
+                self.editing_scenario_id = scenario_id
+                self.editing_scenario_label = sc.label
+                return
+
+    def set_editing_scenario_label(self, label: str) -> None:
+        self.editing_scenario_label = label
+
+    def confirm_rename_scenario(self) -> None:
+        if not self.editing_scenario_id:
+            return
+        scenarios = deepcopy(self.scenarios)
+        for sc in scenarios:
+            if sc.scenario_id == self.editing_scenario_id:
+                sc.label = self.editing_scenario_label.strip() or sc.label
+                break
+        self.scenarios = scenarios
+        self.editing_scenario_id = ""
+        self.editing_scenario_label = ""
+
+    def cancel_rename_scenario(self) -> None:
+        self.editing_scenario_id = ""
+        self.editing_scenario_label = ""
+
     # ── Active-scenario helpers ────────────────────────────────────────────────
 
     def _get_active_routes(self) -> list[HTTPRouteConfig]:
@@ -691,7 +721,9 @@ class LoadTestState(rx.State):
             getattr(routes[route_index], collection).pop(item_index)
             self._set_active_routes(routes)
 
-    def update_active_route_item(self, route_index: int, collection: str, item_index: int, field: str, value: str) -> None:
+    def update_active_route_item(
+        self, route_index: int, collection: str, item_index: int, field: str, value: str
+    ) -> None:
         if self.active_scenario_id == "main":
             self.update_http_route_item(route_index, collection, item_index, field, value)
         else:
@@ -870,7 +902,7 @@ class LoadTestState(rx.State):
             else:
                 if not self.import_key.strip():
                     return
-                lines = [l.strip() for l in self.import_text.splitlines() if l.strip()]
+                lines = [line.strip() for line in self.import_text.splitlines() if line.strip()]
                 if not lines:
                     return
                 name = self.import_key.strip()
@@ -904,10 +936,12 @@ class LoadTestState(rx.State):
             else:
                 if not self.import_key.strip():
                     return
-                lines = [l.strip() for l in self.import_text.splitlines() if l.strip()]
+                lines = [line.strip() for line in self.import_text.splitlines() if line.strip()]
                 if not lines:
                     return
-                new_item = KeyValueItem(key=self.import_key, value=lines[0], values=lines, strategy=self.import_strategy)
+                new_item = KeyValueItem(
+                    key=self.import_key, value=lines[0], values=lines, strategy=self.import_strategy
+                )
                 existing_idx = next((i for i, item in enumerate(items) if item.key == self.import_key), None)
                 if existing_idx is not None:
                     items[existing_idx] = new_item
@@ -1096,17 +1130,16 @@ class LoadTestState(rx.State):
                 rd["body_template"] = route.body_payload.text_body
                 rd["body_params"] = [
                     {"name": p.name, "values": [v.strip() for v in p.values_str.split(",") if v.strip()]}
-                    for p in route.body_params if p.name
+                    for p in route.body_params
+                    if p.name
                 ]
             if route.extractors:
                 rd["extractors"] = [
-                    {"source": e.source, "rule": e.rule, "var_name": e.var_name}
-                    for e in route.extractors
+                    {"source": e.source, "rule": e.rule, "var_name": e.var_name} for e in route.extractors
                 ]
             if route.injections:
                 rd["injections"] = [
-                    {"into": inj.into, "key": inj.key, "var_name": inj.var_name}
-                    for inj in route.injections
+                    {"into": inj.into, "key": inj.key, "var_name": inj.var_name} for inj in route.injections
                 ]
             result.append(rd)
         return result
@@ -1117,28 +1150,25 @@ class LoadTestState(rx.State):
 
         scenario_list = []
         for sc in sorted([s for s in self.scenarios if s.role == "pre"], key=lambda s: s.order):
-            scenario_list.append({
-                "role": "pre",
-                "label": sc.label,
-                "order": sc.order,
-                "target_url": sc.target_url,
-                "routes": self._build_route_dicts(sc.http_routes),
-            })
-        scenario_list.append({
-            "role": "main",
-            "label": "Main",
-            "order": 0,
-            "target_url": self.target_url,
-            "routes": main_routes,
-        })
+            scenario_list.append(
+                {
+                    "role": "pre",
+                    "label": sc.label,
+                    "order": sc.order,
+                    "target_url": sc.target_url,
+                    "routes": self._build_route_dicts(sc.http_routes),
+                }
+            )
         for sc in sorted([s for s in self.scenarios if s.role == "post"], key=lambda s: s.order):
-            scenario_list.append({
-                "role": "post",
-                "label": sc.label,
-                "order": sc.order,
-                "target_url": sc.target_url,
-                "routes": self._build_route_dicts(sc.http_routes),
-            })
+            scenario_list.append(
+                {
+                    "role": "post",
+                    "label": sc.label,
+                    "order": sc.order,
+                    "target_url": sc.target_url,
+                    "routes": self._build_route_dicts(sc.http_routes),
+                }
+            )
 
         load_shape = {
             "load_value": int(self.load_value or "0") if self.load_value else None,
@@ -1187,18 +1217,17 @@ class LoadTestState(rx.State):
             if route.extractors:
                 rd["extractors"] = [
                     {"source": e.source, "rule": e.rule, "var_name": e.var_name}
-                    for e in route.extractors if e.var_name and e.rule
+                    for e in route.extractors
+                    if e.var_name and e.rule
                 ]
             if route.injections:
                 rd["injections"] = [
                     {"into": inj.into, "key": inj.key, "var_name": inj.var_name}
-                    for inj in route.injections if inj.var_name and inj.key
+                    for inj in route.injections
+                    if inj.var_name and inj.key
                 ]
             if route.validators:
-                rd["validators"] = [
-                    {"type": v.type, "rule": v.rule}
-                    for v in route.validators if v.rule
-                ]
+                rd["validators"] = [{"type": v.type, "rule": v.rule} for v in route.validators if v.rule]
             result.append(rd)
         return result
 
@@ -1212,32 +1241,29 @@ class LoadTestState(rx.State):
                 routes = self._build_ws_route_dicts(sc.ws_routes)
             else:
                 routes = self._build_route_dicts(sc.http_routes)
-            scenario_list.append({
-                "role": "pre",
-                "label": sc.label,
-                "order": sc.order,
-                "target_url": sc.target_url,
-                "routes": routes,
-            })
-        scenario_list.append({
-            "role": "main",
-            "label": "Main",
-            "order": 0,
-            "target_url": self.target_url,
-            "routes": main_routes,
-        })
+            scenario_list.append(
+                {
+                    "role": "pre",
+                    "label": sc.label,
+                    "order": sc.order,
+                    "target_url": sc.target_url,
+                    "routes": routes,
+                }
+            )
         for sc in sorted([s for s in self.scenarios if s.role == "post"], key=lambda s: s.order):
             if sc.kind == "websocket":
                 routes = self._build_ws_route_dicts(sc.ws_routes)
             else:
                 routes = self._build_route_dicts(sc.http_routes)
-            scenario_list.append({
-                "role": "post",
-                "label": sc.label,
-                "order": sc.order,
-                "target_url": sc.target_url,
-                "routes": routes,
-            })
+            scenario_list.append(
+                {
+                    "role": "post",
+                    "label": sc.label,
+                    "order": sc.order,
+                    "target_url": sc.target_url,
+                    "routes": routes,
+                }
+            )
 
         load_shape = {
             "load_value": int(self.load_value or "0") if self.load_value else None,
@@ -1302,10 +1328,7 @@ class LoadTestState(rx.State):
             return False
         if not self.ws_routes:
             return False
-        for route in self.ws_routes:
-            if not route.path.strip():
-                return False
-        return True
+        return all(route.path.strip() for route in self.ws_routes)
 
     # ── Submission ─────────────────────────────────────────────────────────────
 
@@ -1345,7 +1368,9 @@ class LoadTestState(rx.State):
             else:
                 error = response.get("error", "Unknown error")
                 if "already exists" in error:
-                    self.submission_message = "A scheduled run already exists for this service with this cron expression."
+                    self.submission_message = (
+                        "A scheduled run already exists for this service with this cron expression."
+                    )
                 else:
                     self.submission_message = f"Scheduled run creation failed: {error}"
         else:
@@ -1401,7 +1426,7 @@ class LoadTestState(rx.State):
                 self.submission_message = response.get("error", "Failed to save changes")
         except Exception as e:
             self.submission_error = True
-            self.submission_message = f"Error saving changes: {str(e)}"
+            self.submission_message = f"Error saving changes: {e!s}"
 
     # ── Prefill ────────────────────────────────────────────────────────────────
 
@@ -1458,19 +1483,23 @@ class LoadTestState(rx.State):
 
         # Load extractors
         for ext_config in route_config.get("extractors", []):
-            route.extractors.append(ExtractorConfig(
-                source=ext_config.get("source", "body"),
-                rule=ext_config.get("rule", ""),
-                var_name=ext_config.get("var_name", ""),
-            ))
+            route.extractors.append(
+                ExtractorConfig(
+                    source=ext_config.get("source", "body"),
+                    rule=ext_config.get("rule", ""),
+                    var_name=ext_config.get("var_name", ""),
+                )
+            )
 
         # Load injections
         for inj_config in route_config.get("injections", []):
-            route.injections.append(InjectionConfig(
-                into=inj_config.get("into", "path"),
-                key=inj_config.get("key", ""),
-                var_name=inj_config.get("var_name", ""),
-            ))
+            route.injections.append(
+                InjectionConfig(
+                    into=inj_config.get("into", "path"),
+                    key=inj_config.get("key", ""),
+                    var_name=inj_config.get("var_name", ""),
+                )
+            )
 
         # Load body params
         body_template = route_config.get("body_template", "")
@@ -1479,10 +1508,12 @@ class LoadTestState(rx.State):
             route.body_payload.content_type = "json"
         for bp_config in route_config.get("body_params", []):
             values = bp_config.get("values", [])
-            route.body_params.append(BodyParamConfig(
-                name=bp_config.get("name", ""),
-                values_str=", ".join(values),
-            ))
+            route.body_params.append(
+                BodyParamConfig(
+                    name=bp_config.get("name", ""),
+                    values_str=", ".join(values),
+                )
+            )
 
         return route
 
@@ -1630,6 +1661,7 @@ class LoadTestState(rx.State):
             if body_config.content_type == "json" and body_config.text_body:
                 try:
                     import json
+
                     return json.loads(body_config.text_body)
                 except (json.JSONDecodeError, ValueError) as e:
                     logging.warning(f"Failed to parse JSON body: {e}")

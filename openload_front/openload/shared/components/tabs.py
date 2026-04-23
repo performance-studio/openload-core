@@ -16,14 +16,8 @@ def TabButton(
     value: str | None = None,
     on_change: Any = None,
 ) -> rx.Component:
-    triggers = [
-        rx.tabs.trigger(tab["label"], value=tab["value"])
-        for tab in tabs
-    ]
-    content_panels = [
-        rx.tabs.content(tab["content"], value=tab["value"])
-        for tab in tabs
-    ]
+    triggers = [rx.tabs.trigger(tab["label"], value=tab["value"]) for tab in tabs]
+    content_panels = [rx.tabs.content(tab["content"], value=tab["value"]) for tab in tabs]
 
     return rx.tabs.root(
         rx.tabs.list(*triggers),

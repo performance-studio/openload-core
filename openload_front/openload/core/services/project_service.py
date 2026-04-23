@@ -44,9 +44,7 @@ def get_service(project_iid: str, service_iid: str) -> dict | None:
 
 def create_project(iid: str, name: str, description: str = "") -> dict:
     """Create a new project."""
-    result = ProjectAPIClient.create_project(
-        {"iid": iid, "name": name, "description": description}
-    )
+    result = ProjectAPIClient.create_project({"iid": iid, "name": name, "description": description})
     invalidate_projects_cache()
     return result
 

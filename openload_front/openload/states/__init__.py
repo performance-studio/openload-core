@@ -1,10 +1,17 @@
+from ..features.projects.state import ProjectState
 from .analytics import AnalyticsState
+from .compare_selection import CompareSelectionState
 from .load_test import LoadTestState
 from .run_analytics_state import RunAnalyticsState
-from .sidebar import SidebarState
 from .scheduled import ScheduledRunsState
-from .compare_selection import CompareSelectionState
-from ..features.projects.state import ProjectState
+from .sidebar import SidebarState
 
-
-__all__ = ['AnalyticsState', 'LoadTestState', 'RunAnalyticsState', 'SidebarState', 'ProjectState', 'ScheduledRunsState', 'CompareSelectionState']
+__all__ = [
+    "AnalyticsState",
+    "CompareSelectionState",
+    "LoadTestState",
+    "ProjectState",
+    "RunAnalyticsState",
+    "ScheduledRunsState",
+    "SidebarState",
+]

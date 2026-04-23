@@ -1,6 +1,7 @@
 """HTTP client for OpenLoad analytics API."""
 
 import os
+
 import httpx
 
 
@@ -60,15 +61,15 @@ class AnalyticsAPIClient:
                 params["service_iid"] = service_iid
             if run_type:
                 params["run_type"] = run_type
-            response = client.get(
-                f"{base_url}/api/v1/runs", params=params
-            )
+            response = client.get(f"{base_url}/api/v1/runs", params=params)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
             return {
-                "runs": [], "total": 0,
-                "page": page, "page_size": page_size,
+                "runs": [],
+                "total": 0,
+                "page": page,
+                "page_size": page_size,
             }
 
     @classmethod
@@ -96,12 +97,15 @@ class AnalyticsAPIClient:
             return []
 
     @classmethod
-    def get_request_stats(cls, run_id: str) -> list[dict]:
+    def get_request_stats(cls, run_id: str, scenario_role: str = "") -> list[dict]:
         """Get request statistics for a specific run. Returns empty list on error."""
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
-            response = client.get(f"{base_url}/api/v1/runs/{run_id}/request-stats")
+            url = f"{base_url}/api/v1/runs/{run_id}/request-stats"
+            if scenario_role:
+                url += f"?scenario_role={scenario_role}"
+            response = client.get(url)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
@@ -205,18 +209,14 @@ class ProjectAPIClient:
     def list_projects(cls) -> list[dict]:
         try:
             r = cls._get_client()
-            response = r.get(
-                f"{cls._get_base_url()}/api/v1/projects"
-            )
+            response = r.get(f"{cls._get_base_url()}/api/v1/projects")
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
             return []
 
     @classmethod
-    def list_projects_paginated(
-        cls, page: int = 1, page_size: int = 20
-    ) -> dict:
+    def list_projects_paginated(cls, page: int = 1, page_size: int = 20) -> dict:
         """Returns {projects, total, page, page_size}."""
         try:
             r = cls._get_client()
@@ -228,8 +228,10 @@ class ProjectAPIClient:
             return response.json()
         except httpx.HTTPError:
             return {
-                "projects": [], "total": 0,
-                "page": page, "page_size": page_size,
+                "projects": [],
+                "total": 0,
+                "page": page,
+                "page_size": page_size,
             }
 
     @classmethod
@@ -251,8 +253,10 @@ class ProjectAPIClient:
             return response.json()
         except httpx.HTTPError:
             return {
-                "services": [], "total": 0,
-                "page": page, "page_size": page_size,
+                "services": [],
+                "total": 0,
+                "page": page,
+                "page_size": page_size,
             }
 
     @classmethod
@@ -269,9 +273,7 @@ class ProjectAPIClient:
     def create_project(cls, payload: dict) -> dict:
         try:
             r = cls._get_client()
-            response = r.post(
-                f"{cls._get_base_url()}/api/v1/projects", json=payload
-            )
+            response = r.post(f"{cls._get_base_url()}/api/v1/projects", json=payload)
             response.raise_for_status()
             return {"ok": True, "data": response.json()}
         except httpx.HTTPStatusError as exc:
@@ -283,9 +285,7 @@ class ProjectAPIClient:
     def list_services(cls, project_iid: str) -> list[dict]:
         try:
             r = cls._get_client()
-            response = r.get(
-                f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services"
-            )
+            response = r.get(f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services")
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
@@ -295,9 +295,7 @@ class ProjectAPIClient:
     def get_service(cls, project_iid: str, service_iid: str) -> dict | None:
         try:
             r = cls._get_client()
-            response = r.get(
-                f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services/{service_iid}"
-            )
+            response = r.get(f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services/{service_iid}")
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
@@ -364,9 +362,7 @@ class ProjectAPIClient:
     def delete_service(cls, project_iid: str, service_iid: str) -> dict:
         try:
             r = cls._get_client()
-            response = r.delete(
-                f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services/{service_iid}"
-            )
+            response = r.delete(f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services/{service_iid}")
             response.raise_for_status()
             return {"ok": True}
         except httpx.HTTPStatusError as exc:
@@ -386,9 +382,7 @@ def create_run_safe(payload: dict) -> dict:
         response = exc.response
         return {
             "ok": False,
-            "status_code": (
-                response.status_code if response is not None else None
-            ),
+            "status_code": (response.status_code if response is not None else None),
             "error": response.text if response is not None else str(exc),
         }
     except httpx.HTTPError as exc:
@@ -436,9 +430,7 @@ class ScheduledAPIClient:
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
-            response = client.get(
-                f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}"
-            )
+            response = client.get(f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}")
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
@@ -469,9 +461,7 @@ class ScheduledAPIClient:
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
-            response = client.delete(
-                f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}"
-            )
+            response = client.delete(f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}")
             response.raise_for_status()
             return {"ok": True}
         except httpx.HTTPError as exc:
@@ -520,9 +510,7 @@ class ScheduledAPIClient:
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
-            response = client.get(
-                f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}/executions"
-            )
+            response = client.get(f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}/executions")
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:

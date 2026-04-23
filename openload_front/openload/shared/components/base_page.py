@@ -1,7 +1,7 @@
 import reflex as rx
 
-from .sidebar import Sidebar
 from ...states import SidebarState
+from .sidebar import Sidebar
 
 
 def base_page(page: rx.Component) -> rx.Component:

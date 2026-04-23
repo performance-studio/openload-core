@@ -1,0 +1,49 @@
+# Ruff configuration for OpenLoad frontend
+# Ruff is a fast Python linter and formatter
+
+# Global settings
+line-length = 120
+exclude = [".venv", "__pycache__", ".web", ".states"]
+
+[lint]
+# Enable multiple rule sets
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # Pyflakes (undefined names, unused imports)
+    "I",      # isort (import sorting)
+    "N",      # pep8-naming (naming conventions)
+    "UP",     # pyupgrade (modernize Python syntax)
+    "B",      # flake8-bugbear (bug detection)
+    "C4",     # flake8-comprehensions
+    "SIM",    # flake8-simplify
+    "RUF",    # Ruff-specific rules
+]
+
+# Ignore specific rules that conflict with Reflex patterns
+ignore = [
+    "E501",   # Line too long (let's allow longer lines for readability)
+    "B008",   # Do not perform function calls in argument defaults
+    "B006",   # Do not use mutable data structures for argument defaults
+    "SIM108", # Use ternary operator (conflicts with rx.cond)
+    "N818",   # Exception name should end with `Error`
+    "N802",   # Function name should be lowercase (component factories use PascalCase in Reflex)
+    "RUF012", # Mutable default value for class attribute (required for Reflex state)
+]
+
+[lint.isort]
+# Import sorting configuration
+known-first-party = ["openload"]
+known-local-folder = ["."]
+lines-between-types = 1
+
+[lint.per-file-ignores]
+# Allow unused imports in __init__.py and openload.py for public APIs and page registration
+"__init__.py" = ["F401"]
+"openload.py" = ["F401"]  # Pages are registered via @rx.page decorator as side effect of import
+
+[format]
+# Code formatting rules
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false

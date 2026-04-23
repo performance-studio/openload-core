@@ -62,6 +62,7 @@ type RequestStat struct {
 	RunID       uint    `gorm:"index;not null" json:"run_id"`
 	Type        string  `json:"type"`
 	Name        string  `json:"name"`
+	ScenarioRole string `gorm:"default:''" json:"scenario_role"`
 	Requests    int     `json:"requests"`
 	Failures    int     `json:"failures"`
 	Median      float64 `json:"median"`

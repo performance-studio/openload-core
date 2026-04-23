@@ -1,30 +1,29 @@
-from .index import index
-from .projects import projects
-from .create_project import create_project
-from .project_detail import project_detail
-from .create_service import create_service
-from .service_detail import service_detail
-from .create_test import create_test
-from .not_found_page import not_found
 from .analytics import analytics
 from .analytics_run import run_analytics  # imports from package/module
-from .scheduled_runs import scheduled_runs, scheduled_run_detail, edit_scheduled_run
 from .compare import compare
-
+from .create_project import create_project
+from .create_service import create_service
+from .create_test import create_test
+from .index import index
+from .not_found_page import not_found
+from .project_detail import project_detail
+from .projects import projects
+from .scheduled_runs import edit_scheduled_run, scheduled_run_detail, scheduled_runs
+from .service_detail import service_detail
 
 __all__ = [
-    "index",
-    "projects",
-    "create_project",
-    "project_detail",
-    "create_service",
-    "service_detail",
-    "create_test",
-    "not_found",
     "analytics",
-    "run_analytics",
-    "scheduled_runs",
-    "scheduled_run_detail",
-    "edit_scheduled_run",
     "compare",
+    "create_project",
+    "create_service",
+    "create_test",
+    "edit_scheduled_run",
+    "index",
+    "not_found",
+    "project_detail",
+    "projects",
+    "run_analytics",
+    "scheduled_run_detail",
+    "scheduled_runs",
+    "service_detail",
 ]

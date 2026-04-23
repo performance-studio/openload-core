@@ -1,4 +1,4 @@
-"""Scenario tab bar: [ + Pre ] [ Pre 1 ← → × ] ... [ Main ] ... [ Post 1 ← → × ] [ + Post ]"""
+"""Scenario tab bar: [ + Pre ] [ Pre 1 ← → x ] ... [ Main ] ... [ Post 1 ← → x ] [ + Post ]"""
 
 from typing import Any
 
@@ -10,6 +10,8 @@ from ...states import LoadTestState
 def _scenario_pill(scenario: Any, role: str) -> rx.Component:
     """Single pre or post scenario tab pill with move arrows and delete."""
     is_active = LoadTestState.active_scenario_id == scenario.scenario_id
+    is_editing = LoadTestState.editing_scenario_id == scenario.scenario_id
+
     return rx.hstack(
         rx.icon_button(
             rx.icon("chevron-left", size=12),
@@ -18,17 +20,49 @@ def _scenario_pill(scenario: Any, role: str) -> rx.Component:
             on_click=LoadTestState.move_scenario_left(scenario.scenario_id),
             color_scheme="gray",
         ),
-        rx.button(
-            scenario.label,
-            size="2",
-            variant=rx.cond(is_active, "solid", "soft"),
-            color_scheme=rx.cond(
-                rx.cond(role == "pre", True, False),
-                "orange",
-                "blue",
+        rx.cond(
+            is_editing,
+            # Edit mode: input + confirm + cancel
+            rx.hstack(
+                rx.input(
+                    value=LoadTestState.editing_scenario_label,
+                    on_change=LoadTestState.set_editing_scenario_label,
+                    size="1",
+                    width="80px",
+                    on_blur=LoadTestState.confirm_rename_scenario,
+                ),
+                rx.icon_button(
+                    rx.icon("check", size=12),
+                    size="1",
+                    variant="ghost",
+                    color_scheme="green",
+                    on_click=LoadTestState.confirm_rename_scenario,
+                ),
+                rx.icon_button(
+                    rx.icon("x", size=12),
+                    size="1",
+                    variant="ghost",
+                    color_scheme="red",
+                    on_click=LoadTestState.cancel_rename_scenario,
+                ),
+                spacing="1",
+                align="center",
+                flex="1",
             ),
-            on_click=LoadTestState.set_active_scenario(scenario.scenario_id),
-            flex="1",
+            # Display mode: button with double-click to edit
+            rx.button(
+                scenario.label,
+                size="2",
+                variant=rx.cond(is_active, "solid", "soft"),
+                color_scheme=rx.cond(
+                    rx.cond(role == "pre", True, False),
+                    "orange",
+                    "blue",
+                ),
+                on_click=LoadTestState.set_active_scenario(scenario.scenario_id),
+                on_double_click=LoadTestState.start_rename_scenario(scenario.scenario_id),
+                flex="1",
+            ),
         ),
         rx.icon_button(
             rx.icon("chevron-right", size=12),

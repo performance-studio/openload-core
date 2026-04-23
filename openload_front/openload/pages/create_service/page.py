@@ -1,8 +1,8 @@
 import reflex as rx
 
+from ...features.projects.state import ProjectState
 from ...shared.components import base_page
 from ...shared.constants.filters import HTTPMethod
-from ...features.projects.state import ProjectState
 
 
 def _field(label: str, helper: str, component: rx.Component) -> rx.Component:
@@ -310,7 +310,7 @@ def create_service() -> rx.Component:
                                     color="red",
                                 ),
                                 padding="1rem",
-                                border=f"1px solid red",
+                                border="1px solid red",
                                 border_radius="0.5rem",
                                 bg="rgba(255, 0, 0, 0.05)",
                                 width="100%",

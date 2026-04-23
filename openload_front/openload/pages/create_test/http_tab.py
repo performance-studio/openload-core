@@ -3,7 +3,7 @@ from typing import Any
 import reflex as rx
 
 from ...states import LoadTestState
-from .common import top_field, key_value_editor, body_payload_editor, import_dialog
+from .common import body_payload_editor, import_dialog, key_value_editor, top_field
 from .scenarios_tab_bar import scenarios_tab_bar
 
 # Scenario roles
@@ -144,7 +144,9 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 width="100%",
             ),
             rx.box(
-                rx.text("No extractors. Add one to capture values from this response.", size="2", color=rx.color("gray", 10)),
+                rx.text(
+                    "No extractors. Add one to capture values from this response.", size="2", color=rx.color("gray", 10)
+                ),
                 padding="0.5rem",
             ),
         ),
@@ -194,7 +196,11 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 width="100%",
             ),
             rx.box(
-                rx.text("No injections. Add one to use a captured variable in this request.", size="2", color=rx.color("gray", 10)),
+                rx.text(
+                    "No injections. Add one to use a captured variable in this request.",
+                    size="2",
+                    color=rx.color("gray", 10),
+                ),
                 padding="0.5rem",
             ),
         ),
@@ -469,7 +475,11 @@ def global_load_config_card() -> rx.Component:
                 ),
                 top_field(
                     rx.cond(LoadTestState.load_mode == "rps", "Target RPS", "Workers"),
-                    rx.cond(LoadTestState.load_mode == "rps", "Target requests per second.", "Concurrent workers for the run."),
+                    rx.cond(
+                        LoadTestState.load_mode == "rps",
+                        "Target requests per second.",
+                        "Concurrent workers for the run.",
+                    ),
                     rx.input(
                         value=LoadTestState.load_value,
                         type="number",

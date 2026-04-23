@@ -4,9 +4,8 @@ from typing import Any
 
 import reflex as rx
 
-from .base import ProtocolPlugin
 from ..state import LoadTestState
-
+from .base import ProtocolPlugin
 
 EXTRACTOR_SOURCE_OPTIONS = ["body", "header", "status"]
 INJECTION_INTO_OPTIONS = ["path", "header", "body"]
@@ -462,7 +461,7 @@ class WebSocketProtocol(ProtocolPlugin):
             rx.hstack(
                 rx.vstack(
                     rx.hstack(
-                        rx.icon("check-circle", size=14, color=rx.color("green", 10)),
+                        rx.icon("message_circle_check", size=14, color=rx.color("green", 10)),
                         rx.text("Validate Response", size="3", weight="bold"),
                         align="center",
                         spacing="1",
@@ -492,7 +491,9 @@ class WebSocketProtocol(ProtocolPlugin):
                 rx.vstack(
                     rx.hstack(
                         rx.text("Type", size="2", color=rx.color("gray", 10), width="90px"),
-                        rx.text("Rule (exact string | regex | JSONPath)", size="2", color=rx.color("gray", 10), flex="2"),
+                        rx.text(
+                            "Rule (exact string | regex | JSONPath)", size="2", color=rx.color("gray", 10), flex="2"
+                        ),
                         rx.box(width="32px"),
                         width="100%",
                         spacing="2",

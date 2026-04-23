@@ -1,7 +1,7 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...shared.constants.filters import FilterValue, SortField, RunStatus
+from ...shared.constants.filters import FilterValue, RunStatus, SortField
 from ...states import AnalyticsState
 from ...states.compare_selection import CompareSelectionState
 from .common import run_card
@@ -56,7 +56,7 @@ def sidebar_filters() -> rx.Component:
             rx.vstack(
                 rx.text("Status", size="2", weight="bold"),
                 rx.select(
-                    [FilterValue.ALL] + RunStatus.all(),
+                    [FilterValue.ALL, *RunStatus.all()],
                     value=AnalyticsState.filter_status,
                     on_change=AnalyticsState.set_filter_status,
                     width="100%",
@@ -136,74 +136,67 @@ def analytics() -> rx.Component:
                     width="100%",
                     padding="1.5rem",
                 ),
-            # Split panel: sidebar + cards
-            rx.hstack(
-                sidebar_filters(),
-                # Cards panel
-                rx.box(
-                    rx.vstack(
-                        rx.foreach(
-                            AnalyticsState.paginated_runs_var,
-                            lambda run: run_card(
-                                run=run,
-                                back_url=(
-                                    AnalyticsState.current_page_url_encoded
-                                ),
-                            ),
-                        ),
-                        width="100%",
-                        spacing="4",
-                    ),
+                # Split panel: sidebar + cards
+                rx.hstack(
+                    sidebar_filters(),
+                    # Cards panel
                     rx.box(
-                        rx.hstack(
-                            rx.button(
-                                "← Previous",
-                                on_click=AnalyticsState.prev_page,
-                                is_disabled=(
-                                    ~AnalyticsState.has_prev_page
+                        rx.vstack(
+                            rx.foreach(
+                                AnalyticsState.paginated_runs_var,
+                                lambda run: run_card(
+                                    run=run,
+                                    back_url=(AnalyticsState.current_page_url_encoded),
                                 ),
-                                size="1",
                             ),
-                            rx.text(
-                                rx.cond(
-                                    AnalyticsState.total_pages > 0,
-                                    f"Page {AnalyticsState.current_page}"
-                                    f" / {AnalyticsState.total_pages}",
-                                    "No results",
-                                ),
-                                size="2",
-                            ),
-                            rx.button(
-                                "Next →",
-                                on_click=AnalyticsState.next_page,
-                                is_disabled=(
-                                    ~AnalyticsState.has_next_page
-                                ),
-                                size="1",
-                            ),
-                            spacing="2",
-                            justify="center",
+                            width="100%",
+                            spacing="4",
                         ),
-                        position="sticky",
-                        bottom="1.5em",
-                        z_index="40",
-                        padding_y="1rem",
+                        rx.box(
+                            rx.hstack(
+                                rx.button(
+                                    "← Previous",
+                                    on_click=AnalyticsState.prev_page,
+                                    is_disabled=(~AnalyticsState.has_prev_page),
+                                    size="1",
+                                ),
+                                rx.text(
+                                    rx.cond(
+                                        AnalyticsState.total_pages > 0,
+                                        f"Page {AnalyticsState.current_page} / {AnalyticsState.total_pages}",
+                                        "No results",
+                                    ),
+                                    size="2",
+                                ),
+                                rx.button(
+                                    "Next →",
+                                    on_click=AnalyticsState.next_page,
+                                    is_disabled=(~AnalyticsState.has_next_page),
+                                    size="1",
+                                ),
+                                spacing="2",
+                                justify="center",
+                            ),
+                            position="sticky",
+                            bottom="1.5em",
+                            z_index="40",
+                            padding_y="1rem",
+                            width="100%",
+                            display="flex",
+                            justify_content="center",
+                        ),
                         width="100%",
+                        height="100%",
+                        padding="1.5rem",
+                        overflow_y="auto",
+                        overflow_x="hidden",
                         display="flex",
-                        justify_content="center",
+                        flex_direction="column",
                     ),
                     width="100%",
-                    height="100%",
-                    padding="1.5rem",
-                    overflow_y="auto",
-                    overflow_x="hidden",
-                    display="flex",
-                    flex_direction="column",
+                    height="calc(100vh - 130px)",
+                    spacing="0",
                 ),
-                width="100%",
-                height="calc(100vh - 130px)",
-                spacing="0",
-            ),
                 width="100%",
                 height="100vh",
                 spacing="0",
@@ -220,8 +213,7 @@ def analytics() -> rx.Component:
                             rx.hstack(
                                 rx.icon("layers", size=16),
                                 rx.cond(
-                                    CompareSelectionState.count
-                                    >= AnalyticsState.total_count,
+                                    CompareSelectionState.count >= AnalyticsState.total_count,
                                     rx.text("Deselect All"),
                                     rx.text("Select All"),
                                 ),
@@ -230,8 +222,7 @@ def analytics() -> rx.Component:
                             on_click=AnalyticsState.toggle_select_all,
                             size="2",
                             color_scheme=rx.cond(
-                                CompareSelectionState.count
-                                >= AnalyticsState.total_count,
+                                CompareSelectionState.count >= AnalyticsState.total_count,
                                 "red",
                                 "gray",
                             ),
@@ -245,9 +236,7 @@ def analytics() -> rx.Component:
                         rx.button(
                             rx.hstack(
                                 rx.icon("git-compare-arrows", size=16),
-                                rx.text(
-                                    f"Compare ({CompareSelectionState.count})"
-                                ),
+                                rx.text(f"Compare ({CompareSelectionState.count})"),
                                 spacing="2",
                             ),
                             on_click=CompareSelectionState.navigate_to_compare,

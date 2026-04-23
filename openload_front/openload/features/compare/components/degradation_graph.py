@@ -13,8 +13,7 @@ def degradation_graph() -> rx.Component:
             rx.vstack(
                 rx.text("Metric", size="2", weight="bold"),
                 rx.select(
-                    ["time metrics", "percentiles", "req/s",
-                     "total reqs & % err"],
+                    ["time metrics", "percentiles", "req/s", "total reqs & % err"],
                     value=CompareState.graph_metric,
                     on_change=CompareState.set_graph_metric,
                     placeholder="Select metric",
@@ -34,7 +33,6 @@ def degradation_graph() -> rx.Component:
             spacing="3",
             align="end",
         ),
-
         # Chart
         rx.cond(
             CompareState.graph_data,
@@ -83,9 +81,7 @@ def degradation_graph() -> rx.Component:
                     data=CompareState.graph_data,
                     width="100%",
                     height=450,
-                    margin={
-                        "top": 5, "right": 30, "left": 0, "bottom": 50
-                    },
+                    margin={"top": 5, "right": 30, "left": 0, "bottom": 50},
                 ),
                 rx.cond(
                     CompareState.graph_metric == "percentiles",
@@ -132,9 +128,7 @@ def degradation_graph() -> rx.Component:
                         data=CompareState.graph_data,
                         width="100%",
                         height=450,
-                        margin={
-                            "top": 5, "right": 30, "left": 0, "bottom": 50
-                        },
+                        margin={"top": 5, "right": 30, "left": 0, "bottom": 50},
                     ),
                     rx.cond(
                         CompareState.graph_metric == "total reqs & % err",
@@ -157,27 +151,17 @@ def degradation_graph() -> rx.Component:
                                 stroke_width=2,
                                 y_axis_id="right",
                             ),
-                            rx.recharts.x_axis(
-                                data_key="date_label"
-                            ),
+                            rx.recharts.x_axis(data_key="date_label"),
                             rx.recharts.y_axis(),
-                            rx.recharts.y_axis(
-                                y_axis_id="right",
-                                orientation="right"
-                            ),
-                            rx.recharts.cartesian_grid(
-                                stroke_dasharray="3 3"
-                            ),
+                            rx.recharts.y_axis(y_axis_id="right", orientation="right"),
+                            rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
                             rx.recharts.legend(),
                             rx.recharts.graphing_tooltip(),
                             rx.recharts.brush(data_key="date_label"),
                             data=CompareState.graph_data,
                             width="100%",
                             height=450,
-                            margin={
-                                "top": 5, "right": 40, "left": 0,
-                                "bottom": 50
-                            },
+                            margin={"top": 5, "right": 40, "left": 0, "bottom": 50},
                         ),
                         # req/s: single line
                         rx.recharts.composed_chart(
@@ -189,23 +173,16 @@ def degradation_graph() -> rx.Component:
                                 dot=True,
                                 stroke_width=2,
                             ),
-                            rx.recharts.x_axis(
-                                data_key="date_label"
-                            ),
+                            rx.recharts.x_axis(data_key="date_label"),
                             rx.recharts.y_axis(),
-                            rx.recharts.cartesian_grid(
-                                stroke_dasharray="3 3"
-                            ),
+                            rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
                             rx.recharts.legend(),
                             rx.recharts.graphing_tooltip(),
                             rx.recharts.brush(data_key="date_label"),
                             data=CompareState.graph_data,
                             width="100%",
                             height=450,
-                            margin={
-                                "top": 5, "right": 30, "left": 0,
-                                "bottom": 50
-                            },
+                            margin={"top": 5, "right": 30, "left": 0, "bottom": 50},
                         ),
                     ),
                 ),
@@ -223,7 +200,6 @@ def degradation_graph() -> rx.Component:
                 padding="2rem",
             ),
         ),
-
         spacing="3",
         width="100%",
     )

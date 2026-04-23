@@ -219,7 +219,9 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
             ),
         ),
         rx.cond(
-            (body_payload.content_type == "json") | (body_payload.content_type == "text") | (body_payload.content_type == "raw"),
+            (body_payload.content_type == "json")
+            | (body_payload.content_type == "text")
+            | (body_payload.content_type == "raw"),
             rx.vstack(
                 top_field(
                     f"{body_payload.content_type.to_string().upper()} Body",

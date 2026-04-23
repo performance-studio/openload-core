@@ -1,7 +1,7 @@
 import reflex as rx
 
-from ..shared.components import base_page
 from ..features.projects.state import ProjectState
+from ..shared.components import base_page
 
 
 def _project_card(project: rx.Var) -> rx.Component:
@@ -159,33 +159,22 @@ def projects() -> rx.Component:
                             rx.hstack(
                                 rx.button(
                                     "← Previous",
-                                    on_click=(
-                                        ProjectState.projects_prev_page
-                                    ),
-                                    is_disabled=(
-                                        ~ProjectState.projects_has_prev
-                                    ),
+                                    on_click=(ProjectState.projects_prev_page),
+                                    is_disabled=(~ProjectState.projects_has_prev),
                                     size="1",
                                 ),
                                 rx.text(
                                     rx.cond(
-                                        ProjectState.projects_total_pages
-                                        > 0,
-                                        f"Page "
-                                        f"{ProjectState.projects_page} / "
-                                        f"{ProjectState.projects_total_pages}",
+                                        ProjectState.projects_total_pages > 0,
+                                        f"Page {ProjectState.projects_page} / {ProjectState.projects_total_pages}",
                                         "No projects",
                                     ),
                                     size="2",
                                 ),
                                 rx.button(
                                     "Next →",
-                                    on_click=(
-                                        ProjectState.projects_next_page
-                                    ),
-                                    is_disabled=(
-                                        ~ProjectState.projects_has_next
-                                    ),
+                                    on_click=(ProjectState.projects_next_page),
+                                    is_disabled=(~ProjectState.projects_has_next),
                                     size="1",
                                 ),
                                 spacing="2",

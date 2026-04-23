@@ -141,8 +141,22 @@ func (u *Usecase) GetRunHistory(runID string) ([]domanalytics.HistoryData, error
 	return u.tsRepo.GetRunHistory(runID)
 }
 
-func (u *Usecase) GetRunRequestStats(runID string) ([]domanalytics.RequestStat, error) {
-	return u.repo.GetRunRequestStats(runID)
+func (u *Usecase) GetRunRequestStats(runID string, scenarioRole string) ([]domanalytics.RequestStat, error) {
+	stats, err := u.repo.GetRunRequestStats(runID)
+	if err != nil {
+		return nil, err
+	}
+	if scenarioRole == "" {
+		return stats, nil
+	}
+	// Filter stats by scenario role
+	var filtered []domanalytics.RequestStat
+	for _, stat := range stats {
+		if stat.ScenarioRole == scenarioRole {
+			filtered = append(filtered, stat)
+		}
+	}
+	return filtered, nil
 }
 
 // RunWithStats bundles a run summary with its per-route request statistics.
@@ -355,29 +369,30 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 		}
 
 		requestStats = append(requestStats, domanalytics.RequestStat{
-			RunID:       run.ID,
-			Type:        route.Method,
-			Name:        route.Path,
-			Requests:    route.Requests,
-			Failures:    route.Failures,
-			Median:      percData[50],
-			Avg:         average(route.ResponseTimesMS),
-			Min:         minFloat(route.ResponseTimesMS),
-			Max:         maxFloat(route.ResponseTimesMS),
-			ContentSize: avgContentSize,
-			ReqPerSec:   float64(route.Requests) / float64(durationSec),
-			FailPerSec:  float64(route.Failures) / float64(durationSec),
-			P50:         percData[50],
-			P66:         percData[66],
-			P75:         percData[75],
-			P80:         percData[80],
-			P90:         percData[90],
-			P95:         percData[95],
-			P98:         percData[98],
-			P99:         percData[99],
-			P999:        percData[99.9],
-			P9999:       percData[99.99],
-			P100:        percData[100],
+			RunID:        run.ID,
+			Type:         route.Method,
+			Name:         route.Path,
+			ScenarioRole: route.ScenarioRole,
+			Requests:     route.Requests,
+			Failures:     route.Failures,
+			Median:       percData[50],
+			Avg:          average(route.ResponseTimesMS),
+			Min:          minFloat(route.ResponseTimesMS),
+			Max:          maxFloat(route.ResponseTimesMS),
+			ContentSize:  avgContentSize,
+			ReqPerSec:    float64(route.Requests) / float64(durationSec),
+			FailPerSec:   float64(route.Failures) / float64(durationSec),
+			P50:          percData[50],
+			P66:          percData[66],
+			P75:          percData[75],
+			P80:          percData[80],
+			P90:          percData[90],
+			P95:          percData[95],
+			P98:          percData[98],
+			P99:          percData[99],
+			P999:         percData[99.9],
+			P9999:        percData[99.99],
+			P100:         percData[100],
 		})
 	}
 

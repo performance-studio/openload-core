@@ -95,15 +95,11 @@ class CompareState(rx.State):
 
         baseline_total = baseline.get("total_requests", 1)
         baseline_failures = baseline.get("failures", 0)
-        baseline_error_pct = (
-            (baseline_failures / baseline_total * 100) if baseline_total > 0 else 0
-        )
+        baseline_error_pct = (baseline_failures / baseline_total * 100) if baseline_total > 0 else 0
 
         baseline_stats = self.runs_stats.get(self.baseline_id, [])
         baseline_req_per_sec = (
-            sum(s.get("req_per_sec", 0) for s in baseline_stats) / len(baseline_stats)
-            if baseline_stats
-            else 0
+            sum(s.get("req_per_sec", 0) for s in baseline_stats) / len(baseline_stats) if baseline_stats else 0
         )
         baseline_p95 = max((s.get("p95", 0) for s in baseline_stats), default=0)
         baseline_p99 = max((s.get("p99", 0) for s in baseline_stats), default=0)
@@ -212,13 +208,8 @@ class CompareState(rx.State):
             # Always compute all metric values for this run
             total_reqs = run.get("total_requests", 0)
             failures = run.get("failures", 0)
-            error_pct_val = (
-                (failures / total_reqs * 100) if total_reqs > 0 else 0
-            )
-            req_per_sec_val = (
-                sum(s.get("req_per_sec", 0) for s in stats) / len(stats)
-                if stats else 0
-            )
+            error_pct_val = (failures / total_reqs * 100) if total_reqs > 0 else 0
+            req_per_sec_val = sum(s.get("req_per_sec", 0) for s in stats) / len(stats) if stats else 0
 
             # Compute all metrics for multi-line charts
             p50 = max((s.get("p50", 0) for s in stats), default=0)
@@ -273,26 +264,28 @@ class CompareState(rx.State):
             total_requests = sum(r["total_requests"] for r in runs_on_date)
             error_pct_val = sum(r["error_pct_val"] for r in runs_on_date) / len(runs_on_date)
 
-            data.append({
-                "run_id": "|".join(r["run_id"] for r in runs_on_date),
-                "run_name": ", ".join(set(r["run_name"] for r in runs_on_date)),
-                "date_label": date_label,
-                # Time metrics
-                "avg_val": round(avg_val, 2),
-                "mean_val": round(mean_val, 2),
-                "max_val": round(max_val, 2),
-                "min_val": round(min_val, 2),
-                # Percentiles
-                "p50_val": round(p50_val, 2),
-                "p75_val": round(p75_val, 2),
-                "p95_val": round(p95_val, 2),
-                "p99_val": round(p99_val, 2),
-                # Other metrics
-                "req_per_sec_val": round(float(req_per_sec_val), 2),
-                "total_requests": int(total_requests),
-                "error_pct_val": round(float(error_pct_val), 2),
-                "is_baseline": any(r["is_baseline"] for r in runs_on_date),
-            })
+            data.append(
+                {
+                    "run_id": "|".join(r["run_id"] for r in runs_on_date),
+                    "run_name": ", ".join({r["run_name"] for r in runs_on_date}),
+                    "date_label": date_label,
+                    # Time metrics
+                    "avg_val": round(avg_val, 2),
+                    "mean_val": round(mean_val, 2),
+                    "max_val": round(max_val, 2),
+                    "min_val": round(min_val, 2),
+                    # Percentiles
+                    "p50_val": round(p50_val, 2),
+                    "p75_val": round(p75_val, 2),
+                    "p95_val": round(p95_val, 2),
+                    "p99_val": round(p99_val, 2),
+                    # Other metrics
+                    "req_per_sec_val": round(float(req_per_sec_val), 2),
+                    "total_requests": int(total_requests),
+                    "error_pct_val": round(float(error_pct_val), 2),
+                    "is_baseline": any(r["is_baseline"] for r in runs_on_date),
+                }
+            )
 
         return data
 
@@ -308,10 +301,10 @@ class CompareState(rx.State):
             url = str(self.router.url)
             runs_param = parse_query_param(url, "runs")
             if runs_param:
-                if re.search(r'run_\w+-run_\w+', runs_param):
+                if re.search(r"run_\w+-run_\w+", runs_param):
                     self.run_order = AnalyticsAPIClient.expand_run_ranges(runs_param)
                 else:
-                    self.run_order = [rid.strip() for rid in runs_param.split(',') if rid.strip()]
+                    self.run_order = [rid.strip() for rid in runs_param.split(",") if rid.strip()]
                 logger.debug(f"Loaded run_order from URL: {self.run_order}")
         except Exception as e:
             logger.debug(f"Failed to parse URL params: {e}", exc_info=True)
@@ -426,9 +419,7 @@ class CompareState(rx.State):
             result = AnalyticsAPIClient.get_runs(search=self.add_modal_search)
             runs = result.get("runs", []) if result else []
             # Filter out runs already in comparison
-            self.available_runs_for_modal = [
-                r for r in runs if r.get("run_id") not in self.run_order
-            ]
+            self.available_runs_for_modal = [r for r in runs if r.get("run_id") not in self.run_order]
         except Exception as e:
             logger.error(f"Failed to load available runs: {e}", exc_info=True)
             self.available_runs_for_modal = []

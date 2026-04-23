@@ -1,16 +1,17 @@
 """Analytics feature state."""
 
 import logging
+
 from urllib.parse import quote
 
 import reflex as rx
 
-from . import api
 from ...core.api import ProjectAPIClient
 from ...core.services.project_service import get_projects
 from ...shared.constants.filters import FilterValue, SortField
 from ...shared.utils import parse_query_param
 from ...states.compare_selection import CompareSelectionState
+from . import api
 
 logger = logging.getLogger(__name__)
 
@@ -51,25 +52,11 @@ class AnalyticsState(rx.State):
             result = api.get_runs(
                 page=self.current_page,
                 page_size=self.page_size,
-                search=(
-                    self.search_query if self.search_query else ""
-                ),
-                status=(
-                    self.filter_status
-                    if self.filter_status != "all" else ""
-                ),
-                project_iid=(
-                    self.filter_project_iid
-                    if self.filter_project_iid != "all" else ""
-                ),
-                service_iid=(
-                    self.filter_service_iid
-                    if self.filter_service_iid != "all" else ""
-                ),
-                run_type=(
-                    self.filter_run_type
-                    if self.filter_run_type != "all" else ""
-                ),
+                search=(self.search_query if self.search_query else ""),
+                status=(self.filter_status if self.filter_status != "all" else ""),
+                project_iid=(self.filter_project_iid if self.filter_project_iid != "all" else ""),
+                service_iid=(self.filter_service_iid if self.filter_service_iid != "all" else ""),
+                run_type=(self.filter_run_type if self.filter_run_type != "all" else ""),
                 sort_by=self.sort_by,
                 sort_order=self.sort_order,
             )
@@ -89,12 +76,9 @@ class AnalyticsState(rx.State):
         try:
             projects = get_projects()
             project_iids = [p.get("iid", "") for p in projects]
-            self.projects_list = ["all"] + project_iids
+            self.projects_list = ["all", *project_iids]
         except Exception as e:
-            logger.error(
-                f"Failed to load projects: {e}",
-                exc_info=True
-            )
+            logger.error(f"Failed to load projects: {e}", exc_info=True)
             self.error_message = "Failed to load projects"
             self.projects_list = ["all"]
 
@@ -126,10 +110,8 @@ class AnalyticsState(rx.State):
                 project = ProjectAPIClient.get_project(iid)
                 if project:
                     services = project.get("services", [])
-                    service_iids = [
-                        s.get("iid", "") for s in services
-                    ]
-                    self.services_list = ["all"] + service_iids
+                    service_iids = [s.get("iid", "") for s in services]
+                    self.services_list = ["all", *service_iids]
                 else:
                     self.services_list = ["all"]
             except Exception:
@@ -217,7 +199,7 @@ class AnalyticsState(rx.State):
     def current_page_url_encoded(self) -> str:
         """Encoded version of current page URL for use as a query parameter."""
         url = self.get_current_page_url()
-        return quote(url, safe='')
+        return quote(url, safe="")
 
     @rx.var
     def paginated_runs_var(self) -> list[dict]:
@@ -255,25 +237,11 @@ class AnalyticsState(rx.State):
             result = api.get_runs(
                 page=1,
                 page_size=max(self.total_count, 1),
-                search=(
-                    self.search_query if self.search_query else ""
-                ),
-                status=(
-                    self.filter_status
-                    if self.filter_status != "all" else ""
-                ),
-                project_iid=(
-                    self.filter_project_iid
-                    if self.filter_project_iid != "all" else ""
-                ),
-                service_iid=(
-                    self.filter_service_iid
-                    if self.filter_service_iid != "all" else ""
-                ),
-                run_type=(
-                    self.filter_run_type
-                    if self.filter_run_type != "all" else ""
-                ),
+                search=(self.search_query if self.search_query else ""),
+                status=(self.filter_status if self.filter_status != "all" else ""),
+                project_iid=(self.filter_project_iid if self.filter_project_iid != "all" else ""),
+                service_iid=(self.filter_service_iid if self.filter_service_iid != "all" else ""),
+                run_type=(self.filter_run_type if self.filter_run_type != "all" else ""),
                 sort_by=self.sort_by,
                 sort_order=self.sort_order,
             )
@@ -281,4 +249,3 @@ class AnalyticsState(rx.State):
         except Exception as e:
             logger.error(f"Failed to fetch all runs: {e}", exc_info=True)
             return []
-

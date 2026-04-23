@@ -14,6 +14,7 @@ type Result struct {
 type RouteResult struct {
 	Method           string
 	Path             string
+	ScenarioRole     string // "pre", "post", or "" (main)
 	Requests         int
 	Failures         int
 	ResponseTimesMS  []float64
