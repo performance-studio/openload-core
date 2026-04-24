@@ -8,7 +8,7 @@ exclude = [".venv", "__pycache__", ".web", ".states"]
 [lint]
 # Enable multiple rule sets
 select = [
-    "E",      # pycodestyle errors
+    "E",      # pycodestyle errors (includes E402: module level import not at top)
     "W",      # pycodestyle warnings
     "F",      # Pyflakes (undefined names, unused imports)
     "I",      # isort (import sorting)
@@ -30,6 +30,10 @@ ignore = [
     "N802",   # Function name should be lowercase (component factories use PascalCase in Reflex)
     "RUF012", # Mutable default value for class attribute (required for Reflex state)
 ]
+
+# Enforce strict import placement
+# E402: Module level import not at top of file (catches imports after code and inside functions)
+# This rule helps maintain code clarity by ensuring all imports are at module level
 
 [lint.isort]
 # Import sorting configuration

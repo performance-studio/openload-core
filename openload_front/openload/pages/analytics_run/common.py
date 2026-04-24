@@ -290,13 +290,6 @@ def run_info_grid() -> rx.Component:
                         color_scheme="red",
                         variant="solid",
                     ),
-                    rx.button(
-                        rx.icon("square", size=16),
-                        "Stop",
-                        size="3",
-                        color_scheme="gray",
-                        is_disabled=True,
-                    ),
                 ),
                 # Repeat test button
                 rx.button(
@@ -447,15 +440,11 @@ def request_stats_section() -> rx.Component:
                 rx.spacer(),
                 rx.hstack(
                     rx.button(
-                        rx.cond(
-                            RunAnalyticsState.scenario_role_filter == "",
-                            "All Phases",
-                            "All Phases",
-                        ),
+                        "All Phases",
                         size="1",
-                        variant=rx.cond(
-                            RunAnalyticsState.scenario_role_filter == "",
-                            "solid",
+                        variant=rx.match(
+                            RunAnalyticsState.scenario_role_filter,
+                            ("", "solid"),
                             "soft",
                         ),
                         on_click=lambda: RunAnalyticsState.set_scenario_role_filter(""),
@@ -463,9 +452,9 @@ def request_stats_section() -> rx.Component:
                     rx.button(
                         "Main Only",
                         size="1",
-                        variant=rx.cond(
-                            RunAnalyticsState.scenario_role_filter == "main",
-                            "solid",
+                        variant=rx.match(
+                            RunAnalyticsState.scenario_role_filter,
+                            ("main", "solid"),
                             "soft",
                         ),
                         on_click=lambda: RunAnalyticsState.set_scenario_role_filter("main"),
@@ -537,26 +526,14 @@ def run_analytics_loaded_view() -> rx.Component:
                 rx.vstack(
                     rx.hstack(
                         rx.heading("General Information", size="5"),
-                        rx.cond(
-                            RunAnalyticsState.run_data.status == "completed",
-                            rx.badge("Completed", color_scheme="green"),
-                            rx.cond(
-                                RunAnalyticsState.run_data.status == "running",
-                                rx.badge("Running", color_scheme="blue"),
-                                rx.cond(
-                                    RunAnalyticsState.run_data.status == "stopped",
-                                    rx.badge("Stopped", color_scheme="orange"),
-                                    rx.cond(
-                                        RunAnalyticsState.run_data.status == "failed",
-                                        rx.badge("Failed", color_scheme="red"),
-                                        rx.cond(
-                                            RunAnalyticsState.run_data.status == "queued",
-                                            rx.badge("Queued", color_scheme="gray"),
-                                            rx.box(),
-                                        ),
-                                    ),
-                                ),
-                            ),
+                        rx.match(
+                            RunAnalyticsState.run_data.status,
+                            ("completed", rx.badge("Completed", color_scheme="green")),
+                            ("running", rx.badge("Running", color_scheme="blue")),
+                            ("stopped", rx.badge("Stopped", color_scheme="orange")),
+                            ("failed", rx.badge("Failed", color_scheme="red")),
+                            ("queued", rx.badge("Queued", color_scheme="gray")),
+                            rx.box(),
                         ),
                         rx.cond(
                             RunAnalyticsState.run_data.scheduled_run_id != "",
@@ -565,6 +542,24 @@ def run_analytics_loaded_view() -> rx.Component:
                         ),
                         protocol_badge(RunAnalyticsState.run_data.kind),
                         rx.spacer(),
+                        rx.cond(
+                            RunAnalyticsState.run_data.status == "running",
+                            rx.hstack(
+                                rx.button(
+                                    rx.icon("refresh-cw", size=16),
+                                    "Refresh",
+                                    size="2",
+                                    on_click=RunAnalyticsState.refresh_progress,
+                                ),
+                                rx.checkbox(
+                                    checked=RunAnalyticsState.live_updates_enabled,
+                                    on_change=RunAnalyticsState.toggle_live_updates,
+                                ),
+                                rx.text("Live Updates", size="2"),
+                                spacing="2",
+                            ),
+                            rx.box(),
+                        ),
                         width="100%",
                         align="center",
                     ),

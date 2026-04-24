@@ -1378,6 +1378,9 @@ class LoadTestState(rx.State):
             run_id = response.get("data", {}).get("run_id")
             if response.get("ok") and run_id:
                 self.submission_message = f"Run request created for {run_id}."
+                self.is_submitting = False
+                yield rx.redirect(f"/analytics/run?run_id={run_id}")
+                return
             else:
                 error = response.get("error", "Unknown error")
                 self.submission_message = f"Run request failed: {error}"
@@ -1455,6 +1458,41 @@ class LoadTestState(rx.State):
                 self.selected_service_iid = service_iid
         except Exception:
             pass
+
+    def _load_ws_route_config(self, route_config: dict) -> WebSocketRouteConfig:
+        """Deserialize a route config dict into WebSocketRouteConfig."""
+        route = WebSocketRouteConfig(
+            path=route_config.get("path", "/ws"),
+            message_payload=route_config.get("body_payload", {}).get("text_body", ""),
+            message_interval_ms=str(route_config.get("message_interval_ms", "0")),
+            read_timeout_ms=str(route_config.get("read_timeout_ms", "5000")),
+        )
+        for key, value in route_config.get("headers", {}).items():
+            route.headers.append(KeyValueItem(key=key, value=value))
+        for ext_config in route_config.get("extractors", []):
+            route.extractors.append(
+                ExtractorConfig(
+                    source=ext_config.get("source", "body"),
+                    rule=ext_config.get("rule", ""),
+                    var_name=ext_config.get("var_name", ""),
+                )
+            )
+        for inj_config in route_config.get("injections", []):
+            route.injections.append(
+                InjectionConfig(
+                    into=inj_config.get("into", "path"),
+                    key=inj_config.get("key", ""),
+                    var_name=inj_config.get("var_name", ""),
+                )
+            )
+        for val_config in route_config.get("validators", []):
+            route.validators.append(
+                ValidatorConfig(
+                    type=val_config.get("type", "exact"),
+                    rule=val_config.get("rule", ""),
+                )
+            )
+        return route
 
     def _load_route_config(self, route_config: dict) -> HTTPRouteConfig:
         """Helper to deserialize a route config dict into HTTPRouteConfig."""
@@ -1591,6 +1629,16 @@ class LoadTestState(rx.State):
                         )
                         loaded_scenarios.append(scenario)
                     self.scenarios = loaded_scenarios
+
+            elif self.active_tab == "websocket":
+                routes = config.get("routes", [])
+                if routes:
+                    ws_routes = []
+                    for route_config in routes:
+                        ws_routes.append(self._load_ws_route_config(route_config))
+                    self.ws_routes = ws_routes
+                ws_failure = config.get("ws_failure_percentage", 5)
+                self.ws_failure_percentage = str(ws_failure)
         except Exception:
             pass
 

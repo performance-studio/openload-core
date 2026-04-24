@@ -474,10 +474,14 @@ def global_load_config_card() -> rx.Component:
                     ),
                 ),
                 top_field(
-                    rx.cond(LoadTestState.load_mode == "rps", "Target RPS", "Workers"),
-                    rx.cond(
-                        LoadTestState.load_mode == "rps",
-                        "Target requests per second.",
+                    rx.match(
+                        LoadTestState.load_mode,
+                        ("rps", "Target RPS"),
+                        "Workers",
+                    ),
+                    rx.match(
+                        LoadTestState.load_mode,
+                        ("rps", "Target requests per second."),
                         "Concurrent workers for the run.",
                     ),
                     rx.input(

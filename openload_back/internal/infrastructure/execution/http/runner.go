@@ -21,16 +21,19 @@ import (
 	"golang.org/x/time/rate"
 
 	domexec "openload-backend/internal/domain/execution"
+	infraexec "openload-backend/internal/infrastructure/execution"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
 const defaultRunnerRequestTimeout = 10 * time.Second
 
 // Runner implements domain/execution.Runner for HTTP load tests.
-type Runner struct{}
+type Runner struct {
+	progressRegistry *infraexec.ProgressRegistry
+}
 
-func New() *Runner {
-	return &Runner{}
+func New(reg *infraexec.ProgressRegistry) *Runner {
+	return &Runner{progressRegistry: reg}
 }
 
 func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
@@ -38,7 +41,7 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 		return domexec.Result{}, fmt.Errorf("protocol %q not supported by HTTP runner", plan.Kind)
 	}
 
-	return executeHTTPRun(ctx, plan)
+	return r.executeHTTPRun(ctx, plan)
 }
 
 type routeAccumulator struct {
@@ -218,6 +221,37 @@ func (a *runAccumulator) recordWithRole(
 	}
 }
 
+func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
+	a.mu.Lock()
+	elapsed := int(time.Since(a.startedAt).Seconds())
+
+	// Copy all mutable data under the lock so sorting happens outside.
+	routeInputs := make([]infraexec.RouteSnapshotInput, 0, len(a.routes))
+	for _, r := range a.routes {
+		times := append([]float64(nil), r.ResponseTimesMS...)
+		routeInputs = append(routeInputs, infraexec.RouteSnapshotInput{
+			Method:          r.Method,
+			Path:            r.Path,
+			Requests:        r.Requests,
+			Failures:        r.Failures,
+			ResponseTimesMS: times,
+		})
+	}
+	historyBuckets := make(map[int]*infraexec.HistoryBucketInput, len(a.history))
+	for ts, b := range a.history {
+		times := append([]float64(nil), b.ResponseTimes...)
+		historyBuckets[ts] = &infraexec.HistoryBucketInput{
+			UserCount:       b.UserCount,
+			Requests:        b.Requests,
+			Failures:        b.Failures,
+			ResponseTimesMS: times,
+		}
+	}
+	a.mu.Unlock()
+
+	return infraexec.BuildSnapshot(elapsed, a.durationSec, routeInputs, historyBuckets)
+}
+
 func (a *runAccumulator) finalize() domexec.Result {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -303,7 +337,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 	}
 }
 
-func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
+func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
 	durationSec := maxInt(plan.DurationSeconds, 1)
 	rampUpSec := maxInt(plan.RampUpSeconds, 1)
 	loadValue := maxInt(plan.LoadValue, 1)
@@ -322,6 +356,7 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 	totalDurationSec := durationSec + warmupDurationSec
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(totalDurationSec)*time.Second)
 	defer cancel()
+	defer r.progressRegistry.Deregister(plan.RunID)
 
 	chooser := newWeightedRouteChooser(plan.Routes)
 	activeUsers := atomic.Int32{}
@@ -348,6 +383,7 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 	if loadMode == "rps" {
 		// For RPS mode, use loadValue (target RPS) for accumulator tracking
 		accumulator = newRunAccumulator(plan.Routes, loadValue, rampUpSec, durationSec)
+		r.progressRegistry.Register(plan.RunID, accumulator)
 		// Spawn enough workers to sustain RPS (cap at 100)
 		numWorkers = loadValue
 		if numWorkers > 100 {
@@ -360,6 +396,7 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 		// Workers mode: loadValue is the worker count
 		numWorkers = loadValue
 		accumulator = newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
+		r.progressRegistry.Register(plan.RunID, accumulator)
 	}
 
 	// Set up rate limiter for RPS mode
@@ -489,6 +526,7 @@ func executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, err
 					// Warmup phase just ended, reset accumulator for main test
 					metricsStarted = true
 					accumulator = newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
+					r.progressRegistry.Register(plan.RunID, accumulator)
 				}
 				inWarmup := warmupDurationSec > 0 && !metricsStarted
 				metricsLock.Unlock()
