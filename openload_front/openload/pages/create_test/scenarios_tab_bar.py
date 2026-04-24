@@ -54,9 +54,9 @@ def _scenario_pill(scenario: Any, role: str) -> rx.Component:
                 scenario.label,
                 size="2",
                 variant=rx.cond(is_active, "solid", "soft"),
-                color_scheme=rx.cond(
-                    rx.cond(role == "pre", True, False),
-                    "orange",
+                color_scheme=rx.match(
+                    role,
+                    ("pre", "orange"),
                     "blue",
                 ),
                 on_click=LoadTestState.set_active_scenario(scenario.scenario_id),

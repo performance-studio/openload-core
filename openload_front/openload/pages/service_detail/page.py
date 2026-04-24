@@ -11,18 +11,12 @@ def _http_urls_section() -> rx.Component:
                 rx.badge(
                     url.method,
                     variant="soft",
-                    color_scheme=rx.cond(
-                        url.method == "GET",
-                        "blue",
-                        rx.cond(
-                            url.method == "POST",
-                            "green",
-                            rx.cond(
-                                url.method == "DELETE",
-                                "red",
-                                "purple",
-                            ),
-                        ),
+                    color_scheme=rx.match(
+                        url.method,
+                        ("GET", "blue"),
+                        ("POST", "green"),
+                        ("DELETE", "red"),
+                        "purple",
                     ),
                     size="1",
                 ),
@@ -160,14 +154,11 @@ def service_detail() -> rx.Component:
                                     rx.badge(
                                         ProjectState.current_service.protocol.upper(),
                                         variant="soft",
-                                        color_scheme=rx.cond(
-                                            ProjectState.current_service.protocol == "http",
-                                            "blue",
-                                            rx.cond(
-                                                ProjectState.current_service.protocol == "grpc",
-                                                "purple",
-                                                "orange",
-                                            ),
+                                        color_scheme=rx.match(
+                                            ProjectState.current_service.protocol,
+                                            ("http", "blue"),
+                                            ("grpc", "purple"),
+                                            "orange",
                                         ),
                                         flex_shrink="0",
                                     ),

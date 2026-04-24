@@ -39,6 +39,7 @@ const (
 
 // Plan is the protocol-agnostic description of a load test to execute.
 type Plan struct {
+	RunID                       string // Populated by usecase before Execute(); used for progress registration
 	Kind                        string
 	TargetURL                   string
 	LoadProfile                 string

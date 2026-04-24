@@ -28,22 +28,13 @@ def create_test() -> rx.Component:
                             align="start",
                         ),
                         rx.spacer(),
-                        rx.cond(
-                            LoadTestState.active_tab == "http",
-                            rx.badge("HTTP ready", size="2", color_scheme="green"),
-                            rx.cond(
-                                LoadTestState.active_tab == "grpc",
-                                rx.badge("gRPC (Phase 2)", size="2", color_scheme="yellow"),
-                                rx.cond(
-                                    LoadTestState.active_tab == "graphql",
-                                    rx.badge("GraphQL (Phase 2)", size="2", color_scheme="yellow"),
-                                    rx.cond(
-                                        LoadTestState.active_tab == "soap",
-                                        rx.badge("SOAP (Phase 2)", size="2", color_scheme="yellow"),
-                                        rx.badge("WebSocket ready", size="2", color_scheme="green"),
-                                    ),
-                                ),
-                            ),
+                        rx.match(
+                            LoadTestState.active_tab,
+                            ("http", rx.badge("HTTP ready", size="2", color_scheme="green")),
+                            ("grpc", rx.badge("gRPC (Phase 2)", size="2", color_scheme="yellow")),
+                            ("graphql", rx.badge("GraphQL (Phase 2)", size="2", color_scheme="yellow")),
+                            ("soap", rx.badge("SOAP (Phase 2)", size="2", color_scheme="yellow")),
+                            rx.badge("WebSocket ready", size="2", color_scheme="green"),
                         ),
                         width="100%",
                         align="center",

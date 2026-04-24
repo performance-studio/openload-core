@@ -184,3 +184,14 @@ func (h *AnalyticsHandler) CancelRun(c fiber.Ctx) error {
 		fiber.Map{"message": "run cancellation requested"},
 	)
 }
+
+func (h *AnalyticsHandler) GetRunProgress(c fiber.Ctx) error {
+	runID := c.Params("run_id")
+
+	progress, err := h.usecase.GetRunProgress(runID)
+	if err != nil {
+		return WriteError(c, err)
+	}
+
+	return c.JSON(progress)
+}

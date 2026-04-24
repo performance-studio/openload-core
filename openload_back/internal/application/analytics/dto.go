@@ -1,5 +1,7 @@
 package analytics
 
+import domexec "openload-backend/internal/domain/execution"
+
 // Request/response DTOs for the analytics application use case.
 
 type CreateRunRequest struct {
@@ -79,4 +81,16 @@ type ScenarioRequest struct {
 	Order     int                      `json:"order"`
 	TargetURL string                   `json:"target_url"`
 	Routes    []RouteDefinitionRequest `json:"routes"`
+}
+
+// RunProgressResponse is the response DTO for the live progress endpoint.
+type RunProgressResponse struct {
+	RunID         string                           `json:"run_id"`
+	Status        string                           `json:"status"`
+	ElapsedSec    int                              `json:"elapsed_sec"`
+	DurationSec   int                              `json:"duration_sec"`
+	TotalRequests int                              `json:"total_requests"`
+	TotalFailures int                              `json:"total_failures"`
+	History       []domexec.HistorySnapshotPoint   `json:"history"`
+	Routes        []domexec.RouteSnapshotStat      `json:"routes"`
 }

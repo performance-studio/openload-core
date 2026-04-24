@@ -18,18 +18,20 @@ import (
 )
 
 type Usecase struct {
-	repo           domanalytics.Repository
-	tsRepo         domanalytics.TimeSeriesRepository
-	runners        *infraexec.Registry
-	contextManager *infraexec.RunContextManager
+	repo             domanalytics.Repository
+	tsRepo           domanalytics.TimeSeriesRepository
+	runners          *infraexec.Registry
+	contextManager   *infraexec.RunContextManager
+	progressRegistry *infraexec.ProgressRegistry
 }
 
-func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager) *Usecase {
+func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager, progressRegistry *infraexec.ProgressRegistry) *Usecase {
 	return &Usecase{
-		repo:           repo,
-		tsRepo:         tsRepo,
-		runners:        runners,
-		contextManager: contextManager,
+		repo:             repo,
+		tsRepo:           tsRepo,
+		runners:          runners,
+		contextManager:   contextManager,
+		progressRegistry: progressRegistry,
 	}
 }
 
@@ -73,6 +75,101 @@ func (u *Usecase) GetRun(runID string) (*domanalytics.Run, error) {
 	normalizeRunStatus(run)
 	run.RoundTimeValues()
 	return run, nil
+}
+
+func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
+	// Try to get live snapshot from active run (uses cache if within TTL).
+	// This works for streaming runners (HTTP, WebSocket).
+	// Stub runners (gRPC, GraphQL, SOAP) won't have a SnapshotProvider registered.
+	if snapshot, ok := u.progressRegistry.GetSnapshot(runID); ok {
+		return &RunProgressResponse{
+			RunID:         runID,
+			Status:        "running",
+			ElapsedSec:    snapshot.ElapsedSec,
+			DurationSec:   snapshot.DurationSec,
+			TotalRequests: snapshot.TotalRequests,
+			TotalFailures: snapshot.TotalFailures,
+			History:       snapshot.History,
+			Routes:        snapshot.Routes,
+		}, nil
+	}
+
+	// Run is not in active registry; fetch from Postgres/ClickHouse.
+	// This path handles:
+	//   1. Stub runners (gRPC, GraphQL, SOAP) that never register a SnapshotProvider
+	//   2. Completed runs (already removed from registry)
+	//   3. Race condition where run finishes between checks
+	run, err := u.repo.GetRun(runID)
+	if err != nil {
+		return nil, err
+	}
+
+	// For stub runners or still-active runs without a SnapshotProvider,
+	// return minimal progress based on Postgres state.
+	if run.Status == domanalytics.RunStatusRunning {
+		elapsedSec := 0
+		// StartedAt may be nil if the run never started successfully.
+		if run.StartedAt != nil {
+			elapsedSec = int(time.Since(*run.StartedAt).Seconds())
+		}
+		return &RunProgressResponse{
+			RunID:         runID,
+			Status:        "running",
+			ElapsedSec:    elapsedSec,
+			DurationSec:   run.DurationSeconds,
+			TotalRequests: 0,
+			TotalFailures: 0,
+			History:       []domexec.HistorySnapshotPoint{},
+			Routes:        []domexec.RouteSnapshotStat{},
+		}, nil
+	}
+
+	// Run is complete; fetch full history from ClickHouse
+	history, err := u.tsRepo.GetRunHistory(runID)
+	if err != nil {
+		history = []domanalytics.HistoryData{}
+	}
+
+	historySnapshots := make([]domexec.HistorySnapshotPoint, 0, len(history))
+	for _, h := range history {
+		historySnapshots = append(historySnapshots, domexec.HistorySnapshotPoint{
+			Timestamp:      h.Timestamp,
+			UserCount:      h.UserCount,
+			ReqPerSec:      h.ReqPerSec,
+			FailuresPerSec: h.FailuresPerSec,
+			P50:            h.P50,
+			P95:            h.P95,
+			P99:            h.P99,
+		})
+	}
+
+	// Fetch request stats to build routes snapshot
+	stats, err := u.repo.GetRunRequestStats(runID)
+	if err != nil {
+		stats = []domanalytics.RequestStat{}
+	}
+
+	routeSnapshots := make([]domexec.RouteSnapshotStat, 0, len(stats))
+	for _, s := range stats {
+		routeSnapshots = append(routeSnapshots, domexec.RouteSnapshotStat{
+			Method:   s.Type,
+			Path:     s.Name,
+			Requests: s.Requests,
+			Failures: s.Failures,
+			P99:      s.P99,
+		})
+	}
+
+	return &RunProgressResponse{
+		RunID:         runID,
+		Status:        run.Status,
+		ElapsedSec:    run.DurationSeconds,
+		DurationSec:   run.DurationSeconds,
+		TotalRequests: run.TotalRequests,
+		TotalFailures: run.Failures,
+		History:       historySnapshots,
+		Routes:        routeSnapshots,
+	}, nil
 }
 
 func (u *Usecase) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
@@ -315,6 +412,9 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 	if err != nil {
 		return
 	}
+
+	// Thread run ID into plan so runners can self-register for live progress
+	plan.RunID = run.RunID
 
 	// Look up runner for protocol
 	runner, ok := u.runners.Get(plan.Kind)

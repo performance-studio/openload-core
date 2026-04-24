@@ -2,10 +2,11 @@
 
 import reflex as rx
 
+from ..state import CompareState
+
 
 def degradation_graph() -> rx.Component:
     """Metric trend chart across selected runs."""
-    from ..state import CompareState
 
     return rx.vstack(
         # Controls
@@ -36,10 +37,9 @@ def degradation_graph() -> rx.Component:
         # Chart
         rx.cond(
             CompareState.graph_data,
-            rx.cond(
-                CompareState.graph_metric == "time metrics",
-                # Multi-line: avg, mean, max, min
-                rx.recharts.composed_chart(
+            rx.match(
+                CompareState.graph_metric,
+                ("time metrics", rx.recharts.composed_chart(
                     rx.recharts.line(
                         data_key="avg_val",
                         stroke=rx.color("blue", 9),
@@ -82,109 +82,100 @@ def degradation_graph() -> rx.Component:
                     width="100%",
                     height=450,
                     margin={"top": 5, "right": 30, "left": 0, "bottom": 50},
-                ),
-                rx.cond(
-                    CompareState.graph_metric == "percentiles",
-                    # Multi-line: p50, p75, p95, p99
-                    rx.recharts.composed_chart(
-                        rx.recharts.line(
-                            data_key="p50_val",
-                            stroke=rx.color("blue", 9),
-                            name="P50",
-                            type_="monotone",
-                            dot=True,
-                            stroke_width=2,
-                        ),
-                        rx.recharts.line(
-                            data_key="p75_val",
-                            stroke=rx.color("cyan", 9),
-                            name="P75",
-                            type_="monotone",
-                            dot=True,
-                            stroke_width=2,
-                        ),
-                        rx.recharts.line(
-                            data_key="p95_val",
-                            stroke=rx.color("orange", 9),
-                            name="P95",
-                            type_="monotone",
-                            dot=True,
-                            stroke_width=2,
-                        ),
-                        rx.recharts.line(
-                            data_key="p99_val",
-                            stroke=rx.color("red", 9),
-                            name="P99",
-                            type_="monotone",
-                            dot=True,
-                            stroke_width=2,
-                        ),
-                        rx.recharts.x_axis(data_key="date_label"),
-                        rx.recharts.y_axis(),
-                        rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
-                        rx.recharts.legend(),
-                        rx.recharts.graphing_tooltip(),
-                        rx.recharts.brush(data_key="date_label"),
-                        data=CompareState.graph_data,
-                        width="100%",
-                        height=450,
-                        margin={"top": 5, "right": 30, "left": 0, "bottom": 50},
+                )),
+                ("percentiles", rx.recharts.composed_chart(
+                    rx.recharts.line(
+                        data_key="p50_val",
+                        stroke=rx.color("blue", 9),
+                        name="P50",
+                        type_="monotone",
+                        dot=True,
+                        stroke_width=2,
                     ),
-                    rx.cond(
-                        CompareState.graph_metric == "total reqs & % err",
-                        # Dual chart: total requests + error %
-                        rx.recharts.composed_chart(
-                            rx.recharts.line(
-                                data_key="total_requests",
-                                stroke=rx.color("blue", 9),
-                                name="Total Requests",
-                                type_="monotone",
-                                dot=True,
-                                stroke_width=2,
-                            ),
-                            rx.recharts.line(
-                                data_key="error_pct_val",
-                                stroke=rx.color("red", 9),
-                                name="Error %",
-                                type_="monotone",
-                                dot=True,
-                                stroke_width=2,
-                                y_axis_id="right",
-                            ),
-                            rx.recharts.x_axis(data_key="date_label"),
-                            rx.recharts.y_axis(),
-                            rx.recharts.y_axis(y_axis_id="right", orientation="right"),
-                            rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
-                            rx.recharts.legend(),
-                            rx.recharts.graphing_tooltip(),
-                            rx.recharts.brush(data_key="date_label"),
-                            data=CompareState.graph_data,
-                            width="100%",
-                            height=450,
-                            margin={"top": 5, "right": 40, "left": 0, "bottom": 50},
-                        ),
-                        # req/s: single line
-                        rx.recharts.composed_chart(
-                            rx.recharts.line(
-                                data_key="req_per_sec_val",
-                                stroke=rx.color("blue", 9),
-                                name="Req/s",
-                                type_="monotone",
-                                dot=True,
-                                stroke_width=2,
-                            ),
-                            rx.recharts.x_axis(data_key="date_label"),
-                            rx.recharts.y_axis(),
-                            rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
-                            rx.recharts.legend(),
-                            rx.recharts.graphing_tooltip(),
-                            rx.recharts.brush(data_key="date_label"),
-                            data=CompareState.graph_data,
-                            width="100%",
-                            height=450,
-                            margin={"top": 5, "right": 30, "left": 0, "bottom": 50},
-                        ),
+                    rx.recharts.line(
+                        data_key="p75_val",
+                        stroke=rx.color("cyan", 9),
+                        name="P75",
+                        type_="monotone",
+                        dot=True,
+                        stroke_width=2,
                     ),
+                    rx.recharts.line(
+                        data_key="p95_val",
+                        stroke=rx.color("orange", 9),
+                        name="P95",
+                        type_="monotone",
+                        dot=True,
+                        stroke_width=2,
+                    ),
+                    rx.recharts.line(
+                        data_key="p99_val",
+                        stroke=rx.color("red", 9),
+                        name="P99",
+                        type_="monotone",
+                        dot=True,
+                        stroke_width=2,
+                    ),
+                    rx.recharts.x_axis(data_key="date_label"),
+                    rx.recharts.y_axis(),
+                    rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
+                    rx.recharts.legend(),
+                    rx.recharts.graphing_tooltip(),
+                    rx.recharts.brush(data_key="date_label"),
+                    data=CompareState.graph_data,
+                    width="100%",
+                    height=450,
+                    margin={"top": 5, "right": 30, "left": 0, "bottom": 50},
+                )),
+                ("total reqs & % err", rx.recharts.composed_chart(
+                    rx.recharts.line(
+                        data_key="total_requests",
+                        stroke=rx.color("blue", 9),
+                        name="Total Requests",
+                        type_="monotone",
+                        dot=True,
+                        stroke_width=2,
+                    ),
+                    rx.recharts.line(
+                        data_key="error_pct_val",
+                        stroke=rx.color("red", 9),
+                        name="Error %",
+                        type_="monotone",
+                        dot=True,
+                        stroke_width=2,
+                        y_axis_id="right",
+                    ),
+                    rx.recharts.x_axis(data_key="date_label"),
+                    rx.recharts.y_axis(),
+                    rx.recharts.y_axis(y_axis_id="right", orientation="right"),
+                    rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
+                    rx.recharts.legend(),
+                    rx.recharts.graphing_tooltip(),
+                    rx.recharts.brush(data_key="date_label"),
+                    data=CompareState.graph_data,
+                    width="100%",
+                    height=450,
+                    margin={"top": 5, "right": 40, "left": 0, "bottom": 50},
+                )),
+                rx.recharts.composed_chart(
+                    rx.recharts.line(
+                        data_key="req_per_sec_val",
+                        stroke=rx.color("blue", 9),
+                        name="Req/s",
+                        type_="monotone",
+                        dot=True,
+                        stroke_width=2,
+                    ),
+                    rx.recharts.x_axis(data_key="date_label"),
+                    rx.recharts.y_axis(),
+                    rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
+                    rx.recharts.legend(),
+                    rx.recharts.graphing_tooltip(),
+                    rx.recharts.brush(data_key="date_label"),
+                    data=CompareState.graph_data,
+                    width="100%",
+                    height=450,
+                    margin={"top": 5, "right": 30, "left": 0, "bottom": 50},
                 ),
             ),
             rx.box(

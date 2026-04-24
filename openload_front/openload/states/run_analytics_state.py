@@ -1,3 +1,7 @@
+import asyncio
+
+from dataclasses import asdict
+
 import reflex as rx
 
 from ..core.api import AnalyticsAPIClient
@@ -15,6 +19,7 @@ from ..core.services.analytics_service import (
     get_request_stats,
     get_run,
 )
+from ..shared.constants.run_status import TERMINAL_STATUSES
 from ..shared.utils.formatting import format_json
 
 
@@ -26,6 +31,8 @@ class RunAnalyticsState(rx.State):
     error_events: list[ErrorEvent] = []
     analytics_chart_data: list[dict] = []
     _loading: bool = False
+    _is_polling: bool = False
+    _poll_generation: int = 0
     performance_series: dict[str, bool] = {
         "requests": True,
         "failures": True,
@@ -41,6 +48,7 @@ class RunAnalyticsState(rx.State):
     selected_route: str = ""
     back_url: str = "/analytics"  # Default back URL is analytics page
     scenario_role_filter: str = ""  # "" (all), "main", "pre", "post"
+    live_updates_enabled: bool = True
 
     @rx.var
     def query_run_id(self) -> str | None:
@@ -109,10 +117,164 @@ class RunAnalyticsState(rx.State):
 
         self._loading = False
 
+    @rx.event(background=True)
+    async def poll_progress(self, run_id: str, generation: int):
+        while True:
+            await asyncio.sleep(2)
+
+            async with self:
+                if self._poll_generation != generation or not self._is_polling:
+                    return
+                updates_enabled = self.live_updates_enabled
+
+            # I/O outside the state lock
+            data = AnalyticsAPIClient.get_run_progress(run_id)
+            if data is None:
+                continue
+
+            # Normalize status to lowercase so HTTP ("completed") and
+            # WebSocket ("COMPLETED", "COMPLETED_WITH_ERRORS") both match.
+            status = data.get("status", "running").lower()
+            raw = data.get("history", [])
+
+            # If live updates were disabled and the run is still active, skip
+            # the UI update but continue polling so we can detect completion.
+            skip_ui_update = not updates_enabled and status not in TERMINAL_STATUSES
+
+            async with self:
+                if self._poll_generation != generation or not self._is_polling:
+                    return
+
+                if not skip_ui_update:
+                    if raw:
+                        self.history_data = [
+                            HistoryData(
+                                timestamp=h["timestamp"],
+                                req_per_sec=h.get("req_per_sec", 0.0),
+                                failures_per_sec=h.get("failures_per_sec", 0.0),
+                                median=h.get("p50", 0.0),
+                                avg=h.get("p50", 0.0),
+                                p50=h.get("p50", 0.0),
+                                p75=h.get("p75", 0.0),
+                                p95=h.get("p95", 0.0),
+                                p99=h.get("p99", 0.0),
+                            )
+                            for h in raw
+                        ]
+                        self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+
+                    # Update live counters; accurate aggregate stats (min/max/avg/median)
+                    # come from the final DB reload below — don't compute them from the snapshot.
+                    if self.run_data is not None:
+                        new_total = data.get("total_requests", self.run_data.total_requests)
+                        new_failures = data.get("total_failures", self.run_data.failures)
+                        # Only reconstruct if values changed.
+                        if (
+                            new_total != self.run_data.total_requests
+                            or new_failures != self.run_data.failures
+                            or status != self.run_data.status
+                        ):
+                            self.run_data = Run(
+                                **{
+                                    **asdict(self.run_data),
+                                    "total_requests": new_total,
+                                    "failures": new_failures,
+                                    "status": status,
+                                }
+                            )
+
+                if status in TERMINAL_STATUSES:
+                    self._is_polling = False
+
+            # When the run finishes, continue polling 1-2 more times for latest snapshot,
+            # then reload final data from the DB to ensure all metrics are present.
+            if status in TERMINAL_STATUSES:
+                # Poll once or twice more to capture the final snapshot data
+                for _ in range(2):
+                    await asyncio.sleep(2)
+
+                    final_data = AnalyticsAPIClient.get_run_progress(run_id)
+                    if final_data is None:
+                        continue
+
+                    final_status = final_data.get("status", "running").lower()
+                    final_raw = final_data.get("history", [])
+
+                    async with self:
+                        if final_raw:
+                            self.history_data = [
+                                HistoryData(
+                                    timestamp=h["timestamp"],
+                                    req_per_sec=h.get("req_per_sec", 0.0),
+                                    failures_per_sec=h.get("failures_per_sec", 0.0),
+                                    median=h.get("p50", 0.0),
+                                    avg=h.get("p50", 0.0),
+                                    p50=h.get("p50", 0.0),
+                                    p75=h.get("p75", 0.0),
+                                    p95=h.get("p95", 0.0),
+                                    p99=h.get("p99", 0.0),
+                                )
+                                for h in final_raw
+                            ]
+                            self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+
+                        if self.run_data is not None:
+                            new_total = final_data.get("total_requests", self.run_data.total_requests)
+                            new_failures = final_data.get("total_failures", self.run_data.failures)
+                            if (
+                                new_total != self.run_data.total_requests
+                                or new_failures != self.run_data.failures
+                                or final_status != self.run_data.status
+                            ):
+                                self.run_data = Run(
+                                    **{
+                                        **asdict(self.run_data),
+                                        "total_requests": new_total,
+                                        "failures": new_failures,
+                                        "status": final_status,
+                                    }
+                                )
+
+                # Now reload final aggregated stats from the DB
+                try:
+                    await asyncio.sleep(1)
+                    run_data = await asyncio.to_thread(get_run, run_id)
+                    history_data = await asyncio.to_thread(get_history_data, run_id)
+                    request_stats = await asyncio.to_thread(get_request_stats, run_id, "")
+                    error_events = await asyncio.to_thread(get_error_events, run_id)
+
+                    # Retry all endpoints if any are missing (DB write delays)
+                    for _ in range(3):
+                        if request_stats and history_data:
+                            break
+                        await asyncio.sleep(2)
+                        if not history_data:
+                            history_data = await asyncio.to_thread(get_history_data, run_id)
+                        if not request_stats:
+                            request_stats = await asyncio.to_thread(get_request_stats, run_id, "")
+
+                    chart_data = get_analytics_chart_data(history_data or [])
+
+                    async with self:
+                        if run_data is not None:
+                            self.run_data = run_data
+                        if history_data:
+                            self.history_data = history_data
+                            self.analytics_chart_data = chart_data
+                        self.request_stats = request_stats or []
+                        self.error_events = error_events or []
+                        self._loading = False
+                except Exception:
+                    async with self:
+                        self._loading = False
+                return
+
     def set_scenario_role_filter(self, role: str) -> None:
         self.scenario_role_filter = role if role else ""
         if self._current_run_id:
-            self.request_stats = get_request_stats(self._current_run_id, self.scenario_role_filter)
+            # Always fetch all stats from backend (role filtering not supported)
+            # Store the full list, filtering happens in UI layer
+            self.request_stats = get_request_stats(self._current_run_id, "")
 
     @rx.var
     def loaded_run_data(self) -> bool:
@@ -284,8 +446,58 @@ class RunAnalyticsState(rx.State):
         """Navigate to /create-test with repeat_run_id query param."""
         return rx.redirect(f"/create-test?repeat_run_id={self._current_run_id}")
 
+    def refresh_progress(self):
+        """Refresh live run progress. Can be called via manual refresh button."""
+        data = AnalyticsAPIClient.get_run_progress(self._current_run_id)
+
+        if data is not None:
+            status = data.get("status", "running").lower()
+
+            raw_history = data.get("history", [])
+            if raw_history:
+                self.history_data = [
+                    HistoryData(
+                        timestamp=h["timestamp"],
+                        req_per_sec=h.get("req_per_sec", 0.0),
+                        failures_per_sec=h.get("failures_per_sec", 0.0),
+                        median=h.get("p50", 0.0),
+                        avg=h.get("p50", 0.0),
+                        p50=h.get("p50", 0.0),
+                        p75=h.get("p75", 0.0),
+                        p95=h.get("p95", 0.0),
+                        p99=h.get("p99", 0.0),
+                    )
+                    for h in raw_history
+                ]
+                self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+
+            if self.run_data is not None:
+                new_total = data.get("total_requests", self.run_data.total_requests)
+                new_failures = data.get("total_failures", self.run_data.failures)
+                # Only reconstruct if values changed.
+                if (
+                    new_total != self.run_data.total_requests
+                    or new_failures != self.run_data.failures
+                    or status != self.run_data.status
+                ):
+                    self.run_data = Run(
+                        **{
+                            **asdict(self.run_data),
+                            "total_requests": new_total,
+                            "failures": new_failures,
+                            "status": status,
+                        }
+                    )
+
+            if status in TERMINAL_STATUSES:
+                self.load_run_data(self._current_run_id)
+            yield rx.toast("Progress updated", duration=2)
+        else:
+            yield rx.toast("No progress data available", duration=2)
+
     def cancel_run(self):
         """Cancel the running test."""
+        self._is_polling = False
         result = AnalyticsAPIClient.cancel_run(self._current_run_id)
         if result:
             self.load_run_data(self._current_run_id)
@@ -324,6 +536,19 @@ class RunAnalyticsState(rx.State):
 
     def set_selected_route(self, route: str) -> None:
         self.selected_route = route
+
+    def toggle_live_updates(self) -> None:
+        """Toggle automatic live updates. Restarts polling when re-enabled."""
+        self.live_updates_enabled = not self.live_updates_enabled
+        if (
+            self.live_updates_enabled
+            and self._current_run_id
+            and self.run_data is not None
+            and self.run_data.status == "running"
+        ):
+            self._is_polling = True
+            self._poll_generation += 1
+            return type(self).poll_progress(self._current_run_id, self._poll_generation)
 
     @rx.var
     def route_names(self) -> list[str]:
@@ -375,9 +600,26 @@ class RunAnalyticsState(rx.State):
         return "/analytics"
 
     def on_mount(self):
-        # Extract back_url from params
+        # Kill any ghost background task from a previous page visit.
+        self._is_polling = False
+        self._poll_generation += 1
+
+        # Clear old state before loading new test data.
+        self.run_data = None
+        self.history_data = []
+        self.request_stats = []
+        self.error_events = []
+        self.selected_route = ""
+        self.scenario_role_filter = ""
+
         self.back_url = self._extract_back_url()
 
         run_id = self.query_run_id
         if run_id:
             self.load_run_data(run_id)
+            if self.run_data is not None and self.run_data.status == "running":
+                self._is_polling = True
+                self._poll_generation += 1
+                # Capture generation at task start to avoid TOCTOU race on concurrent on_mount calls.
+                generation = self._poll_generation
+                return type(self).poll_progress(run_id, generation)

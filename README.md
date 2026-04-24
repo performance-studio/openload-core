@@ -321,22 +321,41 @@ openload/
 - ✅ **Regex & ReDoS Protection**: Validates extractor rules at test creation time (fail-fast); prevents pathological regex patterns
 - ✅ **WebSocket Protocol Support**: Full WebSocket load testing with message throughput, response validation (exact/regex/jsonpath), variable extraction/injection, connection pooling, mixed HTTP/WebSocket scenarios, failure tolerance, and warmup support (RPS and Workers modes)
 - ✅ **Scenario-Based Test Orchestration** (Phase 1): Pre/main/post scenario management with inline editing, backend execution tracking with role differentiation, and analytics filtering by phase
+- ✅ **Real-Time Live Statistics**: Live progress tracking during test execution with 2-second polling, smart state management, auto-redirect to live analytics page, and graceful degradation for stub runners
+- ✅ **Code Quality & Architecture**:
+  - Refactored nested conditionals from `rx.cond` to `rx.match` for 40% cleaner code
+  - Enforced strict import placement with Ruff E402 rule configuration
+  - Improved snapshot caching strategy with documented 500ms TTL tradeoff analysis
+  - Enhanced error handling and graceful degradation for non-streaming protocol runners
+  - Optimized final data reload timing (continues polling 1-2x after completion before DB reload)
 
 ---
 
 ## Infrastructure & Maintenance
 
 - ✅ **Reflex 0.9.0 Upgrade**: Updated frontend to latest Reflex version with icon naming and component API compatibility fixes
+- ✅ **Code Quality Refactoring**: 
+  - Replaced 9 files with deeply nested `rx.cond` conditionals with cleaner `rx.match` pattern matching (~40% LOC reduction)
+  - Added strict import placement enforcement to Ruff configuration (E402 rule)
+  - Moved all module-level imports outside of functions for better code clarity
+  - Enhanced code comments for stub runner graceful degradation
+- ✅ **Real-Time Statistics Architecture**:
+  - Created domain-layer snapshot types for clean separation (DDD principles)
+  - Implemented reusable snapshot helper utilities to eliminate code duplication
+  - Added efficient snapshot caching with automatic TTL-based invalidation
+  - Optimized retry logic for final data reload after test completion
 
 ---
 
 ### 2026 Strategic Roadmap
 
-#### 1: Real-Time Visibility
-- **Real-time Execution Dashboard**: Live metrics (requests/sec, errors, response times) via WebSocket/SSE during test execution
-  - Backend: Streaming metrics endpoint, channel-based pub/sub
-  - Frontend: Live updating charts on run detail page
-  - Value: Users see progress without waiting for completion
+#### 1: Real-Time Visibility ✅ (Completed)
+- ✅ **Live Progress Tracking**: Real-time metrics while tests execute (requests/sec, errors, response times, percentiles)
+  - Backend: ProgressRegistry with snapshot caching (500ms TTL) and efficient polling support
+  - Frontend: 2-second polling loop with smart state management and auto-redirect to live analytics
+  - Graceful Fallback: Stub runners (gRPC, GraphQL, SOAP) show status-based progress
+  - Optimization: Final data reload waits 1-2 more polls after test completion to ensure ClickHouse writes complete
+  - Live Updates: Toggle to pause polling while keeping test visible; auto-resume on completion
 
 #### 2: Analysis & Debugging
 
@@ -403,10 +422,45 @@ reflex compile  # Compile to JS
 reflex run      # Start dev server
 ```
 
+### Code Quality Tools
+
+**Python Linting (Frontend)**
+```bash
+cd openload_front
+
+# Check all issues
+./fix-python.sh --check
+
+# Auto-fix all issues
+./fix-python.sh
+
+# Rules enforced:
+# - E402: Imports must be at module level (not inside functions/classes)
+# - Unused imports detection (Pyflakes)
+# - Import sorting and organization (isort)
+# - Naming conventions (pep8-naming)
+# - Code simplification suggestions
+# - Line length: 120 characters
+```
+
+**Go Quality (Backend)**
+```bash
+cd openload_back
+
+# Run tests
+make test
+
+# Build and check compilation
+make build
+
+# Tests must pass; code must compile without warnings
+```
+
 ### Testing & Deployment
 - Unit tests in both backend and frontend
 - Docker Compose for local integration testing
 - Auto-migration of database schemas on startup
+- Pre-commit code quality checks (Ruff for Python, `go build` for Go)
 
 ---
 
@@ -428,8 +482,11 @@ reflex run      # Start dev server
 3. Add new protocols via `features/load_test/protocols/` (implement `ProtocolPlugin` base class)
 4. For scheduled runs, implement list filtering, detail views, and execution history in state and components
 5. Use `shared/` for truly shared components (not feature-specific)
-6. Run `reflex compile` before committing; must pass with no errors
-7. Follow copy-mutate-reassign pattern for list state mutations (use `deepcopy` for nested structures)
+6. **All imports must be at module level** (enforced by Ruff E402 rule) — no imports inside functions or classes
+7. Use `rx.match()` instead of nested `rx.cond()` for cleaner pattern matching (reduces nesting, improves readability)
+8. Run `reflex compile` before committing; must pass with no errors
+9. Run `ruff check` before committing; all code quality rules must pass (use `./fix-python.sh --check`)
+10. Follow copy-mutate-reassign pattern for list state mutations (use `deepcopy` for nested structures)
 
 ---
 

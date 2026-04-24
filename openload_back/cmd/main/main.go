@@ -49,12 +49,13 @@ func main() {
 		log.Fatalf("migrate clickhouse database: %v", err)
 	}
 
-	// Build runner registry
+	// Build runner registry with progress tracking
+	progressRegistry := infraexec.NewProgressRegistry()
 	runners := infraexec.NewRegistry()
-	runners.Register("http", httprunner.New())
+	runners.Register("http", httprunner.New(progressRegistry))
 	runners.Register("graphql", graphqlrunner.New())
 	runners.Register("soap", soaprunner.New())
-	runners.Register("websocket", websocketrunner.New())
+	runners.Register("websocket", websocketrunner.New(progressRegistry))
 	runners.Register("sequence", seqrunner.New(""))
 
 	// Create context manager for handling run cancellations
@@ -69,7 +70,7 @@ func main() {
 
 	// Use cases
 	projectUsecase := appproj.New(projectRepo)
-	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager)
+	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager, progressRegistry)
 	scheduledUsecase := appscheduled.NewUseCase(scheduledRepo, projectRepo, analyticsUsecase)
 	sequenceUsecase := appseq.NewUseCase(sequenceRepo, projectRepo)
 

@@ -16,14 +16,17 @@ import (
 
 	"github.com/gorilla/websocket"
 	domexec "openload-backend/internal/domain/execution"
+	infraexec "openload-backend/internal/infrastructure/execution"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
 // Runner implements domain/execution.Runner for WebSocket load tests.
-type Runner struct{}
+type Runner struct {
+	progressRegistry *infraexec.ProgressRegistry
+}
 
-func New() *Runner {
-	return &Runner{}
+func New(reg *infraexec.ProgressRegistry) *Runner {
+	return &Runner{progressRegistry: reg}
 }
 
 func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
@@ -132,6 +135,37 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 	}
 }
 
+func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
+	a.mu.Lock()
+	elapsed := int(time.Since(a.startedAt).Seconds())
+
+	// Copy all mutable data under the lock so sorting happens outside.
+	routeInputs := make([]infraexec.RouteSnapshotInput, 0, len(a.routes))
+	for _, r := range a.routes {
+		times := append([]float64(nil), r.ResponseTimesMS...)
+		routeInputs = append(routeInputs, infraexec.RouteSnapshotInput{
+			Method:          r.Method,
+			Path:            r.Path,
+			Requests:        r.Requests,
+			Failures:        r.Failures,
+			ResponseTimesMS: times,
+		})
+	}
+	historyBuckets := make(map[int]*infraexec.HistoryBucketInput, len(a.history))
+	for ts, b := range a.history {
+		times := append([]float64(nil), b.ResponseTimesMS...)
+		historyBuckets[ts] = &infraexec.HistoryBucketInput{
+			UserCount:       b.UserCount,
+			Requests:        b.Requests,
+			Failures:        b.Failures,
+			ResponseTimesMS: times,
+		}
+	}
+	a.mu.Unlock()
+
+	return infraexec.BuildSnapshot(elapsed, a.durationSec, routeInputs, historyBuckets)
+}
+
 func (a *runAccumulator) toResult() domexec.Result {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -199,9 +233,11 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 	// WebSocket only supports workers mode
 	numWorkers := loadValue
 	accumulator := newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
+	r.progressRegistry.Register(plan.RunID, accumulator)
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(durationSec)*time.Second)
 	defer cancel()
+	defer r.progressRegistry.Deregister(plan.RunID)
 
 	activeUsers := atomic.Int32{}
 	var wg sync.WaitGroup

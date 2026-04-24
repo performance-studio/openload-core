@@ -18,14 +18,11 @@ def _delta_cell(value_text, delta_val, color_key) -> rx.Component:
                 rx.text(f"Δ {delta_val}", size="1", color="black"),
                 padding="0.25rem 0.5rem",
                 border_radius="0.25rem",
-                bg=rx.cond(
-                    color_key == "green",
-                    rx.color("green", 3, alpha=True),
-                    rx.cond(
-                        color_key == "red",
-                        rx.color("red", 3, alpha=True),
-                        rx.color("gray", 3, alpha=True),
-                    ),
+                bg=rx.match(
+                    color_key,
+                    ("green", rx.color("green", 3, alpha=True)),
+                    ("red", rx.color("red", 3, alpha=True)),
+                    rx.color("gray", 3, alpha=True),
                 ),
             ),
             rx.box(),
