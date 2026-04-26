@@ -99,11 +99,11 @@ def _grpc_method_editor() -> rx.Component:
     def method_row(method: rx.Var[dict], idx: int) -> rx.Component:
         return rx.hstack(
             rx.input(
-                placeholder="e.g. GetUser",
+                placeholder="Method name",
                 value=method.name,
                 on_change=lambda v: ProjectState.update_grpc_method(idx, "name", v),
                 size="2",
-                width="150px",
+                width="300px",
             ),
             rx.input(
                 placeholder="Request type",

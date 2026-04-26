@@ -277,7 +277,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 		totalFailures += metrics.Failures
 		allTimes = append(allTimes, metrics.ResponseTimesMS...)
 
-		p99 := percentile(metrics.ResponseTimesMS, 99)
+		p99 := infraexec.Percentile(metrics.ResponseTimesMS, 99)
 
 		routes = append(routes, domexec.RouteResult{
 			Method:           metrics.Method,
@@ -302,7 +302,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 		}
 	}
 
-	totalBuckets := maxInt(a.durationSec, 1)
+	totalBuckets := infraexec.MaxInt(a.durationSec, 1)
 	history := make([]domexec.HistoryPoint, 0, totalBuckets)
 	for i := 1; i <= totalBuckets; i++ {
 		bucket, ok := a.history[i]
@@ -338,10 +338,10 @@ func (a *runAccumulator) finalize() domexec.Result {
 }
 
 func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
-	durationSec := maxInt(plan.DurationSeconds, 1)
-	rampUpSec := maxInt(plan.RampUpSeconds, 1)
-	loadValue := maxInt(plan.LoadValue, 1)
-	warmupDurationSec := maxInt(plan.WarmupDurationSec, 0)
+	durationSec := infraexec.MaxInt(plan.DurationSeconds, 1)
+	rampUpSec := infraexec.MaxInt(plan.RampUpSeconds, 1)
+	loadValue := infraexec.MaxInt(plan.LoadValue, 1)
+	warmupDurationSec := infraexec.MaxInt(plan.WarmupDurationSec, 0)
 	warmupRPS := plan.WarmupRPS
 
 	// Calculate warmup RPS: if not specified, use 2 or 10% of LoadValue
@@ -877,7 +877,7 @@ type weightedRouteChooser struct {
 func newWeightedRouteChooser(routes []domexec.RouteDefinition) weightedRouteChooser {
 	totalWeight := 0
 	for _, route := range routes {
-		totalWeight += maxInt(route.Weight, 1)
+		totalWeight += infraexec.MaxInt(route.Weight, 1)
 	}
 
 	return weightedRouteChooser{routes: routes, totalWeight: totalWeight}
@@ -888,10 +888,10 @@ func (c weightedRouteChooser) Next() domexec.RouteDefinition {
 		return c.routes[0]
 	}
 
-	pick := rand.Intn(maxInt(c.totalWeight, 1))
+	pick := rand.Intn(infraexec.MaxInt(c.totalWeight, 1))
 	running := 0
 	for _, route := range c.routes {
-		running += maxInt(route.Weight, 1)
+		running += infraexec.MaxInt(route.Weight, 1)
 		if pick < running {
 			return route
 		}
@@ -922,23 +922,6 @@ func usersAtSecond(second int, workers int, rampUpSec int) int {
 		return workers
 	}
 	return active
-}
-
-func percentile(values []float64, percent float64) float64 {
-	if len(values) == 0 {
-		return 0
-	}
-
-	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
-	position := int(math.Ceil((percent/100)*float64(len(sorted)))) - 1
-	if position < 0 {
-		position = 0
-	}
-	if position >= len(sorted) {
-		position = len(sorted) - 1
-	}
-	return sorted[position]
 }
 
 // autoDetectType parses a string value and returns the most specific Go type:
@@ -1026,11 +1009,4 @@ func routeKeyWithRole(route domexec.RouteDefinition, role string) string {
 		return routeKey(route)
 	}
 	return fmt.Sprintf("%s %s [%s]", route.Method, route.Path, role)
-}
-
-func maxInt(left int, right int) int {
-	if left > right {
-		return left
-	}
-	return right
 }

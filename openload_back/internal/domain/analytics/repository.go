@@ -7,6 +7,7 @@ type RunFilter struct {
 	ProjectIID string
 	ServiceIID string
 	RunType    string // "all" | "usual" | "sched"
+	Kind       string // "http" | "websocket" | "grpc" | "" (all)
 	SortBy     string // "name" | "status" | "created_at"
 	SortOrder  string // "asc" | "desc"
 	Page       int

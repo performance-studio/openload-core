@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from ...core.api import AnalyticsAPIClient, ProjectAPIClient, ScheduledAPIClient, create_run_safe
 from ...core.services.project_service import get_projects
-from ...shared.constants.filters import HTTPMethod, LoadProfile
+from ...shared.constants.filters import HTTPMethod, LoadProfile, Protocol
 from ...shared.utils import parse_query_params
 
 logger = logging.getLogger(__name__)
@@ -122,16 +122,28 @@ class WebSocketRouteConfig(BaseModel):
     validators: list[ValidatorConfig] = Field(default_factory=list)
 
 
+class GRPCRouteConfig(BaseModel):
+    path: str = "/package.Service/Method"
+    encoding: str = "json"  # "json" | "protobuf"
+    body_payload: str = "{}"
+    headers: list[KeyValueItem] = Field(default_factory=list)
+    weight: str = "100"
+    p99_latency_ms: str = "500"
+    extractors: list[ExtractorConfig] = Field(default_factory=list)
+    injections: list[InjectionConfig] = Field(default_factory=list)
+
+
 class ScenarioConfig(BaseModel):
     scenario_id: str = ""
     label: str = "Main"
     role: str = "main"  # "pre" | "main" | "post"
     order: int = 0
-    kind: str = "http"  # "http" | "websocket"
+    kind: str = "http"  # "http" | "websocket" | "grpc"
     target_url: str = ""
     test_name: str = ""
     http_routes: list[HTTPRouteConfig] = Field(default_factory=lambda: [HTTPRouteConfig()])
     ws_routes: list[WebSocketRouteConfig] = Field(default_factory=list)
+    grpc_routes: list[GRPCRouteConfig] = Field(default_factory=list)
 
 
 def default_kv_item() -> KeyValueItem:
@@ -146,6 +158,10 @@ def default_ws_route() -> WebSocketRouteConfig:
     return WebSocketRouteConfig()
 
 
+def default_grpc_route() -> GRPCRouteConfig:
+    return GRPCRouteConfig()
+
+
 class LoadTestState(rx.State):
     active_tab: str = "http"
     test_name: str = ""
@@ -157,10 +173,8 @@ class LoadTestState(rx.State):
     duration_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["duration_seconds"]
     ws_failure_percentage: str = "5"
     http_routes: list[HTTPRouteConfig] = [default_route()]
-    ws_routes: list[WebSocketRouteConfig] = []  # Start empty; user explicitly adds routes
-    grpc_service: str = ""
-    grpc_method: str = ""
-    grpc_notes: str = ""
+    ws_routes: list[WebSocketRouteConfig] = []
+    grpc_routes: list[GRPCRouteConfig] = [default_grpc_route()]
     is_submitting: bool = False
     submission_error: bool = False
     submission_message: str = ""
@@ -427,6 +441,74 @@ class LoadTestState(rx.State):
         setattr(routes[route_index].injections[injection_index], field, value)
         self.ws_routes = routes
 
+    # ── gRPC route management ────────────────────────────────────────────────
+
+    def add_grpc_route(self) -> None:
+        routes = deepcopy(self.grpc_routes)
+        routes.append(default_grpc_route())
+        self.grpc_routes = routes
+
+    def remove_grpc_route(self, index: int) -> None:
+        routes = deepcopy(self.grpc_routes)
+        if len(routes) == 1:
+            routes[0] = default_grpc_route()
+        else:
+            routes.pop(index)
+        self.grpc_routes = routes
+
+    def update_grpc_route(self, index: int, field: str, value: str) -> None:
+        routes = deepcopy(self.grpc_routes)
+        setattr(routes[index], field, value)
+        self.grpc_routes = routes
+
+    def add_grpc_header(self, route_index: int) -> None:
+        routes = deepcopy(self.grpc_routes)
+        routes[route_index].headers.append(default_kv_item())
+        self.grpc_routes = routes
+
+    def remove_grpc_header(self, route_index: int, header_index: int) -> None:
+        routes = deepcopy(self.grpc_routes)
+        if 0 <= header_index < len(routes[route_index].headers):
+            routes[route_index].headers.pop(header_index)
+        self.grpc_routes = routes
+
+    def update_grpc_header(self, route_index: int, header_index: int, field: str, value: str) -> None:
+        routes = deepcopy(self.grpc_routes)
+        setattr(routes[route_index].headers[header_index], field, value)
+        self.grpc_routes = routes
+
+    def add_grpc_extractor(self, route_index: int) -> None:
+        routes = deepcopy(self.grpc_routes)
+        routes[route_index].extractors.append(ExtractorConfig())
+        self.grpc_routes = routes
+
+    def remove_grpc_extractor(self, route_index: int, extractor_index: int) -> None:
+        routes = deepcopy(self.grpc_routes)
+        if 0 <= extractor_index < len(routes[route_index].extractors):
+            routes[route_index].extractors.pop(extractor_index)
+        self.grpc_routes = routes
+
+    def update_grpc_extractor(self, route_index: int, extractor_index: int, field: str, value: str) -> None:
+        routes = deepcopy(self.grpc_routes)
+        setattr(routes[route_index].extractors[extractor_index], field, value)
+        self.grpc_routes = routes
+
+    def add_grpc_injection(self, route_index: int) -> None:
+        routes = deepcopy(self.grpc_routes)
+        routes[route_index].injections.append(InjectionConfig())
+        self.grpc_routes = routes
+
+    def remove_grpc_injection(self, route_index: int, injection_index: int) -> None:
+        routes = deepcopy(self.grpc_routes)
+        if 0 <= injection_index < len(routes[route_index].injections):
+            routes[route_index].injections.pop(injection_index)
+        self.grpc_routes = routes
+
+    def update_grpc_injection(self, route_index: int, injection_index: int, field: str, value: str) -> None:
+        routes = deepcopy(self.grpc_routes)
+        setattr(routes[route_index].injections[injection_index], field, value)
+        self.grpc_routes = routes
+
     # ── Active-scenario WS helpers ────────────────────────────────────────────
 
     def _get_active_ws_routes(self) -> list[WebSocketRouteConfig]:
@@ -449,7 +531,7 @@ class LoadTestState(rx.State):
             self.scenarios = scenarios
 
     def set_active_scenario_kind(self, value: str) -> None:
-        """Toggle pre/post scenario between http and websocket."""
+        """Toggle pre/post scenario between http, websocket, and grpc."""
         if self.active_scenario_id == "main":
             return
         scenarios = deepcopy(self.scenarios)
@@ -460,6 +542,8 @@ class LoadTestState(rx.State):
                     sc.ws_routes = [default_ws_route()]
                 if value == "http" and not sc.http_routes:
                     sc.http_routes = [default_route()]
+                if value == "grpc" and not sc.grpc_routes:
+                    sc.grpc_routes = [default_grpc_route()]
                 break
         self.scenarios = scenarios
 
@@ -543,6 +627,92 @@ class LoadTestState(rx.State):
         routes = self._get_active_ws_routes()
         setattr(routes[route_index].validators[idx], field, value)
         self._set_active_ws_routes(routes)
+
+    # ── Active-scenario gRPC helpers ───────────────────────────────────────────
+
+    def _get_active_grpc_routes(self) -> list[GRPCRouteConfig]:
+        if self.active_scenario_id == "main":
+            return deepcopy(self.grpc_routes)
+        for sc in self.scenarios:
+            if sc.scenario_id == self.active_scenario_id:
+                return deepcopy(sc.grpc_routes)
+        return [default_grpc_route()]
+
+    def _set_active_grpc_routes(self, routes: list[GRPCRouteConfig]) -> None:
+        if self.active_scenario_id == "main":
+            self.grpc_routes = routes
+        else:
+            scenarios = deepcopy(self.scenarios)
+            for sc in scenarios:
+                if sc.scenario_id == self.active_scenario_id:
+                    sc.grpc_routes = routes
+                    break
+            self.scenarios = scenarios
+
+    def add_active_grpc_route(self) -> None:
+        routes = self._get_active_grpc_routes()
+        routes.append(GRPCRouteConfig())
+        self._set_active_grpc_routes(routes)
+
+    def remove_active_grpc_route(self, index: int) -> None:
+        routes = self._get_active_grpc_routes()
+        if 0 <= index < len(routes):
+            routes.pop(index)
+        self._set_active_grpc_routes(routes)
+
+    def update_active_grpc_route(self, index: int, field: str, value: str) -> None:
+        routes = self._get_active_grpc_routes()
+        if 0 <= index < len(routes):
+            setattr(routes[index], field, value)
+        self._set_active_grpc_routes(routes)
+
+    def add_active_grpc_header(self, route_index: int) -> None:
+        routes = self._get_active_grpc_routes()
+        routes[route_index].headers.append(default_kv_item())
+        self._set_active_grpc_routes(routes)
+
+    def remove_active_grpc_header(self, route_index: int, header_index: int) -> None:
+        routes = self._get_active_grpc_routes()
+        if 0 <= header_index < len(routes[route_index].headers):
+            routes[route_index].headers.pop(header_index)
+        self._set_active_grpc_routes(routes)
+
+    def update_active_grpc_header(self, route_index: int, header_index: int, field: str, value: str) -> None:
+        routes = self._get_active_grpc_routes()
+        setattr(routes[route_index].headers[header_index], field, value)
+        self._set_active_grpc_routes(routes)
+
+    def add_active_grpc_extractor(self, route_index: int) -> None:
+        routes = self._get_active_grpc_routes()
+        routes[route_index].extractors.append(ExtractorConfig())
+        self._set_active_grpc_routes(routes)
+
+    def remove_active_grpc_extractor(self, route_index: int, idx: int) -> None:
+        routes = self._get_active_grpc_routes()
+        if 0 <= idx < len(routes[route_index].extractors):
+            routes[route_index].extractors.pop(idx)
+        self._set_active_grpc_routes(routes)
+
+    def update_active_grpc_extractor(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = self._get_active_grpc_routes()
+        setattr(routes[route_index].extractors[idx], field, value)
+        self._set_active_grpc_routes(routes)
+
+    def add_active_grpc_injection(self, route_index: int) -> None:
+        routes = self._get_active_grpc_routes()
+        routes[route_index].injections.append(InjectionConfig())
+        self._set_active_grpc_routes(routes)
+
+    def remove_active_grpc_injection(self, route_index: int, idx: int) -> None:
+        routes = self._get_active_grpc_routes()
+        if 0 <= idx < len(routes[route_index].injections):
+            routes[route_index].injections.pop(idx)
+        self._set_active_grpc_routes(routes)
+
+    def update_active_grpc_injection(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = self._get_active_grpc_routes()
+        setattr(routes[route_index].injections[idx], field, value)
+        self._set_active_grpc_routes(routes)
 
     # ── Scenario management ────────────────────────────────────────────────────
 
@@ -991,6 +1161,21 @@ class LoadTestState(rx.State):
         self.submission_message = ""
         self.last_response = ""
 
+    def reset_grpc_form(self) -> None:
+        self.test_name = ""
+        self.target_url = ""
+        self.set_load_profile("smoke")
+        self.grpc_routes = [default_grpc_route()]
+        self.scenarios = []
+        self.active_scenario_id = "main"
+        self.enable_warmup = False
+        self.warmup_duration_seconds = "0"
+        self.warmup_rps = ""
+        self.warmup_workers = ""
+        self.submission_error = False
+        self.submission_message = ""
+        self.last_response = ""
+
     # ── Computed vars ──────────────────────────────────────────────────────────
 
     @rx.var
@@ -1003,11 +1188,11 @@ class LoadTestState(rx.State):
 
     @rx.var
     def pre_scenario_count(self) -> int:
-        return sum(1 for s in self.scenarios if s.role == "pre")
+        return len(self.pre_scenarios)
 
     @rx.var
     def post_scenario_count(self) -> int:
-        return sum(1 for s in self.scenarios if s.role == "post")
+        return len(self.post_scenarios)
 
     @rx.var
     def active_is_main(self) -> bool:
@@ -1083,6 +1268,38 @@ class LoadTestState(rx.State):
         return f"{count} route" if count == 1 else f"{count} routes"
 
     @rx.var
+    def active_scenario_is_grpc(self) -> bool:
+        if self.active_scenario_id == "main":
+            return self.active_tab == "grpc"
+        for sc in self.scenarios:
+            if sc.scenario_id == self.active_scenario_id:
+                return sc.kind == "grpc"
+        return False
+
+    @rx.var
+    def active_scenario_grpc_routes(self) -> list[GRPCRouteConfig]:
+        if self.active_scenario_id == "main":
+            return self.grpc_routes
+        for sc in self.scenarios:
+            if sc.scenario_id == self.active_scenario_id:
+                return sc.grpc_routes
+        return [default_grpc_route()]
+
+    @rx.var
+    def active_scenario_grpc_route_count_label(self) -> str:
+        count = len(self.active_scenario_grpc_routes)
+        return f"{count} route" if count == 1 else f"{count} routes"
+
+    @rx.var
+    def grpc_route_count_label(self) -> str:
+        count = len(self.grpc_routes)
+        return f"{count} route" if count == 1 else f"{count} routes"
+
+    @rx.var
+    def scenario_kind_options(self) -> list[str]:
+        return Protocol.all()
+
+    @rx.var
     def warmup_mode(self) -> str:
         return self.load_mode
 
@@ -1097,10 +1314,6 @@ class LoadTestState(rx.State):
     @rx.var
     def protocol_options(self) -> list[str]:
         return PROTOCOL_OPTIONS
-
-    @rx.var
-    def scenario_kind_options(self) -> list[str]:
-        return ["http", "websocket"]
 
     @rx.var
     def http_version_options(self) -> list[str]:
@@ -1149,7 +1362,7 @@ class LoadTestState(rx.State):
         main_routes = self._build_route_dicts(self.http_routes)
 
         scenario_list = []
-        for sc in sorted([s for s in self.scenarios if s.role == "pre"], key=lambda s: s.order):
+        for sc in self.pre_scenarios:
             scenario_list.append(
                 {
                     "role": "pre",
@@ -1159,7 +1372,7 @@ class LoadTestState(rx.State):
                     "routes": self._build_route_dicts(sc.http_routes),
                 }
             )
-        for sc in sorted([s for s in self.scenarios if s.role == "post"], key=lambda s: s.order):
+        for sc in self.post_scenarios:
             scenario_list.append(
                 {
                     "role": "post",
@@ -1236,7 +1449,7 @@ class LoadTestState(rx.State):
         main_routes = self._build_ws_route_dicts(self.ws_routes)
 
         scenario_list = []
-        for sc in sorted([s for s in self.scenarios if s.role == "pre"], key=lambda s: s.order):
+        for sc in self.pre_scenarios:
             if sc.kind == "websocket":
                 routes = self._build_ws_route_dicts(sc.ws_routes)
             else:
@@ -1250,7 +1463,7 @@ class LoadTestState(rx.State):
                     "routes": routes,
                 }
             )
-        for sc in sorted([s for s in self.scenarios if s.role == "post"], key=lambda s: s.order):
+        for sc in self.post_scenarios:
             if sc.kind == "websocket":
                 routes = self._build_ws_route_dicts(sc.ws_routes)
             else:
@@ -1296,6 +1509,112 @@ class LoadTestState(rx.State):
     @rx.var
     def ws_payload_preview(self) -> str:
         return json.dumps(self.ws_payload, indent=2, ensure_ascii=True)
+
+    def _build_grpc_route_dicts(self, routes: list[GRPCRouteConfig]) -> list[dict]:
+        result = []
+        for route in routes:
+            try:
+                body = json.loads(route.body_payload) if route.body_payload.strip() else {}
+            except (json.JSONDecodeError, AttributeError):
+                body = {}
+
+            rd = {
+                "method": "POST",
+                "path": route.path,
+                "encoding": route.encoding or "json",
+                "headers": self._items_to_dict(route.headers),
+                "body_payload": body,
+                "weight": int(route.weight or "100"),
+                "success_criteria": {
+                    "expected_status_code": 200,
+                    "p99_latency_ms": int(route.p99_latency_ms or "500"),
+                },
+            }
+            if route.extractors:
+                rd["extractors"] = [
+                    {"source": e.source, "rule": e.rule, "var_name": e.var_name}
+                    for e in route.extractors
+                    if e.var_name and e.rule
+                ]
+            if route.injections:
+                rd["injections"] = [
+                    {"into": inj.into, "key": inj.key, "var_name": inj.var_name}
+                    for inj in route.injections
+                    if inj.var_name and inj.key
+                ]
+            result.append(rd)
+        return result
+
+    @rx.var
+    def grpc_payload(self) -> dict:
+        main_routes = self._build_grpc_route_dicts(self.grpc_routes)
+
+        scenario_list = []
+        for sc in self.pre_scenarios:
+            if sc.kind == "grpc":
+                routes = self._build_grpc_route_dicts(sc.grpc_routes)
+            else:
+                routes = self._build_route_dicts(sc.http_routes)
+            scenario_list.append(
+                {
+                    "role": "pre",
+                    "label": sc.label,
+                    "order": sc.order,
+                    "target_url": sc.target_url,
+                    "routes": routes,
+                }
+            )
+        for sc in self.post_scenarios:
+            if sc.kind == "grpc":
+                routes = self._build_grpc_route_dicts(sc.grpc_routes)
+            else:
+                routes = self._build_route_dicts(sc.http_routes)
+            scenario_list.append(
+                {
+                    "role": "post",
+                    "label": sc.label,
+                    "order": sc.order,
+                    "target_url": sc.target_url,
+                    "routes": routes,
+                }
+            )
+
+        load_shape = {
+            "load_value": int(self.load_value or "0") if self.load_value else None,
+            "ramp_up_seconds": int(self.ramp_up_seconds or "0") if self.ramp_up_seconds else None,
+            "duration_seconds": int(self.duration_seconds or "0") if self.duration_seconds else None,
+        }
+        if self.enable_warmup:
+            load_shape["warmup_duration_seconds"] = (
+                int(self.warmup_duration_seconds or "0") if self.warmup_duration_seconds else 0
+            )
+            if self.warmup_mode == "rps" and self.warmup_rps:
+                load_shape["warmup_rps"] = int(self.warmup_rps or "0")
+            elif self.warmup_mode == "workers" and self.warmup_workers:
+                load_shape["warmup_workers"] = int(self.warmup_workers or "0")
+
+        return {
+            "name": self.test_name or "Untitled gRPC test",
+            "kind": "grpc",
+            "target_url": self.target_url,
+            "load_profile": self.load_profile,
+            "load_mode": "workers",
+            "load_shape": load_shape,
+            "routes": main_routes,
+            "scenarios": scenario_list,
+            "project_iid": self.selected_project_iid,
+            "service_iid": self.selected_service_iid,
+        }
+
+    @rx.var
+    def grpc_payload_preview(self) -> str:
+        return json.dumps(self.grpc_payload, indent=2, ensure_ascii=True)
+
+    @rx.var
+    def can_submit_grpc(self) -> bool:
+        if not self.target_url.strip():
+            return False
+        return all(route.path.strip().startswith("/") for route in self.grpc_routes)
 
     def get_serialized_routes(self) -> list[dict]:
         return self._build_route_dicts(self.http_routes)
@@ -1353,6 +1672,8 @@ class LoadTestState(rx.State):
         # Select payload based on active tab
         if self.active_tab == "websocket":
             payload = deepcopy(self.ws_payload)
+        elif self.active_tab == "grpc":
+            payload = deepcopy(self.grpc_payload)
         else:
             payload = deepcopy(self.http_payload)
 
@@ -1450,7 +1771,7 @@ class LoadTestState(rx.State):
 
             if target_url:
                 self.target_url = target_url
-            if tab and tab in ("http", "grpc", "graphql", "soap", "websocket"):
+            if tab and tab in ("http", "grpc", "websocket"):
                 self.active_tab = tab
             if project_iid:
                 self.on_select_project(project_iid)
@@ -1490,6 +1811,36 @@ class LoadTestState(rx.State):
                 ValidatorConfig(
                     type=val_config.get("type", "exact"),
                     rule=val_config.get("rule", ""),
+                )
+            )
+        return route
+
+    def _load_grpc_route_config(self, route_config: dict) -> GRPCRouteConfig:
+        """Deserialize a route config dict into GRPCRouteConfig."""
+        body_payload = route_config.get("body_payload", {})
+        route = GRPCRouteConfig(
+            path=route_config.get("path", "/package.Service/Method"),
+            encoding=route_config.get("encoding", "json"),
+            body_payload=json.dumps(body_payload) if body_payload else "{}",
+            weight=str(route_config.get("weight", "100")),
+            p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "500")),
+        )
+        for key, value in route_config.get("headers", {}).items():
+            route.headers.append(KeyValueItem(key=key, value=value))
+        for ext_config in route_config.get("extractors", []):
+            route.extractors.append(
+                ExtractorConfig(
+                    source=ext_config.get("source", "body"),
+                    rule=ext_config.get("rule", ""),
+                    var_name=ext_config.get("var_name", ""),
+                )
+            )
+        for inj_config in route_config.get("injections", []):
+            route.injections.append(
+                InjectionConfig(
+                    into=inj_config.get("into", "path"),
+                    key=inj_config.get("key", ""),
+                    var_name=inj_config.get("var_name", ""),
                 )
             )
         return route
@@ -1578,6 +1929,7 @@ class LoadTestState(rx.State):
                 return
 
             config = json.loads(config_json)
+            self.test_name = config.get("name", "")
             self.target_url = config.get("target_url", "")
             self.active_tab = config.get("kind", "http")
             self.load_profile = config.get("load_profile", "smoke")
@@ -1639,6 +1991,15 @@ class LoadTestState(rx.State):
                     self.ws_routes = ws_routes
                 ws_failure = config.get("ws_failure_percentage", 5)
                 self.ws_failure_percentage = str(ws_failure)
+
+            elif self.active_tab == "grpc":
+                routes = config.get("routes", [])
+                if routes:
+                    grpc_routes = []
+                    for route_config in routes:
+                        grpc_routes.append(self._load_grpc_route_config(route_config))
+                    self.grpc_routes = grpc_routes
+
         except Exception:
             pass
 

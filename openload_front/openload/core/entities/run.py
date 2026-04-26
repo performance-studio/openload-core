@@ -23,7 +23,7 @@ class Run:
     config_json: str = ""
     started_at: str = ""
     ended_at: str = ""
-    kind: str = "http"  # Protocol type: http, websocket, grpc, graphql, soap
+    kind: str = "http"  # Protocol type: http, websocket, grpc
 
     @classmethod
     def from_dict(cls, data: dict) -> "Run":

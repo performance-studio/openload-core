@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -194,7 +193,7 @@ func (a *runAccumulator) toResult() domexec.Result {
 		// Simple SLA check (P99 latency)
 		if routeMetrics.Requests > 0 && len(routeMetrics.ResponseTimesMS) > 0 {
 			if routeMetrics.SLA.P99LatencyMS > 0 {
-				p99 := percentile(routeMetrics.ResponseTimesMS, 99)
+				p99 := infraexec.Percentile(routeMetrics.ResponseTimesMS, 99)
 				if int64(p99) <= int64(routeMetrics.SLA.P99LatencyMS) {
 					slaPassed++
 				} else {
@@ -226,9 +225,9 @@ func (a *runAccumulator) toResult() domexec.Result {
 }
 
 func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
-	durationSec := maxInt(plan.DurationSeconds, 1)
-	rampUpSec := maxInt(plan.RampUpSeconds, 1)
-	loadValue := maxInt(plan.LoadValue, 1)
+	durationSec := infraexec.MaxInt(plan.DurationSeconds, 1)
+	rampUpSec := infraexec.MaxInt(plan.RampUpSeconds, 1)
+	loadValue := infraexec.MaxInt(plan.LoadValue, 1)
 
 	// WebSocket only supports workers mode
 	numWorkers := loadValue
@@ -655,28 +654,3 @@ func applyInjections(msg string, vars map[string]string) string {
 	return msg
 }
 
-func percentile(values []float64, p float64) float64 {
-	if len(values) == 0 {
-		return 0
-	}
-	if len(values) == 1 {
-		return values[0]
-	}
-
-	sorted := make([]float64, len(values))
-	copy(sorted, values)
-	sort.Float64s(sorted)
-
-	idx := int(float64(len(sorted)-1) * p / 100)
-	if idx >= len(sorted) {
-		idx = len(sorted) - 1
-	}
-	return sorted[idx]
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}

@@ -39,6 +39,7 @@ func (h *AnalyticsHandler) ListRuns(c fiber.Ctx) error {
 		ProjectIID: c.Query("project_iid"),
 		ServiceIID: c.Query("service_iid"),
 		RunType:    c.Query("run_type"),
+		Kind:       c.Query("kind"),
 		SortBy:     c.Query("sort_by", "created_at"),
 		SortOrder:  c.Query("sort_order", "desc"),
 		Page:       page,

@@ -46,7 +46,7 @@ def get_protocol_badge_info(kind: str) -> tuple[str, str, str]:
     use the protocol_badge() or protocol_badge_small() components from shared.components.badges instead.
 
     Args:
-        kind: Protocol type as string ("http", "websocket", "grpc", "graphql", "soap")
+        kind: Protocol type as string ("http", "websocket", "grpc")
 
     Returns:
         Tuple of (icon_name, display_label, color_scheme) for badge rendering
@@ -57,8 +57,6 @@ def get_protocol_badge_info(kind: str) -> tuple[str, str, str]:
         "http": ("globe", "HTTP", "blue"),
         "websocket": ("wifi", "WebSocket", "cyan"),
         "grpc": ("network", "gRPC", "purple"),
-        "graphql": ("zap", "GraphQL", "pink"),
-        "soap": ("network", "SOAP", "orange"),
     }
 
     return protocols.get(kind_lower, ("info", kind or "HTTP", "gray"))

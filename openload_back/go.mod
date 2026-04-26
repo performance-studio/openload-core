@@ -4,8 +4,11 @@ go 1.25.0
 
 require (
 	github.com/gofiber/fiber/v3 v3.1.0
+	github.com/jhump/protoreflect v1.16.0
 	github.com/robfig/cron/v3 v3.0.0
 	golang.org/x/time v0.3.0
+	google.golang.org/grpc v1.68.0
+	google.golang.org/protobuf v1.34.2
 	gorm.io/driver/clickhouse v0.6.0
 	gorm.io/driver/postgres v1.6.0
 	gorm.io/gorm v1.31.1

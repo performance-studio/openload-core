@@ -55,14 +55,12 @@ class Protocol:
 
     HTTP = "http"
     GRPC = "grpc"
-    GRAPHQL = "graphql"
-    SOAP = "soap"
     WEBSOCKET = "websocket"
 
     @classmethod
     def all(cls):
         """Return all protocol values."""
-        return [cls.HTTP, cls.GRPC, cls.GRAPHQL, cls.SOAP, cls.WEBSOCKET]
+        return [cls.HTTP, cls.GRPC, cls.WEBSOCKET]
 
 
 class LoadProfile:

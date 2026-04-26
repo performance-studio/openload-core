@@ -40,6 +40,7 @@ type RouteDefinitionRequest struct {
 	BodyTemplate      string                      `json:"body_template,omitempty"`
 	BodyParams        []BodyParamRequest          `json:"body_params,omitempty"`
 	Weight            int                         `json:"weight"`
+	Encoding          string                      `json:"encoding,omitempty"`
 	MessageIntervalMS int                         `json:"message_interval_ms,omitempty"`
 	ReadTimeoutMS     int                         `json:"read_timeout_ms,omitempty"`
 	SuccessCriteria   RouteSuccessCriteriaRequest `json:"success_criteria"`

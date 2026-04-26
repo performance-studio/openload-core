@@ -49,15 +49,7 @@ func (r *ProgressRegistry) Deregister(runID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.providers, runID)
-}
-
-// Get retrieves a snapshot provider for a given run ID.
-// Returns (provider, ok) where ok is false if not found.
-func (r *ProgressRegistry) Get(runID string) (domexec.SnapshotProvider, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p, ok := r.providers[runID]
-	return p, ok
+	delete(r.cache, runID)
 }
 
 // GetSnapshot retrieves a snapshot for a given run ID, using cache if available.
@@ -65,26 +57,27 @@ func (r *ProgressRegistry) Get(runID string) (domexec.SnapshotProvider, bool) {
 // Returns (snapshot, ok) where ok is false if run is not active.
 func (r *ProgressRegistry) GetSnapshot(runID string) (domexec.RunSnapshot, bool) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 
-	// Check cache first
 	if cached, ok := r.cache[runID]; ok && time.Now().Before(cached.expiresAt) {
+		r.mu.Unlock()
 		return cached.snapshot, true
 	}
 
-	// Cache miss or expired; compute fresh snapshot
 	provider, ok := r.providers[runID]
+	r.mu.Unlock()
+
 	if !ok {
 		return domexec.RunSnapshot{}, false
 	}
 
 	snapshot := provider.Snapshot()
 
-	// Store in cache with TTL
+	r.mu.Lock()
 	r.cache[runID] = &snapshotCache{
 		snapshot:  snapshot,
 		expiresAt: time.Now().Add(r.cacheTTL),
 	}
+	r.mu.Unlock()
 
 	return snapshot, true
 }

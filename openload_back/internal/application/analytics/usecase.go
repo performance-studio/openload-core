@@ -80,7 +80,7 @@ func (u *Usecase) GetRun(runID string) (*domanalytics.Run, error) {
 func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 	// Try to get live snapshot from active run (uses cache if within TTL).
 	// This works for streaming runners (HTTP, WebSocket).
-	// Stub runners (gRPC, GraphQL, SOAP) won't have a SnapshotProvider registered.
+	// Runners that don't register a SnapshotProvider won't appear here.
 	if snapshot, ok := u.progressRegistry.GetSnapshot(runID); ok {
 		return &RunProgressResponse{
 			RunID:         runID,
@@ -96,7 +96,7 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 
 	// Run is not in active registry; fetch from Postgres/ClickHouse.
 	// This path handles:
-	//   1. Stub runners (gRPC, GraphQL, SOAP) that never register a SnapshotProvider
+	//   1. Runners that don't register a SnapshotProvider
 	//   2. Completed runs (already removed from registry)
 	//   3. Race condition where run finishes between checks
 	run, err := u.repo.GetRun(runID)
@@ -160,10 +160,15 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 		})
 	}
 
+	elapsedSec := run.DurationSeconds
+	if run.StartedAt != nil && run.EndedAt != nil {
+		elapsedSec = int(run.EndedAt.Sub(*run.StartedAt).Seconds())
+	}
+
 	return &RunProgressResponse{
 		RunID:         runID,
 		Status:        run.Status,
-		ElapsedSec:    run.DurationSeconds,
+		ElapsedSec:    elapsedSec,
 		DurationSec:   run.DurationSeconds,
 		TotalRequests: run.TotalRequests,
 		TotalFailures: run.Failures,
@@ -608,6 +613,7 @@ func buildRouteDefinition(r RouteDefinitionRequest) (domexec.RouteDefinition, er
 		BodyTemplate:      r.BodyTemplate,
 		BodyParams:        bodyParams,
 		Weight:            r.Weight,
+		Encoding:          r.Encoding,
 		MessageIntervalMS: r.MessageIntervalMS,
 		ReadTimeoutMS:     r.ReadTimeoutMS,
 		SLA: domexec.RouteSLA{
@@ -704,7 +710,7 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 		return fmt.Errorf("kind is required")
 	}
 
-	validKinds := []string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindGraphQL, domexec.KindSOAP, domexec.KindWebSocket}
+	validKinds := []string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindWebSocket}
 	isValidKind := false
 	for _, valid := range validKinds {
 		if kind == valid {
@@ -713,7 +719,7 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 		}
 	}
 	if !isValidKind {
-		return fmt.Errorf("kind must be one of: http, grpc, graphql, soap, websocket")
+		return fmt.Errorf("kind must be one of: http, grpc, websocket")
 	}
 
 	targetURL := strings.TrimSpace(request.TargetURL)
