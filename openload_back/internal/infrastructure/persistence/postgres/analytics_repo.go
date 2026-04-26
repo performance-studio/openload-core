@@ -219,6 +219,9 @@ func (r *AnalyticsRepository) ListRunsPaginated(filter domanalytics.RunFilter) (
 	} else if filter.RunType == "sched" {
 		q = q.Where("scheduled_run_id IS NOT NULL")
 	}
+	if filter.Kind != "" {
+		q = q.Where("kind = ?", filter.Kind)
+	}
 
 	if err := q.Count(&total).Error; err != nil {
 		return nil, err

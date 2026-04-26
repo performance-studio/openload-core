@@ -17,8 +17,7 @@ import (
 	"openload-backend/internal/delivery/http/handlers"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	httprunner "openload-backend/internal/infrastructure/execution/http"
-	graphqlrunner "openload-backend/internal/infrastructure/execution/graphql"
-	soaprunner "openload-backend/internal/infrastructure/execution/soap"
+	grpcrunner "openload-backend/internal/infrastructure/execution/grpc"
 	websocketrunner "openload-backend/internal/infrastructure/execution/websocket"
 	seqrunner "openload-backend/internal/infrastructure/execution/sequence"
 	infrascheduler "openload-backend/internal/infrastructure/scheduler"
@@ -53,8 +52,7 @@ func main() {
 	progressRegistry := infraexec.NewProgressRegistry()
 	runners := infraexec.NewRegistry()
 	runners.Register("http", httprunner.New(progressRegistry))
-	runners.Register("graphql", graphqlrunner.New())
-	runners.Register("soap", soaprunner.New())
+	runners.Register("grpc", grpcrunner.New(progressRegistry))
 	runners.Register("websocket", websocketrunner.New(progressRegistry))
 	runners.Register("sequence", seqrunner.New(""))
 

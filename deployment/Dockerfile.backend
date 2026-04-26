@@ -5,9 +5,8 @@ WORKDIR /src/openload_back
 RUN apk add --no-cache ca-certificates tzdata
 
 COPY openload_back/go.mod openload_back/go.sum ./
-RUN go mod download
-
 COPY openload_back/ ./
+RUN go mod tidy
 RUN CGO_ENABLED=0 go build -o /out/openload_back ./cmd/main
 
 FROM alpine:3.20

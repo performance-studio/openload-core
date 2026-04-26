@@ -12,6 +12,7 @@ def get_runs(
     project_iid: str = "",
     service_iid: str = "",
     run_type: str = "",
+    kind: str = "",
     sort_by: str = "created_at",
     sort_order: str = "desc",
 ) -> dict:
@@ -24,6 +25,7 @@ def get_runs(
         project_iid=project_iid,
         service_iid=service_iid,
         run_type=run_type,
+        kind=kind,
         sort_by=sort_by,
         sort_order=sort_order,
     )

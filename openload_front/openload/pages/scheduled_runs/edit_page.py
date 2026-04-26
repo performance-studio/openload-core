@@ -4,10 +4,8 @@ from ...features.scheduled.state import ScheduledRunsState
 from ...shared.components import base_page
 from ...shared.components.tabs import TabButton
 from ...states import LoadTestState
-from ..create_test.graphql_tab import graphql_tab
 from ..create_test.grpc_tab import grpc_tab
 from ..create_test.http_tab import http_tab
-from ..create_test.soap_tab import soap_tab
 from ..create_test.websocket_tab import websocket_tab
 
 
@@ -25,22 +23,11 @@ def _edit_form() -> rx.Component:
                 align="start",
             ),
             rx.spacer(),
-            rx.cond(
-                LoadTestState.active_tab == "http",
-                rx.badge("HTTP ready", size="2", color_scheme="green"),
-                rx.cond(
-                    LoadTestState.active_tab == "grpc",
-                    rx.badge("gRPC (Phase 2)", size="2", color_scheme="yellow"),
-                    rx.cond(
-                        LoadTestState.active_tab == "graphql",
-                        rx.badge("GraphQL (Phase 2)", size="2", color_scheme="yellow"),
-                        rx.cond(
-                            LoadTestState.active_tab == "soap",
-                            rx.badge("SOAP (Phase 2)", size="2", color_scheme="yellow"),
-                            rx.badge("WebSocket (Phase 2)", size="2", color_scheme="yellow"),
-                        ),
-                    ),
-                ),
+            rx.match(
+                LoadTestState.active_tab,
+                ("http", rx.badge("HTTP", size="2", color_scheme="green")),
+                ("grpc", rx.badge("gRPC", size="2", color_scheme="purple")),
+                ("websocket", rx.badge("WebSocket", size="2", color_scheme="green")),
             ),
             width="100%",
             align="center",
@@ -48,10 +35,8 @@ def _edit_form() -> rx.Component:
         rx.divider(),
         TabButton(
             tabs=[
-                {"label": "HTTP Load", "value": "http", "content": http_tab()},
+                {"label": "HTTP", "value": "http", "content": http_tab()},
                 {"label": "gRPC", "value": "grpc", "content": grpc_tab()},
-                {"label": "GraphQL", "value": "graphql", "content": graphql_tab()},
-                {"label": "SOAP", "value": "soap", "content": soap_tab()},
                 {"label": "WebSocket", "value": "websocket", "content": websocket_tab()},
             ],
             default_value="http",

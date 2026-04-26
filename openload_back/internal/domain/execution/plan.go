@@ -4,8 +4,6 @@ package execution
 const (
 	KindHTTP      = "http"
 	KindGRPC      = "grpc"
-	KindGraphQL   = "graphql"
-	KindSOAP      = "soap"
 	KindWebSocket = "websocket"
 )
 
@@ -20,6 +18,12 @@ const (
 	RolePre  = "pre"
 	RolePost = "post"
 	RoleMain = "main"
+)
+
+// gRPC encoding mode constants
+const (
+	GRPCEncodingJSON     = "json"     // JSON codec — for grpc-gateway / Envoy / custom JSON codec servers
+	GRPCEncodingProtobuf = "protobuf" // native protobuf via server reflection — for standard gRPC services
 )
 
 // Extractor source constants
@@ -66,6 +70,7 @@ type RouteDefinition struct {
 	BodyTemplate      string      // Raw body text with $varname placeholders; used when BodyParams is non-empty
 	BodyParams        []BodyParam // Per-VU round-robin substitution values
 	Weight            int
+	Encoding          string // gRPC: GRPCEncodingJSON | GRPCEncodingProtobuf; empty = json default
 	SLA               RouteSLA
 	Extractors        []Extractor
 	Injections        []Injection

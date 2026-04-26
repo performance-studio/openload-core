@@ -1,7 +1,7 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...shared.constants.filters import FilterValue, RunStatus, SortField
+from ...shared.constants.filters import FilterValue, Protocol, RunStatus, SortField
 from ...states import AnalyticsState
 from ...states.compare_selection import CompareSelectionState
 from .common import run_card
@@ -73,6 +73,20 @@ def sidebar_filters() -> rx.Component:
                     ["all", "usual", "sched"],
                     value=AnalyticsState.filter_run_type,
                     on_change=AnalyticsState.set_filter_run_type,
+                    width="100%",
+                    size="2",
+                ),
+                width="100%",
+                spacing="2",
+            ),
+            rx.divider(),
+            # Protocol filter
+            rx.vstack(
+                rx.text("Protocol", size="2", weight="bold"),
+                rx.select(
+                    [FilterValue.ALL, *Protocol.all()],
+                    value=AnalyticsState.filter_kind,
+                    on_change=AnalyticsState.set_filter_kind,
                     width="100%",
                     size="2",
                 ),

@@ -1,16 +1,14 @@
 """Protocol plugin system for load testing."""
 
 from .base import ProtocolPlugin
-from .graphql import GraphQLProtocol
+from .grpc import GRPCProtocol
 from .http import HTTPProtocol
-from .soap import SOAPProtocol
 from .websocket import WebSocketProtocol
 
 # Protocol registry
 PROTOCOL_REGISTRY = {
     "http": HTTPProtocol(),
-    "graphql": GraphQLProtocol(),
-    "soap": SOAPProtocol(),
+    "grpc": GRPCProtocol(),
     "websocket": WebSocketProtocol(),
 }
 
@@ -27,10 +25,9 @@ def register_protocol(name: str, plugin: ProtocolPlugin) -> None:
 
 __all__ = [
     "PROTOCOL_REGISTRY",
-    "GraphQLProtocol",
+    "GRPCProtocol",
     "HTTPProtocol",
     "ProtocolPlugin",
-    "SOAPProtocol",
     "WebSocketProtocol",
     "get_protocol",
     "register_protocol",

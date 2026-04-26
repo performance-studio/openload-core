@@ -29,6 +29,7 @@ class AnalyticsState(rx.State):
     filter_service_iid: str = FilterValue.ALL
     filter_status: str = FilterValue.ALL
     filter_run_type: str = "all"
+    filter_kind: str = "all"
     sort_by: str = SortField.CREATED_AT
     sort_order: str = "desc"
 
@@ -57,6 +58,7 @@ class AnalyticsState(rx.State):
                 project_iid=(self.filter_project_iid if self.filter_project_iid != "all" else ""),
                 service_iid=(self.filter_service_iid if self.filter_service_iid != "all" else ""),
                 run_type=(self.filter_run_type if self.filter_run_type != "all" else ""),
+                kind=(self.filter_kind if self.filter_kind != "all" else ""),
                 sort_by=self.sort_by,
                 sort_order=self.sort_order,
             )
@@ -87,11 +89,14 @@ class AnalyticsState(rx.State):
             url = str(self.router.url)
             project_iid = parse_query_param(url, "project_iid")
             service_iid = parse_query_param(url, "service_iid")
+            kind = parse_query_param(url, "kind")
             if project_iid:
                 self.filter_project_iid = project_iid
                 self.on_filter_project(project_iid)
             if service_iid:
                 self.filter_service_iid = service_iid
+            if kind:
+                self.filter_kind = kind
         except Exception as e:
             logger.debug(f"Failed to parse URL: {e}")
 
@@ -143,6 +148,12 @@ class AnalyticsState(rx.State):
         self.current_page = 1
         self._fetch_runs()
 
+    def set_filter_kind(self, kind: str):
+        """Update protocol kind filter."""
+        self.filter_kind = kind
+        self.current_page = 1
+        self._fetch_runs()
+
     def set_sort_by(self, field: str):
         """Update sort field."""
         self.sort_by = field
@@ -183,6 +194,8 @@ class AnalyticsState(rx.State):
             params.append(f"status={self.filter_status}")
         if self.filter_run_type and self.filter_run_type != "all":
             params.append(f"run_type={self.filter_run_type}")
+        if self.filter_kind and self.filter_kind != "all":
+            params.append(f"kind={self.filter_kind}")
         if self.sort_by and self.sort_by != "created_at":
             params.append(f"sort_by={self.sort_by}")
         if self.sort_order and self.sort_order != "desc":

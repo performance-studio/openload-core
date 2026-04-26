@@ -103,6 +103,23 @@ class RunAnalyticsState(rx.State):
 
         return None
 
+    @staticmethod
+    def _parse_history_raw(raw: list) -> list[HistoryData]:
+        return [
+            HistoryData(
+                timestamp=h["timestamp"],
+                req_per_sec=h.get("req_per_sec", 0.0),
+                failures_per_sec=h.get("failures_per_sec", 0.0),
+                median=h.get("p50", 0.0),
+                avg=h.get("p50", 0.0),
+                p50=h.get("p50", 0.0),
+                p75=h.get("p75", 0.0),
+                p95=h.get("p95", 0.0),
+                p99=h.get("p99", 0.0),
+            )
+            for h in raw
+        ]
+
     def load_run_data(self, run_id: str) -> None:
         self._loading = True
         self._current_run_id = run_id
@@ -147,20 +164,7 @@ class RunAnalyticsState(rx.State):
 
                 if not skip_ui_update:
                     if raw:
-                        self.history_data = [
-                            HistoryData(
-                                timestamp=h["timestamp"],
-                                req_per_sec=h.get("req_per_sec", 0.0),
-                                failures_per_sec=h.get("failures_per_sec", 0.0),
-                                median=h.get("p50", 0.0),
-                                avg=h.get("p50", 0.0),
-                                p50=h.get("p50", 0.0),
-                                p75=h.get("p75", 0.0),
-                                p95=h.get("p95", 0.0),
-                                p99=h.get("p99", 0.0),
-                            )
-                            for h in raw
-                        ]
+                        self.history_data = RunAnalyticsState._parse_history_raw(raw)
                         self.analytics_chart_data = get_analytics_chart_data(self.history_data)
 
                     # Update live counters; accurate aggregate stats (min/max/avg/median)
@@ -202,20 +206,7 @@ class RunAnalyticsState(rx.State):
 
                     async with self:
                         if final_raw:
-                            self.history_data = [
-                                HistoryData(
-                                    timestamp=h["timestamp"],
-                                    req_per_sec=h.get("req_per_sec", 0.0),
-                                    failures_per_sec=h.get("failures_per_sec", 0.0),
-                                    median=h.get("p50", 0.0),
-                                    avg=h.get("p50", 0.0),
-                                    p50=h.get("p50", 0.0),
-                                    p75=h.get("p75", 0.0),
-                                    p95=h.get("p95", 0.0),
-                                    p99=h.get("p99", 0.0),
-                                )
-                                for h in final_raw
-                            ]
+                            self.history_data = RunAnalyticsState._parse_history_raw(final_raw)
                             self.analytics_chart_data = get_analytics_chart_data(self.history_data)
 
                         if self.run_data is not None:
@@ -238,10 +229,12 @@ class RunAnalyticsState(rx.State):
                 # Now reload final aggregated stats from the DB
                 try:
                     await asyncio.sleep(1)
-                    run_data = await asyncio.to_thread(get_run, run_id)
-                    history_data = await asyncio.to_thread(get_history_data, run_id)
-                    request_stats = await asyncio.to_thread(get_request_stats, run_id, "")
-                    error_events = await asyncio.to_thread(get_error_events, run_id)
+                    run_data, history_data, request_stats, error_events = await asyncio.gather(
+                        asyncio.to_thread(get_run, run_id),
+                        asyncio.to_thread(get_history_data, run_id),
+                        asyncio.to_thread(get_request_stats, run_id, ""),
+                        asyncio.to_thread(get_error_events, run_id),
+                    )
 
                     # Retry all endpoints if any are missing (DB write delays)
                     for _ in range(3):
@@ -455,20 +448,7 @@ class RunAnalyticsState(rx.State):
 
             raw_history = data.get("history", [])
             if raw_history:
-                self.history_data = [
-                    HistoryData(
-                        timestamp=h["timestamp"],
-                        req_per_sec=h.get("req_per_sec", 0.0),
-                        failures_per_sec=h.get("failures_per_sec", 0.0),
-                        median=h.get("p50", 0.0),
-                        avg=h.get("p50", 0.0),
-                        p50=h.get("p50", 0.0),
-                        p75=h.get("p75", 0.0),
-                        p95=h.get("p95", 0.0),
-                        p99=h.get("p99", 0.0),
-                    )
-                    for h in raw_history
-                ]
+                self.history_data = RunAnalyticsState._parse_history_raw(raw_history)
                 self.analytics_chart_data = get_analytics_chart_data(self.history_data)
 
             if self.run_data is not None:
@@ -604,7 +584,6 @@ class RunAnalyticsState(rx.State):
         self._is_polling = False
         self._poll_generation += 1
 
-        # Clear old state before loading new test data.
         self.run_data = None
         self.history_data = []
         self.request_stats = []
