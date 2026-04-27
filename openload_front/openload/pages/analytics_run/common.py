@@ -363,48 +363,94 @@ def failure_logs_section() -> rx.Component:
                     size="3",
                     weight="bold",
                 ),
+                # Header row with consistent column widths; variable-width columns clamped to 200px
+                # with ellipsis truncation. Hover over truncated text to see full value in tooltip.
+                rx.hstack(
+                    rx.text("Time", size="1", weight="bold", color=rx.color("gray", 10), width="60px"),
+                    rx.text("#", size="1", weight="bold", color=rx.color("gray", 10), width="40px"),
+                    rx.text("Method", size="1", weight="bold", color=rx.color("gray", 10), width="60px"),
+                    rx.text("Path", size="1", weight="bold", color=rx.color("gray", 10), flex="1", max_width="200px"),
+                    rx.text("Status", size="1", weight="bold", color=rx.color("gray", 10), width="60px"),
+                    rx.text("Avg (ms)", size="1", weight="bold", color=rx.color("gray", 10), width="80px"),
+                    rx.text(
+                        "Headers", size="1", weight="bold", color=rx.color("gray", 10), flex="1", max_width="200px"
+                    ),
+                    rx.text(
+                        "Query Params", size="1", weight="bold", color=rx.color("gray", 10), flex="1", max_width="200px"
+                    ),
+                    spacing="2",
+                    width="100%",
+                    align="center",
+                    padding="0.25rem 0.5rem",
+                    background=rx.color("gray", 2),
+                    border_radius="0.25rem",
+                ),
                 rx.foreach(
                     RunAnalyticsState.aggregated_errors,
-                    lambda err: rx.vstack(
-                        rx.hstack(
-                            rx.text(
-                                f"{err.timestamp}s",
-                                size="2",
-                                color=rx.color("gray", 11),
-                                width="60px",
-                            ),
-                            rx.text(
-                                f"{err.count}",
-                                size="2",
-                                weight="bold",
-                                width="40px",
-                            ),
-                            rx.text(
-                                f"{err.method}",
-                                size="2",
-                                width="60px",
-                            ),
-                            rx.text(
-                                f"{err.path}",
-                                size="2",
-                                flex="1",
-                                word_break="break-word",
-                            ),
-                            rx.badge(
-                                f"{err.status_code}",
-                                color_scheme="red",
-                                width="60px",
-                            ),
-                            rx.text(
-                                f"{err.avg_response_time_ms:.1f}ms",
-                                size="2",
-                                color=rx.color("gray", 11),
-                                width="80px",
-                            ),
-                            spacing="2",
-                            width="100%",
-                            align="center",
+                    lambda err: rx.hstack(
+                        rx.text(
+                            f"{err.timestamp}s",
+                            size="2",
+                            color=rx.color("gray", 11),
+                            width="60px",
                         ),
+                        rx.text(
+                            f"{err.count}",
+                            size="2",
+                            weight="bold",
+                            width="40px",
+                        ),
+                        rx.text(
+                            f"{err.method}",
+                            size="2",
+                            width="60px",
+                        ),
+                        rx.text(
+                            f"{err.path}",
+                            size="2",
+                            flex="1",
+                            max_width="200px",
+                            overflow="hidden",
+                            text_overflow="ellipsis",
+                            white_space="nowrap",
+                            title=err.path,
+                        ),
+                        rx.badge(
+                            f"{err.status_code}",
+                            color_scheme="red",
+                            width="60px",
+                        ),
+                        rx.text(
+                            f"{err.avg_response_time_ms:.1f}ms",
+                            size="2",
+                            color=rx.color("gray", 11),
+                            width="80px",
+                        ),
+                        rx.text(
+                            err.request_headers,
+                            size="2",
+                            color=rx.color("gray", 11),
+                            flex="1",
+                            max_width="200px",
+                            overflow="hidden",
+                            text_overflow="ellipsis",
+                            white_space="nowrap",
+                            title=err.request_headers,
+                        ),
+                        rx.text(
+                            err.query_params,
+                            size="2",
+                            color=rx.color("gray", 11),
+                            flex="1",
+                            max_width="200px",
+                            overflow="hidden",
+                            text_overflow="ellipsis",
+                            white_space="nowrap",
+                            title=err.query_params,
+                        ),
+                        spacing="2",
+                        width="100%",
+                        align="center",
                         padding="0.5rem",
                         border_bottom="1px solid",
                         border_color=rx.color("gray", 5),

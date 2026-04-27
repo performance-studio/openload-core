@@ -1877,7 +1877,9 @@ class LoadTestState(rx.State):
                 route.body_payload.content_type = content_type
                 route.body_payload.text_body = body.get("text_body", "")
                 for key, value in body.get("fields", {}).items():
-                    route.body_payload.fields.append(KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value))
+                    route.body_payload.fields.append(
+                        KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value)
+                    )
             else:
                 # JSON body was stored as a parsed object (not wrapped with content_type key)
                 route.body_payload.content_type = "json"

@@ -131,12 +131,18 @@ func (a *runAccumulator) record(
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
+		// Marshal headers and query params as JSON strings for storage. Errors are safe to ignore
+		// since map[string]any always serializes successfully.
+		headersJSON, _ := json.Marshal(route.Headers)
+		queryJSON, _ := json.Marshal(route.QueryParams)
 		a.errors = append(a.errors, domexec.ErrorEvent{
 			Timestamp:      ts,
 			Method:         route.Method,
 			Path:           route.Path,
 			StatusCode:     statusCode,
 			ResponseTimeMS: responseTimeMS,
+			RequestHeaders: string(headersJSON),
+			QueryParams:    string(queryJSON),
 		})
 	}
 
@@ -196,12 +202,18 @@ func (a *runAccumulator) recordWithRole(
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
+		// Marshal headers and query params as JSON strings for storage. Errors are safe to ignore
+		// since map[string]any always serializes successfully.
+		headersJSON, _ := json.Marshal(route.Headers)
+		queryJSON, _ := json.Marshal(route.QueryParams)
 		a.errors = append(a.errors, domexec.ErrorEvent{
 			Timestamp:      ts,
 			Method:         route.Method,
 			Path:           route.Path,
 			StatusCode:     statusCode,
 			ResponseTimeMS: responseTimeMS,
+			RequestHeaders: string(headersJSON),
+			QueryParams:    string(queryJSON),
 		})
 	}
 

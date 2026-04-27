@@ -135,21 +135,32 @@ class RunAnalyticsState(rx.State):
 
     @rx.event(background=True)
     async def poll_progress(self, run_id: str, generation: int):
+        elapsed_since_error_fetch = 0
         while True:
             async with self:
                 interval = self.poll_interval_seconds
 
             await asyncio.sleep(interval)
+            elapsed_since_error_fetch += interval
 
             async with self:
                 if self._poll_generation != generation or not self._is_polling:
                     return
                 updates_enabled = self.live_updates_enabled
+                error_fetch_interval = max(30, self.poll_interval_seconds * 6)
 
             # I/O outside the state lock
             data = AnalyticsAPIClient.get_run_progress(run_id)
             if data is None:
                 continue
+
+            # Fetch request stats every cycle; error events throttled to ~every 6 poll intervals
+            request_stats = get_request_stats(run_id, "")
+            if elapsed_since_error_fetch >= error_fetch_interval:
+                error_events = get_error_events(run_id)
+                elapsed_since_error_fetch = 0
+            else:
+                error_events = None
 
             # Normalize status to lowercase so HTTP ("completed") and
             # WebSocket ("COMPLETED", "COMPLETED_WITH_ERRORS") both match.
@@ -167,6 +178,12 @@ class RunAnalyticsState(rx.State):
                 if not skip_ui_update:
                     if raw:
                         self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(raw))
+
+                    # Update error events and request stats from live data
+                    if error_events is not None:
+                        self.error_events = error_events
+                    if request_stats is not None:
+                        self.request_stats = request_stats
 
                     # Update live counters; accurate aggregate stats (min/max/avg/median)
                     # come from the final DB reload below — don't compute them from the snapshot.
@@ -202,12 +219,22 @@ class RunAnalyticsState(rx.State):
                     if final_data is None:
                         continue
 
+                    final_error_events = get_error_events(run_id)
+                    final_request_stats = get_request_stats(run_id, "")
+
                     final_status = final_data.get("status", "running").lower()
                     final_raw = final_data.get("history", [])
 
                     async with self:
                         if final_raw:
-                            self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(final_raw))
+                            self.analytics_chart_data = get_analytics_chart_data(
+                                RunAnalyticsState._parse_history_raw(final_raw)
+                            )
+
+                        if final_error_events is not None:
+                            self.error_events = final_error_events
+                        if final_request_stats is not None:
+                            self.request_stats = final_request_stats
 
                         if self.run_data is not None:
                             new_total = final_data.get("total_requests", self.run_data.total_requests)
@@ -267,6 +294,11 @@ class RunAnalyticsState(rx.State):
             # Always fetch all stats from backend (role filtering not supported)
             # Store the full list, filtering happens in UI layer
             self.request_stats = get_request_stats(self._current_run_id, "")
+
+    @rx.var
+    def is_run_live(self) -> bool:
+        """True while the run is actively executing (not yet in a terminal state)."""
+        return self.run_data is not None and self.run_data.status == "running"
 
     @rx.var
     def loaded_run_data(self) -> bool:
@@ -376,7 +408,11 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def aggregated_errors(self) -> list[AggregatedErrorItem]:
-        """Aggregate errors by timestamp, method, path, and status code."""
+        """Aggregate errors by timestamp, method, path, and status code.
+
+        Request headers and query params are sampled from the first error in each aggregation group.
+        Multiple errors per second with different request data will show only the first sample.
+        """
         agg = {}
         for evt in self.error_events or []:
             key = (int(evt.timestamp), evt.route_method, evt.route_path, evt.status_code)
@@ -388,6 +424,8 @@ class RunAnalyticsState(rx.State):
                     "status_code": evt.status_code,
                     "count": 0,
                     "total_time": 0.0,
+                    "request_headers": evt.request_headers,
+                    "query_params": evt.query_params,
                 }
             agg[key]["count"] += 1
             agg[key]["total_time"] += evt.response_time_ms
@@ -401,6 +439,8 @@ class RunAnalyticsState(rx.State):
                 path=v["path"],
                 status_code=v["status_code"],
                 avg_response_time_ms=v["total_time"] / v["count"],
+                request_headers=v["request_headers"],
+                query_params=v["query_params"],
             )
             for v in agg.values()
         ]
@@ -543,12 +583,7 @@ class RunAnalyticsState(rx.State):
         was_disabled = not self.live_updates_enabled
         self.live_updates_enabled = True
 
-        if (
-            was_disabled
-            and self._current_run_id
-            and self.run_data is not None
-            and self.run_data.status == "running"
-        ):
+        if was_disabled and self._current_run_id and self.run_data is not None and self.run_data.status == "running":
             self._is_polling = True
             self._poll_generation += 1
             return type(self).poll_progress(self._current_run_id, self._poll_generation)

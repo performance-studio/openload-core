@@ -115,4 +115,6 @@ type ErrorEvent struct {
 	RoutePath      string  `json:"route_path"`
 	StatusCode     int     `json:"status_code"`
 	ResponseTimeMS float64 `json:"response_time_ms"`
+	RequestHeaders string  `json:"request_headers,omitempty"`
+	QueryParams    string  `json:"query_params,omitempty"`
 }

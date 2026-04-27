@@ -124,6 +124,8 @@ class ErrorEvent:
     route_path: str
     status_code: int
     response_time_ms: float
+    request_headers: str = ""
+    query_params: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> "ErrorEvent":
@@ -134,6 +136,8 @@ class ErrorEvent:
             route_path=data.get("route_path", ""),
             status_code=int(data.get("status_code", 0) or 0),
             response_time_ms=float(data.get("response_time_ms", 0) or 0),
+            request_headers=data.get("request_headers", "") or "",
+            query_params=data.get("query_params", "") or "",
         )
 
 
@@ -147,3 +151,5 @@ class AggregatedErrorItem:
     path: str
     status_code: int
     avg_response_time_ms: float
+    request_headers: str = ""
+    query_params: str = ""
