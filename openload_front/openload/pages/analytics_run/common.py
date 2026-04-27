@@ -678,7 +678,22 @@ def run_analytics_loaded_view() -> rx.Component:
         ),
         rx.card(
             rx.vstack(
-                rx.heading("Planned Payload", size="5"),
+                rx.hstack(
+                    rx.heading("Planned Payload", size="5"),
+                    rx.spacer(),
+                    rx.tooltip(
+                        rx.icon_button(
+                            rx.icon("copy", size=28),
+                            size="2",
+                            variant="ghost",
+                            color_scheme="gray",
+                            on_click=RunAnalyticsState.copy_planned_payload,
+                        ),
+                        content="Copy payload to clipboard",
+                    ),
+                    width="100%",
+                    align="center",
+                ),
                 rx.text(
                     "Full configuration stored by the backend when this run was created "
                     "(includes name, target URL, load shape, routes, and SLA criteria). "

@@ -564,6 +564,66 @@ def routes_card() -> rx.Component:
     )
 
 
+def paste_payload_dialog() -> rx.Component:
+    return rx.dialog.root(
+        rx.dialog.trigger(
+            rx.tooltip(
+                rx.icon_button(
+                    rx.icon("clipboard-paste", size=28),
+                    size="2",
+                    variant="ghost",
+                    color_scheme="gray",
+                    on_click=LoadTestState.open_paste_dialog,
+                ),
+                content="Import payload from clipboard",
+            ),
+        ),
+        rx.dialog.content(
+            rx.vstack(
+                rx.dialog.title("Import Payload"),
+                rx.dialog.description(
+                    "Paste a Planned Payload JSON (copied from any run's detail page) to pre-fill this form.",
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                rx.text_area(
+                    value=LoadTestState.paste_payload_text,
+                    on_change=LoadTestState.set_paste_payload_text,
+                    placeholder='{"name": "My Test", "target_url": "https://...", ...}',
+                    font_family="monospace",
+                    font_size="12px",
+                    min_height="260px",
+                    width="100%",
+                    resize="vertical",
+                ),
+                rx.cond(
+                    LoadTestState.paste_payload_error != "",
+                    rx.text(
+                        LoadTestState.paste_payload_error,
+                        size="2",
+                        color=rx.color("red", 9),
+                    ),
+                ),
+                rx.hstack(
+                    rx.dialog.close(
+                        rx.button("Cancel", variant="soft", color_scheme="gray",
+                                  on_click=LoadTestState.close_paste_dialog),
+                    ),
+                    rx.button("Import", on_click=LoadTestState.import_from_paste),
+                    spacing="3",
+                    justify="end",
+                    width="100%",
+                ),
+                spacing="4",
+                width="100%",
+            ),
+            max_width="560px",
+        ),
+        open=LoadTestState.paste_dialog_open,
+        on_open_change=LoadTestState.set_paste_dialog_open,
+    )
+
+
 def contract_and_payload_cards() -> rx.Component:
     return rx.grid(
         rx.card(
@@ -590,7 +650,13 @@ def contract_and_payload_cards() -> rx.Component:
         ),
         rx.card(
             rx.vstack(
-                rx.heading("Planned Payload", size="5"),
+                rx.hstack(
+                    rx.heading("Planned Payload", size="5"),
+                    rx.spacer(),
+                    paste_payload_dialog(),
+                    width="100%",
+                    align="center",
+                ),
                 rx.text(
                     "Full payload that will be sent to the create-run endpoint, including all scenarios.",
                     size="3",
