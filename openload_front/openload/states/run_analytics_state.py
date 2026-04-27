@@ -469,6 +469,13 @@ class RunAnalyticsState(rx.State):
             return ""
         return format_json(self.run_data.config_json)
 
+    def copy_planned_payload(self):
+        if self.run_data and self.run_data.config_json:
+            yield rx.set_clipboard(self.run_data.config_json)
+            yield rx.toast.success("Payload copied to clipboard", duration=3000)
+        else:
+            yield rx.toast.error("No payload available to copy", duration=3000)
+
     def navigate_to_repeat_test(self):
         """Navigate to /create-test with repeat_run_id query param."""
         return rx.redirect(f"/create-test?repeat_run_id={self._current_run_id}")
@@ -504,9 +511,9 @@ class RunAnalyticsState(rx.State):
 
             if status in TERMINAL_STATUSES:
                 self.load_run_data(self._current_run_id)
-            yield rx.toast("Progress updated", duration=2)
+            yield rx.toast("Progress updated", duration=2000)
         else:
-            yield rx.toast("No progress data available", duration=2)
+            yield rx.toast("No progress data available", duration=2000)
 
     def cancel_run(self):
         """Cancel the running test."""
@@ -514,18 +521,18 @@ class RunAnalyticsState(rx.State):
         result = AnalyticsAPIClient.cancel_run(self._current_run_id)
         if result:
             self.load_run_data(self._current_run_id)
-            yield rx.toast("Test stop requested", duration=3)
+            yield rx.toast("Test stop requested", duration=3000)
         else:
-            yield rx.toast("Failed to stop test", duration=3)
+            yield rx.toast("Failed to stop test", duration=3000)
 
     def delete_run(self):
         """Delete the run."""
         result = AnalyticsAPIClient.delete_run(self._current_run_id)
         if result:
-            yield rx.toast("Run deleted", duration=3)
+            yield rx.toast("Run deleted", duration=3000)
             yield rx.redirect("/analytics")
         else:
-            yield rx.toast("Failed to delete run", duration=3)
+            yield rx.toast("Failed to delete run", duration=3000)
 
     def toggle_series(self, series_name: str) -> None:
         """Toggle visibility of a series in the performance chart."""

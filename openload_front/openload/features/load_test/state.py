@@ -217,6 +217,11 @@ class LoadTestState(rx.State):
     editing_scenario_id: str = ""
     editing_scenario_label: str = ""
 
+    # Paste payload dialog
+    paste_dialog_open: bool = False
+    paste_payload_text: str = ""
+    paste_payload_error: str = ""
+
     # ── Basic setters ──────────────────────────────────────────────────────────
 
     def set_active_tab(self, value: str) -> None:
@@ -248,6 +253,12 @@ class LoadTestState(rx.State):
     def set_duration_seconds(self, value: str) -> None:
         self.duration_seconds = value
         self._mark_custom_profile()
+
+    def set_paste_payload_text(self, value: str) -> None:
+        self.paste_payload_text = value
+
+    def set_paste_dialog_open(self, value: bool) -> None:
+        self.paste_dialog_open = value
 
     def set_grpc_service(self, value: str) -> None:
         self.grpc_service = value
@@ -1921,100 +1932,80 @@ class LoadTestState(rx.State):
 
         return route
 
+    def _apply_config_dict(self, config: dict) -> None:
+        """Apply a parsed config dict to form state. Shared by repeat-run and paste-import."""
+        self.test_name = config.get("name", "")
+        self.target_url = config.get("target_url", "")
+        self.active_tab = config.get("kind", "http")
+        self.load_profile = config.get("load_profile", "smoke")
+        self.load_mode = config.get("load_mode", "workers")
+
+        load_shape = config.get("load_shape", {})
+        self.load_value = str(load_shape.get("load_value", "10"))
+        self.ramp_up_seconds = str(load_shape.get("ramp_up_seconds", "10"))
+        self.duration_seconds = str(load_shape.get("duration_seconds", "60"))
+
+        # Always reset warmup first so stale values don't carry over
+        self.enable_warmup = False
+        self.warmup_duration_seconds = "0"
+        self.warmup_rps = ""
+        self.warmup_workers = ""
+        warmup_duration = load_shape.get("warmup_duration_seconds", 0)
+        if warmup_duration > 0:
+            self.enable_warmup = True
+            self.warmup_duration_seconds = str(warmup_duration)
+            warmup_rps = load_shape.get("warmup_rps", 0)
+            if warmup_rps > 0:
+                self.warmup_rps = str(warmup_rps)
+            warmup_workers = load_shape.get("warmup_workers", 0)
+            if warmup_workers > 0:
+                self.warmup_workers = str(warmup_workers)
+
+        # Always reassign routes/scenarios so stale state from previous form is cleared
+        if self.active_tab == "http":
+            routes = config.get("routes", [])
+            self.http_routes = [self._load_route_config(r) for r in routes] if routes else [default_route()]
+            self.scenarios = []
+            scenarios_data = config.get("scenarios", [])
+            if scenarios_data:
+                loaded_scenarios = []
+                for sc in scenarios_data:
+                    scenario_routes = [self._load_route_config(r) for r in sc.get("routes", [])]
+                    loaded_scenarios.append(ScenarioConfig(
+                        scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                        label=sc.get("label", ""),
+                        role=sc.get("role", "pre"),
+                        order=sc.get("order", 0),
+                        target_url=sc.get("target_url", ""),
+                        test_name="",
+                        http_routes=scenario_routes,
+                    ))
+                self.scenarios = loaded_scenarios
+        elif self.active_tab == "websocket":
+            routes = config.get("routes", [])
+            self.ws_routes = [self._load_ws_route_config(r) for r in routes] if routes else []
+            ws_failure = config.get("ws_failure_percentage", 5)
+            self.ws_failure_percentage = str(ws_failure)
+        elif self.active_tab == "grpc":
+            routes = config.get("routes", [])
+            self.grpc_routes = [self._load_grpc_route_config(r) for r in routes] if routes else [default_grpc_route()]
+
     def _load_repeat_run(self, run_id: str) -> None:
         try:
             run_data = AnalyticsAPIClient.get_run(run_id)
             if not run_data:
                 return
-
-            config_json = None
-            project_iid = None
-            service_iid = None
-
-            if isinstance(run_data, dict):
-                config_json = run_data.get("config_json")
-                project_iid = run_data.get("project_iid")
-                service_iid = run_data.get("service_iid")
-            else:
-                config_json = getattr(run_data, "config_json", None)
-                project_iid = getattr(run_data, "project_iid", None)
-                service_iid = getattr(run_data, "service_iid", None)
-
+            config_json = run_data.get("config_json") if isinstance(run_data, dict) else getattr(run_data, "config_json", None)
+            project_iid = run_data.get("project_iid") if isinstance(run_data, dict) else getattr(run_data, "project_iid", None)
+            service_iid = run_data.get("service_iid") if isinstance(run_data, dict) else getattr(run_data, "service_iid", None)
             if not config_json:
                 return
-
             config = json.loads(config_json)
-            self.test_name = config.get("name", "")
-            self.target_url = config.get("target_url", "")
-            self.active_tab = config.get("kind", "http")
-            self.load_profile = config.get("load_profile", "smoke")
-            self.load_mode = config.get("load_mode", "workers")
-
-            load_shape = config.get("load_shape", {})
-            self.load_value = str(load_shape.get("load_value", "10"))
-            self.ramp_up_seconds = str(load_shape.get("ramp_up_seconds", "10"))
-            self.duration_seconds = str(load_shape.get("duration_seconds", "60"))
-
-            warmup_duration = load_shape.get("warmup_duration_seconds", 0)
-            if warmup_duration > 0:
-                self.enable_warmup = True
-                self.warmup_duration_seconds = str(warmup_duration)
-                warmup_rps = load_shape.get("warmup_rps", 0)
-                if warmup_rps > 0:
-                    self.warmup_rps = str(warmup_rps)
-
+            self._apply_config_dict(config)
             if project_iid:
                 self.on_select_project(project_iid)
             if service_iid:
                 self.selected_service_iid = service_iid
-
-            if self.active_tab == "http":
-                routes = config.get("routes", [])
-                if routes:
-                    http_routes = []
-                    for route_config in routes:
-                        route = self._load_route_config(route_config)
-                        http_routes.append(route)
-                    self.http_routes = http_routes
-
-                # Load scenarios (pre/post)
-                scenarios_data = config.get("scenarios", [])
-                if scenarios_data:
-                    loaded_scenarios = []
-                    for scenario_config in scenarios_data:
-                        scenario_routes = []
-                        for route_config in scenario_config.get("routes", []):
-                            scenario_routes.append(self._load_route_config(route_config))
-                        scenario = ScenarioConfig(
-                            scenario_id=f"{scenario_config.get('role', 'pre')}_{len(loaded_scenarios)}",
-                            label=scenario_config.get("label", ""),
-                            role=scenario_config.get("role", "pre"),
-                            order=scenario_config.get("order", 0),
-                            target_url=scenario_config.get("target_url", ""),
-                            test_name="",
-                            http_routes=scenario_routes,
-                        )
-                        loaded_scenarios.append(scenario)
-                    self.scenarios = loaded_scenarios
-
-            elif self.active_tab == "websocket":
-                routes = config.get("routes", [])
-                if routes:
-                    ws_routes = []
-                    for route_config in routes:
-                        ws_routes.append(self._load_ws_route_config(route_config))
-                    self.ws_routes = ws_routes
-                ws_failure = config.get("ws_failure_percentage", 5)
-                self.ws_failure_percentage = str(ws_failure)
-
-            elif self.active_tab == "grpc":
-                routes = config.get("routes", [])
-                if routes:
-                    grpc_routes = []
-                    for route_config in routes:
-                        grpc_routes.append(self._load_grpc_route_config(route_config))
-                    self.grpc_routes = grpc_routes
-
         except Exception:
             pass
 
@@ -2051,6 +2042,32 @@ class LoadTestState(rx.State):
                 self.selected_service_iid = service_iid
         except Exception:
             pass
+
+    def open_paste_dialog(self):
+        self.paste_dialog_open = True
+        self.paste_payload_text = ""
+        self.paste_payload_error = ""
+
+    def close_paste_dialog(self):
+        self.paste_dialog_open = False
+
+    def import_from_paste(self):
+        try:
+            config = json.loads(self.paste_payload_text)
+        except Exception:
+            self.paste_payload_error = "Invalid JSON — check your paste and try again."
+            return
+        self._load_projects()
+        self._apply_config_dict(config)
+        proj = config.get("project_iid", "")
+        svc = config.get("service_iid", "")
+        if proj:
+            self.on_select_project(proj)
+        if svc:
+            self.selected_service_iid = svc
+        self.paste_dialog_open = False
+        self.paste_payload_error = ""
+        yield rx.toast.success("Payload imported", duration=3000)
 
     # ── Internal helpers ───────────────────────────────────────────────────────
 
