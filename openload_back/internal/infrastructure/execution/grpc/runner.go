@@ -538,7 +538,7 @@ func executeGRPCCallJSON(ctx context.Context, conn *grpc.ClientConn, route domex
 	// Preserve cancellation signals for graceful shutdown.
 	callCtx := context.WithoutCancel(ctx)
 	callCtx = metadata.NewOutgoingContext(callCtx, md)
-	callCtx, callCancel := context.WithTimeout(callCtx, calculateRequestTimeout(ctx))
+	callCtx, callCancel := context.WithTimeout(callCtx, infraexec.CalculateRequestTimeout(ctx))
 	defer callCancel()
 
 	var respMsg json.RawMessage
@@ -583,7 +583,7 @@ func executeGRPCCallProtobuf(ctx context.Context, conn *grpc.ClientConn, route d
 	// Preserve cancellation signals for graceful shutdown.
 	callCtx := context.WithoutCancel(ctx)
 	callCtx = metadata.NewOutgoingContext(callCtx, md)
-	callCtx, callCancel := context.WithTimeout(callCtx, calculateRequestTimeout(ctx))
+	callCtx, callCancel := context.WithTimeout(callCtx, infraexec.CalculateRequestTimeout(ctx))
 	defer callCancel()
 
 	var rawResp []byte
@@ -603,34 +603,6 @@ func executeGRPCCallProtobuf(ctx context.Context, conn *grpc.ClientConn, route d
 
 	respJSON, _ := outputMsg.MarshalJSON()
 	return responseTimeMS, true, 200, len(respJSON), respJSON
-}
-
-// calculateRequestTimeout returns the timeout for an individual request based on the parent context's deadline.
-// For tests shorter than minTimeout, uses minTimeout.
-// For longer tests, uses remaining time until deadline (allowing long-running tests).
-// This prevents: 1) 504 errors from context deadline, 2) arbitrary short timeouts on hour-long tests.
-func calculateRequestTimeout(ctx context.Context) time.Duration {
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		// No deadline, use conservative default
-		return 30 * time.Second
-	}
-
-	remaining := time.Until(deadline)
-	minTimeout := 30 * time.Second
-
-	if remaining < minTimeout {
-		// Very short remaining time, use minimum
-		return minTimeout
-	}
-
-	// For long tests, allow request timeout to be most of the remaining time
-	// but keep 2 seconds buffer before actual deadline to avoid edge cases
-	if remaining > 2*time.Second {
-		return remaining - 2*time.Second
-	}
-
-	return minTimeout
 }
 
 func grpcStatusToHTTP(err error) int {

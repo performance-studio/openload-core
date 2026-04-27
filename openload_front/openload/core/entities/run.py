@@ -126,6 +126,7 @@ class ErrorEvent:
     response_time_ms: float
     request_headers: str = ""
     query_params: str = ""
+    request_body: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> "ErrorEvent":
@@ -138,6 +139,7 @@ class ErrorEvent:
             response_time_ms=float(data.get("response_time_ms", 0) or 0),
             request_headers=data.get("request_headers", "") or "",
             query_params=data.get("query_params", "") or "",
+            request_body=data.get("request_body", "") or "",
         )
 
 
@@ -153,3 +155,4 @@ class AggregatedErrorItem:
     avg_response_time_ms: float
     request_headers: str = ""
     query_params: str = ""
+    request_body: str = ""

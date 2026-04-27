@@ -41,6 +41,7 @@ type errorEventRow struct {
 	ResponseTimeMS float64 `gorm:"column:response_time_ms"`
 	RequestHeaders string  `gorm:"column:request_headers"`
 	QueryParams    string  `gorm:"column:query_params"`
+	RequestBody    string  `gorm:"column:request_body"`
 }
 
 func (errorEventRow) TableName() string { return "error_events" }
@@ -154,6 +155,7 @@ func (r *HistoryRepository) CreateErrorEvents(runID string, events []domanalytic
 			ResponseTimeMS: e.ResponseTimeMS,
 			RequestHeaders: e.RequestHeaders,
 			QueryParams:    e.QueryParams,
+			RequestBody:    e.RequestBody,
 		}
 	}
 	return r.db.Create(&rows).Error
@@ -175,6 +177,7 @@ func (r *HistoryRepository) GetRunErrorEvents(runID string) ([]domanalytics.Erro
 			ResponseTimeMS: row.ResponseTimeMS,
 			RequestHeaders: row.RequestHeaders,
 			QueryParams:    row.QueryParams,
+			RequestBody:    row.RequestBody,
 		}
 	}
 	return result, nil
@@ -226,6 +229,7 @@ func Migrate(db *gorm.DB) error {
 	// Errors are ignored since these are idempotent ALTER operations.
 	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_headers String DEFAULT ''`).Error
 	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS query_params String DEFAULT ''`).Error
+	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_body String DEFAULT ''`).Error
 
 	// Create error_events table
 	return db.Exec(`
@@ -237,7 +241,8 @@ func Migrate(db *gorm.DB) error {
 		status_code      Int32,
 		response_time_ms Float64,
 		request_headers  String DEFAULT '',
-		query_params     String DEFAULT ''
+		query_params     String DEFAULT '',
+		request_body     String DEFAULT ''
 	) ENGINE = MergeTree()
 	ORDER BY (run_id, timestamp);
 	`).Error

@@ -24,7 +24,7 @@ def degradation_graph() -> rx.Component:
             rx.vstack(
                 rx.text("Route", size="2", weight="bold"),
                 rx.select(
-                    ["all"],
+                    CompareState.route_options,
                     value=CompareState.graph_route,
                     on_change=CompareState.set_graph_route,
                     placeholder="All routes",

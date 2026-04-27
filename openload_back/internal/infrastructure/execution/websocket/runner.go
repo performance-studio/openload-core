@@ -355,12 +355,17 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
 	targetURL := wsURL(baseURL, route.Path)
+	dialTimeout := infraexec.CalculateRequestTimeout(ctx)
+	dialCtx := context.WithoutCancel(ctx)
+	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
+	defer cancel()
+
 	dialer := websocket.Dialer{
-		HandshakeTimeout: 10 * time.Second,
+		HandshakeTimeout: dialTimeout,
 	}
 
 	start := time.Now()
-	conn, _, err := dialer.DialContext(ctx, targetURL, nil)
+	conn, _, err := dialer.DialContext(dialCtx, targetURL, nil)
 	dialLatency := float64(time.Since(start).Milliseconds())
 
 	if err != nil {
@@ -435,12 +440,17 @@ func (r *Runner) executeWebSocketRoute(ctx context.Context, route domexec.RouteD
 
 	// Persistent WebSocket connection for test duration (independent connection, not pooled)
 	targetURL := wsURL(baseURL, route.Path)
+	dialTimeout := infraexec.CalculateRequestTimeout(ctx)
+	dialCtx := context.WithoutCancel(ctx)
+	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
+	defer cancel()
+
 	dialer := websocket.Dialer{
-		HandshakeTimeout: 10 * time.Second,
+		HandshakeTimeout: dialTimeout,
 	}
 
 	start := time.Now()
-	conn, _, err := dialer.DialContext(ctx, targetURL, nil)
+	conn, _, err := dialer.DialContext(dialCtx, targetURL, nil)
 	dialLatency := float64(time.Since(start).Milliseconds())
 
 	if err != nil {
@@ -553,10 +563,15 @@ func wsURL(baseURL, path string) string {
 }
 
 func dialWebSocket(ctx context.Context, targetURL string) (*websocket.Conn, error) {
+	dialTimeout := infraexec.CalculateRequestTimeout(ctx)
+	dialCtx := context.WithoutCancel(ctx)
+	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
+	defer cancel()
+
 	dialer := websocket.Dialer{
-		HandshakeTimeout: 10 * time.Second,
+		HandshakeTimeout: dialTimeout,
 	}
-	conn, _, err := dialer.DialContext(ctx, targetURL, nil)
+	conn, _, err := dialer.DialContext(dialCtx, targetURL, nil)
 	return conn, err
 }
 

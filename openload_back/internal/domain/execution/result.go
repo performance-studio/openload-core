@@ -40,4 +40,5 @@ type ErrorEvent struct {
 	ResponseTimeMS float64
 	RequestHeaders string // JSON-encoded map of request headers
 	QueryParams    string // JSON-encoded map of query params
+	RequestBody    string // Request body (text or JSON-encoded)
 }

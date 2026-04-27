@@ -544,6 +544,7 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 				ResponseTimeMS: e.ResponseTimeMS,
 				RequestHeaders: e.RequestHeaders,
 				QueryParams:    e.QueryParams,
+				RequestBody:    e.RequestBody,
 			}
 		}
 		if err := u.tsRepo.CreateErrorEvents(run.RunID, events); err != nil {

@@ -117,4 +117,5 @@ type ErrorEvent struct {
 	ResponseTimeMS float64 `json:"response_time_ms"`
 	RequestHeaders string  `json:"request_headers,omitempty"`
 	QueryParams    string  `json:"query_params,omitempty"`
+	RequestBody    string  `json:"request_body,omitempty"`
 }

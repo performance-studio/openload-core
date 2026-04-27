@@ -326,6 +326,20 @@ def run_info_grid() -> rx.Component:
     )
 
 
+def _error_detail_section(title: str, content: str) -> rx.Component:
+    """Render a single error detail section with syntax highlighting."""
+    return rx.cond(
+        content,
+        rx.vstack(
+            rx.text(title, size="2", weight="bold"),
+            rx.code_block(content, language="json", width="100%"),
+            spacing="1",
+            width="100%",
+        ),
+        rx.box(),
+    )
+
+
 def failure_logs_section() -> rx.Component:
     """Failure logs with aggregated error details."""
     return rx.cond(
@@ -337,7 +351,7 @@ def failure_logs_section() -> rx.Component:
                     "Error Summary",
                     size="3",
                     weight="bold",
-                    color=rx.color("red", 11),
+                    color=rx.color("gray", 11),
                 ),
                 rx.foreach(
                     RunAnalyticsState.error_status_items,
@@ -372,12 +386,6 @@ def failure_logs_section() -> rx.Component:
                     rx.text("Path", size="1", weight="bold", color=rx.color("gray", 10), flex="1", max_width="200px"),
                     rx.text("Status", size="1", weight="bold", color=rx.color("gray", 10), width="60px"),
                     rx.text("Avg (ms)", size="1", weight="bold", color=rx.color("gray", 10), width="80px"),
-                    rx.text(
-                        "Headers", size="1", weight="bold", color=rx.color("gray", 10), flex="1", max_width="200px"
-                    ),
-                    rx.text(
-                        "Query Params", size="1", weight="bold", color=rx.color("gray", 10), flex="1", max_width="200px"
-                    ),
                     spacing="2",
                     width="100%",
                     align="center",
@@ -387,73 +395,61 @@ def failure_logs_section() -> rx.Component:
                 ),
                 rx.foreach(
                     RunAnalyticsState.aggregated_errors,
-                    lambda err: rx.hstack(
-                        rx.text(
-                            f"{err.timestamp}s",
-                            size="2",
-                            color=rx.color("gray", 11),
-                            width="60px",
+                    lambda err: rx.accordion.root(
+                        rx.accordion.item(
+                            header=rx.hstack(
+                                rx.text(
+                                    f"{err.timestamp}s",
+                                    size="2",
+                                    width="60px",
+                                ),
+                                rx.text(
+                                    f"{err.count}",
+                                    size="2",
+                                    weight="bold",
+                                    width="40px",
+                                ),
+                                rx.text(
+                                    f"{err.method}",
+                                    size="2",
+                                    width="60px",
+                                ),
+                                rx.text(
+                                    f"{err.path}",
+                                    size="2",
+                                    flex="1",
+                                    max_width="200px",
+                                    overflow="hidden",
+                                    text_overflow="ellipsis",
+                                    white_space="nowrap",
+                                    title=err.path,
+                                ),
+                                rx.badge(
+                                    f"{err.status_code}",
+                                    width="60px",
+                                ),
+                                rx.text(
+                                    f"{err.avg_response_time_ms:.1f}ms",
+                                    size="2",
+                                    color=rx.color("gray", 11),
+                                    width="80px",
+                                ),
+                                spacing="2",
+                                width="100%",
+                                align="center",
+                            ),
+                            content=rx.vstack(
+                                rx.divider(),
+                                _error_detail_section("Request Headers", err.request_headers),
+                                _error_detail_section("Query Parameters", err.query_params),
+                                _error_detail_section("Request Body", err.request_body),
+                                spacing="2",
+                                width="100%",
+                            ),
+                            value=f"err-{err.timestamp}-{err.status_code}",
                         ),
-                        rx.text(
-                            f"{err.count}",
-                            size="2",
-                            weight="bold",
-                            width="40px",
-                        ),
-                        rx.text(
-                            f"{err.method}",
-                            size="2",
-                            width="60px",
-                        ),
-                        rx.text(
-                            f"{err.path}",
-                            size="2",
-                            flex="1",
-                            max_width="200px",
-                            overflow="hidden",
-                            text_overflow="ellipsis",
-                            white_space="nowrap",
-                            title=err.path,
-                        ),
-                        rx.badge(
-                            f"{err.status_code}",
-                            color_scheme="red",
-                            width="60px",
-                        ),
-                        rx.text(
-                            f"{err.avg_response_time_ms:.1f}ms",
-                            size="2",
-                            color=rx.color("gray", 11),
-                            width="80px",
-                        ),
-                        rx.text(
-                            err.request_headers,
-                            size="2",
-                            color=rx.color("gray", 11),
-                            flex="1",
-                            max_width="200px",
-                            overflow="hidden",
-                            text_overflow="ellipsis",
-                            white_space="nowrap",
-                            title=err.request_headers,
-                        ),
-                        rx.text(
-                            err.query_params,
-                            size="2",
-                            color=rx.color("gray", 11),
-                            flex="1",
-                            max_width="200px",
-                            overflow="hidden",
-                            text_overflow="ellipsis",
-                            white_space="nowrap",
-                            title=err.query_params,
-                        ),
-                        spacing="2",
                         width="100%",
-                        align="center",
-                        padding="0.5rem",
-                        border_bottom="1px solid",
-                        border_color=rx.color("gray", 5),
+                        collapsible=True,
                     ),
                 ),
                 max_height="400px",
@@ -560,173 +556,169 @@ def request_stats_section() -> rx.Component:
 def run_analytics_loaded_view() -> rx.Component:
     """Content when run data is loaded."""
     return rx.vstack(
-        rx.vstack(
-            rx.heading("Run Analytics", size="7", weight="bold"),
-            rx.text(
-                "Performance metrics and charts",
-                size="4",
-                color=rx.color("gray", 11),
-            ),
-            rx.divider(),
-            rx.card(
-                rx.vstack(
-                    rx.hstack(
-                        rx.heading("General Information", size="5"),
-                        rx.match(
-                            RunAnalyticsState.run_data.status,
-                            ("completed", rx.badge("Completed", color_scheme="green")),
-                            ("running", rx.badge("Running", color_scheme="blue")),
-                            ("stopped", rx.badge("Stopped", color_scheme="orange")),
-                            ("failed", rx.badge("Failed", color_scheme="red")),
-                            ("queued", rx.badge("Queued", color_scheme="gray")),
-                            rx.box(),
-                        ),
-                        rx.cond(
-                            RunAnalyticsState.run_data.scheduled_run_id != "",
-                            rx.badge("Scheduled Execution", color_scheme="blue"),
-                            rx.box(),
-                        ),
-                        protocol_badge(RunAnalyticsState.run_data.kind),
-                        rx.spacer(),
-                        rx.cond(
-                            RunAnalyticsState.run_data.status == "running",
-                            rx.hstack(
-                                rx.button(
-                                    rx.icon("refresh-cw", size=16),
-                                    "Refresh",
-                                    size="2",
-                                    on_click=RunAnalyticsState.refresh_progress,
-                                ),
-                                rx.text("Live:", size="2", color_scheme="gray"),
-                                rx.select(
-                                    ["1s", "5s", "15s", "30s", "60s", "Off"],
-                                    value=RunAnalyticsState.poll_interval_value,
-                                    on_change=RunAnalyticsState.set_poll_interval,
-                                    size="1",
-                                    width="80px",
-                                ),
-                                spacing="2",
-                                align="center",
-                            ),
-                            rx.box(),
-                        ),
-                        width="100%",
-                        align="center",
-                    ),
-                    run_info_grid(),
-                    spacing="4",
-                    width="100%",
-                ),
-                width="100%",
-            ),
-            rx.card(
-                request_stats_section(),
-                width="100%",
-            ),
-            rx.card(
-                failure_logs_section(),
-                width="100%",
-            ),
-            rx.card(
-                rx.vstack(
-                    rx.hstack(
-                        rx.vstack(
-                            rx.heading("Performance Chart", size="5"),
-                            rx.text(
-                                "Overall metrics over time (aggregate across all routes)",
-                                size="2",
-                                color=rx.color("gray", 11),
-                            ),
-                            spacing="1",
-                        ),
-                        rx.hstack(
-                            route_filter_dropdown(),
-                            performance_chart_controls(),
-                            spacing="2",
-                        ),
-                        justify="between",
-                        width="100%",
-                        align="start",
-                    ),
-                    analytics_chart(),
-                    spacing="4",
-                    width="100%",
-                ),
-                width="100%",
-            ),
-            rx.card(
-                rx.vstack(
-                    rx.hstack(
-                        rx.vstack(
-                            rx.heading("Response Time", size="5"),
-                            rx.text(
-                                "Latency percentiles over time (p50, p75, p95, p99 in ms)",
-                                size="2",
-                                color=rx.color("gray", 11),
-                            ),
-                            spacing="1",
-                        ),
-                        rx.hstack(
-                            route_filter_dropdown(),
-                            response_time_chart_controls(),
-                            spacing="2",
-                        ),
-                        justify="between",
-                        width="100%",
-                        align="start",
-                    ),
-                    response_time_chart(),
-                    spacing="4",
-                    width="100%",
-                ),
-                width="100%",
-            ),
-            rx.card(
-                rx.vstack(
-                    rx.heading("Planned Payload", size="5"),
-                    rx.text(
-                        "Full configuration stored by the backend when this run was created "
-                        "(includes name, target URL, load shape, routes, and SLA criteria). "
-                        "Scenario variable extraction/injection will appear here after the backend Phase 2 update.",
-                        size="2",
-                        color=rx.color("gray", 11),
+        rx.heading("Run Analytics", size="7", weight="bold"),
+        rx.text(
+            "Performance metrics and charts",
+            size="4",
+            color=rx.color("gray", 11),
+        ),
+        rx.divider(),
+        rx.card(
+            rx.vstack(
+                rx.hstack(
+                    rx.heading("General Information", size="5"),
+                    rx.match(
+                        RunAnalyticsState.run_data.status,
+                        ("completed", rx.badge("Completed", color_scheme="green")),
+                        ("running", rx.badge("Running", color_scheme="blue")),
+                        ("stopped", rx.badge("Stopped", color_scheme="orange")),
+                        ("failed", rx.badge("Failed", color_scheme="red")),
+                        ("queued", rx.badge("Queued", color_scheme="gray")),
+                        rx.box(),
                     ),
                     rx.cond(
-                        RunAnalyticsState.planned_payload_json != "",
-                        rx.box(
-                            rx.code_block(
-                                RunAnalyticsState.planned_payload_json,
-                                language="json",
-                                font_size="11px",
-                                width="100%",
-                                word_break="break-word",
-                                white_space="pre-wrap",
-                                overflow_wrap="break-word",
-                            ),
-                            width="100%",
-                            height="400px",
-                            overflow_y="auto",
-                            overflow_x="hidden",
-                            border=f"1px solid {rx.color('gray', 4)}",
-                            border_radius="0.75rem",
-                            padding="0.75rem",
-                            bg=rx.color("gray", 2),
-                        ),
-                        rx.box(
-                            rx.text(
-                                "No payload stored for this run.",
-                                size="2",
-                                color=rx.color("gray", 10),
-                            ),
-                            padding="1rem",
-                        ),
+                        RunAnalyticsState.run_data.scheduled_run_id != "",
+                        rx.badge("Scheduled Execution", color_scheme="blue"),
+                        rx.box(),
                     ),
-                    spacing="4",
+                    protocol_badge(RunAnalyticsState.run_data.kind),
+                    rx.spacer(),
+                    rx.cond(
+                        RunAnalyticsState.run_data.status == "running",
+                        rx.hstack(
+                            rx.button(
+                                rx.icon("refresh-cw", size=16),
+                                "Refresh",
+                                size="2",
+                                on_click=RunAnalyticsState.refresh_progress,
+                            ),
+                            rx.text("Live:", size="2", color_scheme="gray"),
+                            rx.select(
+                                ["1s", "5s", "15s", "30s", "60s", "Off"],
+                                value=RunAnalyticsState.poll_interval_value,
+                                on_change=RunAnalyticsState.set_poll_interval,
+                                size="1",
+                                width="80px",
+                            ),
+                            spacing="2",
+                            align="center",
+                        ),
+                        rx.box(),
+                    ),
                     width="100%",
+                    align="center",
                 ),
+                run_info_grid(),
+                spacing="4",
                 width="100%",
             ),
-            spacing="6",
+            width="100%",
+        ),
+        rx.card(
+            request_stats_section(),
+            width="100%",
+        ),
+        rx.card(
+            failure_logs_section(),
+            width="100%",
+        ),
+        rx.card(
+            rx.vstack(
+                rx.hstack(
+                    rx.vstack(
+                        rx.heading("Performance Chart", size="5"),
+                        rx.text(
+                            "Overall metrics over time (aggregate across all routes)",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="1",
+                    ),
+                    rx.hstack(
+                        route_filter_dropdown(),
+                        performance_chart_controls(),
+                        spacing="2",
+                    ),
+                    justify="between",
+                    width="100%",
+                    align="start",
+                ),
+                analytics_chart(),
+                spacing="4",
+                width="100%",
+            ),
+            width="100%",
+        ),
+        rx.card(
+            rx.vstack(
+                rx.hstack(
+                    rx.vstack(
+                        rx.heading("Response Time", size="5"),
+                        rx.text(
+                            "Latency percentiles over time (p50, p75, p95, p99 in ms)",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="1",
+                    ),
+                    rx.hstack(
+                        route_filter_dropdown(),
+                        response_time_chart_controls(),
+                        spacing="2",
+                    ),
+                    justify="between",
+                    width="100%",
+                    align="start",
+                ),
+                response_time_chart(),
+                spacing="4",
+                width="100%",
+            ),
+            width="100%",
+        ),
+        rx.card(
+            rx.vstack(
+                rx.heading("Planned Payload", size="5"),
+                rx.text(
+                    "Full configuration stored by the backend when this run was created "
+                    "(includes name, target URL, load shape, routes, and SLA criteria). "
+                    "Scenario variable extraction/injection will appear here after the backend Phase 2 update.",
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                rx.cond(
+                    RunAnalyticsState.planned_payload_json != "",
+                    rx.box(
+                        rx.code_block(
+                            RunAnalyticsState.planned_payload_json,
+                            language="json",
+                            font_size="11px",
+                            width="100%",
+                            word_break="break-word",
+                            white_space="pre-wrap",
+                            overflow_wrap="break-word",
+                        ),
+                        width="100%",
+                        height="400px",
+                        overflow_y="auto",
+                        overflow_x="hidden",
+                        border=f"1px solid {rx.color('gray', 4)}",
+                        border_radius="0.75rem",
+                        padding="0.75rem",
+                        bg=rx.color("gray", 2),
+                    ),
+                    rx.box(
+                        rx.text(
+                            "No payload stored for this run.",
+                            size="2",
+                            color=rx.color("gray", 10),
+                        ),
+                        padding="1rem",
+                    ),
+                ),
+                spacing="4",
+                width="100%",
+            ),
             width="100%",
         ),
         rx.box(
@@ -740,10 +732,8 @@ def run_analytics_loaded_view() -> rx.Component:
             padding_left="1rem",
             padding_top="1rem",
         ),
+        spacing="6",
         width="100%",
-        min_height="100vh",
-        spacing="0",
-        position="relative",
     )
 
 

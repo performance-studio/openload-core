@@ -135,32 +135,25 @@ class RunAnalyticsState(rx.State):
 
     @rx.event(background=True)
     async def poll_progress(self, run_id: str, generation: int):
-        elapsed_since_error_fetch = 0
         while True:
             async with self:
                 interval = self.poll_interval_seconds
 
             await asyncio.sleep(interval)
-            elapsed_since_error_fetch += interval
 
             async with self:
                 if self._poll_generation != generation or not self._is_polling:
                     return
                 updates_enabled = self.live_updates_enabled
-                error_fetch_interval = max(30, self.poll_interval_seconds * 6)
 
             # I/O outside the state lock
             data = AnalyticsAPIClient.get_run_progress(run_id)
             if data is None:
                 continue
 
-            # Fetch request stats every cycle; error events throttled to ~every 6 poll intervals
+            # Fetch request stats and error events every cycle for live updates
             request_stats = get_request_stats(run_id, "")
-            if elapsed_since_error_fetch >= error_fetch_interval:
-                error_events = get_error_events(run_id)
-                elapsed_since_error_fetch = 0
-            else:
-                error_events = None
+            error_events = get_error_events(run_id)
 
             # Normalize status to lowercase so HTTP ("completed") and
             # WebSocket ("COMPLETED", "COMPLETED_WITH_ERRORS") both match.
@@ -426,6 +419,7 @@ class RunAnalyticsState(rx.State):
                     "total_time": 0.0,
                     "request_headers": evt.request_headers,
                     "query_params": evt.query_params,
+                    "request_body": evt.request_body,
                 }
             agg[key]["count"] += 1
             agg[key]["total_time"] += evt.response_time_ms
@@ -441,6 +435,7 @@ class RunAnalyticsState(rx.State):
                 avg_response_time_ms=v["total_time"] / v["count"],
                 request_headers=v["request_headers"],
                 query_params=v["query_params"],
+                request_body=v["request_body"],
             )
             for v in agg.values()
         ]
@@ -601,7 +596,12 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def chart_display_data(self) -> list[dict]:
-        """Return chart data: global time-series or flat route aggregate."""
+        """Return chart data filtered by selected route.
+
+        Global req/s time-series is scaled by the route's share of total traffic
+        to preserve chart shape while reflecting per-route throughput.
+        Percentiles use the route's aggregate stats (no per-route time-series in DB).
+        """
         if not self.selected_route or not self.analytics_chart_data:
             return self.analytics_chart_data
         stat = next(
@@ -610,14 +610,20 @@ class RunAnalyticsState(rx.State):
         )
         if not stat:
             return self.analytics_chart_data
-        n = len(self.analytics_chart_data)
-        rps = stat.requests / n if n > 0 else 0
-        fps = stat.failures / n if n > 0 else 0
+        # Compute route's fraction of total traffic to scale the global time-series shape
+        total_reqs = total_fails = 0
+        for s in self.request_stats:
+            total_reqs += s.requests
+            total_fails += s.failures
+        total_reqs = total_reqs or 1
+        total_fails = total_fails or 1
+        req_fraction = stat.requests / total_reqs
+        fail_fraction = stat.failures / total_fails if stat.failures > 0 else req_fraction
         return [
             {
                 "name": d["name"],
-                "requests": round(rps, 2),
-                "failures": round(fps, 2),
+                "requests": round(d.get("requests", 0) * req_fraction, 2),
+                "failures": round(d.get("failures", 0) * fail_fraction, 2),
                 "p50": round(stat.p50, 2),
                 "p75": round(stat.p75, 2),
                 "p95": round(stat.p95, 2),
