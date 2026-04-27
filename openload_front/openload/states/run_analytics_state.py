@@ -49,6 +49,7 @@ class RunAnalyticsState(rx.State):
     back_url: str = "/analytics"  # Default back URL is analytics page
     scenario_role_filter: str = ""  # "" (all), "main", "pre", "post"
     live_updates_enabled: bool = True
+    poll_interval_seconds: int = 5
 
     @rx.var
     def query_run_id(self) -> str | None:
@@ -137,7 +138,10 @@ class RunAnalyticsState(rx.State):
     @rx.event(background=True)
     async def poll_progress(self, run_id: str, generation: int):
         while True:
-            await asyncio.sleep(2)
+            async with self:
+                interval = self.poll_interval_seconds
+
+            await asyncio.sleep(interval)
 
             async with self:
                 if self._poll_generation != generation or not self._is_polling:
@@ -529,6 +533,38 @@ class RunAnalyticsState(rx.State):
             self._is_polling = True
             self._poll_generation += 1
             return type(self).poll_progress(self._current_run_id, self._poll_generation)
+
+    def set_poll_interval(self, value: str) -> None:
+        """Set live-update poll interval. 'Off' disables live updates; '5s' etc. sets the interval."""
+        if value.lower() == "off":
+            self.live_updates_enabled = False
+            return
+
+        try:
+            seconds = int(value.rstrip("s"))
+        except (ValueError, TypeError):
+            return
+
+        self.poll_interval_seconds = seconds
+        was_disabled = not self.live_updates_enabled
+        self.live_updates_enabled = True
+
+        if (
+            was_disabled
+            and self._current_run_id
+            and self.run_data is not None
+            and self.run_data.status == "running"
+        ):
+            self._is_polling = True
+            self._poll_generation += 1
+            return type(self).poll_progress(self._current_run_id, self._poll_generation)
+
+    @rx.var
+    def poll_interval_value(self) -> str:
+        """Current poll interval as string for the select widget ('Off' or 'Ns')."""
+        if not self.live_updates_enabled:
+            return "Off"
+        return f"{self.poll_interval_seconds}s"
 
     @rx.var
     def route_names(self) -> list[str]:
