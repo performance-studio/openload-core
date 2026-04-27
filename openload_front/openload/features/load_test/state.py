@@ -1850,25 +1850,40 @@ class LoadTestState(rx.State):
         route = HTTPRouteConfig(
             method=route_config.get("method", "GET"),
             path=route_config.get("path", "/"),
-            scheme=route_config.get("scheme", "inherit"),
-            http_version=route_config.get("http_version", "inherit"),
+            scheme=route_config.get("scheme") or "inherit",
+            http_version=route_config.get("http_version") or "inherit",
             weight=str(route_config.get("weight", "100")),
             expected_status_code=str(route_config.get("success_criteria", {}).get("expected_status_code", "200")),
             p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "199")),
         )
-        for key, value in route_config.get("headers", {}).items():
-            route.headers.append(KeyValueItem(key=key, value=value))
-        for key, value in route_config.get("query_params", {}).items():
-            route.query_params.append(KeyValueItem(key=key, value=value))
-        for key, value in route_config.get("path_params", {}).items():
-            route.path_params.append(KeyValueItem(key=key, value=value))
+
+        def _load_kv_dict(items_dict: dict, target_list: list) -> None:
+            for key, value in items_dict.items():
+                if isinstance(value, dict) and "values" in value:
+                    target_list.append(
+                        KeyValueItem(key=key, values=value.get("values", []), strategy=value.get("strategy", "single"))
+                    )
+                else:
+                    target_list.append(KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value))
+
+        _load_kv_dict(route_config.get("headers", {}), route.headers)
+        _load_kv_dict(route_config.get("query_params", {}), route.query_params)
+        _load_kv_dict(route_config.get("path_params", {}), route.path_params)
 
         body = route_config.get("body_payload", {})
         if body:
-            route.body_payload.content_type = body.get("content_type", "none")
-            route.body_payload.text_body = body.get("text_body", "")
-            for key, value in body.get("fields", {}).items():
-                route.body_payload.fields.append(KeyValueItem(key=key, value=value))
+            content_type = body.get("content_type")
+            if content_type:
+                route.body_payload.content_type = content_type
+                route.body_payload.text_body = body.get("text_body", "")
+                for key, value in body.get("fields", {}).items():
+                    route.body_payload.fields.append(
+                        KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value)
+                    )
+            else:
+                # JSON body was stored as a parsed object (not wrapped with content_type key)
+                route.body_payload.content_type = "json"
+                route.body_payload.text_body = json.dumps(body)
 
         # Load extractors
         for ext_config in route_config.get("extractors", []):

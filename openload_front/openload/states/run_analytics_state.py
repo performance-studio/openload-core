@@ -26,7 +26,6 @@ from ..shared.utils.formatting import format_json
 class RunAnalyticsState(rx.State):
     _current_run_id: str = ""
     run_data: Run | None = None
-    history_data: list[HistoryData] = []
     request_stats: list[RequestStat] = []
     error_events: list[ErrorEvent] = []
     analytics_chart_data: list[dict] = []
@@ -49,6 +48,7 @@ class RunAnalyticsState(rx.State):
     back_url: str = "/analytics"  # Default back URL is analytics page
     scenario_role_filter: str = ""  # "" (all), "main", "pre", "post"
     live_updates_enabled: bool = True
+    poll_interval_seconds: int = 5
 
     @rx.var
     def query_run_id(self) -> str | None:
@@ -127,17 +127,19 @@ class RunAnalyticsState(rx.State):
         self.scenario_role_filter = ""
 
         self.run_data = get_run(run_id)
-        self.history_data = get_history_data(run_id)
         self.request_stats = get_request_stats(run_id, self.scenario_role_filter)
         self.error_events = get_error_events(run_id)
-        self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+        self.analytics_chart_data = get_analytics_chart_data(get_history_data(run_id))
 
         self._loading = False
 
     @rx.event(background=True)
     async def poll_progress(self, run_id: str, generation: int):
         while True:
-            await asyncio.sleep(2)
+            async with self:
+                interval = self.poll_interval_seconds
+
+            await asyncio.sleep(interval)
 
             async with self:
                 if self._poll_generation != generation or not self._is_polling:
@@ -148,6 +150,10 @@ class RunAnalyticsState(rx.State):
             data = AnalyticsAPIClient.get_run_progress(run_id)
             if data is None:
                 continue
+
+            # Fetch request stats and error events every cycle for live updates
+            request_stats = get_request_stats(run_id, "")
+            error_events = get_error_events(run_id)
 
             # Normalize status to lowercase so HTTP ("completed") and
             # WebSocket ("COMPLETED", "COMPLETED_WITH_ERRORS") both match.
@@ -164,8 +170,13 @@ class RunAnalyticsState(rx.State):
 
                 if not skip_ui_update:
                     if raw:
-                        self.history_data = RunAnalyticsState._parse_history_raw(raw)
-                        self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+                        self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(raw))
+
+                    # Update error events and request stats from live data
+                    if error_events is not None:
+                        self.error_events = error_events
+                    if request_stats is not None:
+                        self.request_stats = request_stats
 
                     # Update live counters; accurate aggregate stats (min/max/avg/median)
                     # come from the final DB reload below — don't compute them from the snapshot.
@@ -201,13 +212,22 @@ class RunAnalyticsState(rx.State):
                     if final_data is None:
                         continue
 
+                    final_error_events = get_error_events(run_id)
+                    final_request_stats = get_request_stats(run_id, "")
+
                     final_status = final_data.get("status", "running").lower()
                     final_raw = final_data.get("history", [])
 
                     async with self:
                         if final_raw:
-                            self.history_data = RunAnalyticsState._parse_history_raw(final_raw)
-                            self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+                            self.analytics_chart_data = get_analytics_chart_data(
+                                RunAnalyticsState._parse_history_raw(final_raw)
+                            )
+
+                        if final_error_events is not None:
+                            self.error_events = final_error_events
+                        if final_request_stats is not None:
+                            self.request_stats = final_request_stats
 
                         if self.run_data is not None:
                             new_total = final_data.get("total_requests", self.run_data.total_requests)
@@ -252,7 +272,6 @@ class RunAnalyticsState(rx.State):
                         if run_data is not None:
                             self.run_data = run_data
                         if history_data:
-                            self.history_data = history_data
                             self.analytics_chart_data = chart_data
                         self.request_stats = request_stats or []
                         self.error_events = error_events or []
@@ -268,6 +287,11 @@ class RunAnalyticsState(rx.State):
             # Always fetch all stats from backend (role filtering not supported)
             # Store the full list, filtering happens in UI layer
             self.request_stats = get_request_stats(self._current_run_id, "")
+
+    @rx.var
+    def is_run_live(self) -> bool:
+        """True while the run is actively executing (not yet in a terminal state)."""
+        return self.run_data is not None and self.run_data.status == "running"
 
     @rx.var
     def loaded_run_data(self) -> bool:
@@ -377,7 +401,11 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def aggregated_errors(self) -> list[AggregatedErrorItem]:
-        """Aggregate errors by timestamp, method, path, and status code."""
+        """Aggregate errors by timestamp, method, path, and status code.
+
+        Request headers and query params are sampled from the first error in each aggregation group.
+        Multiple errors per second with different request data will show only the first sample.
+        """
         agg = {}
         for evt in self.error_events or []:
             key = (int(evt.timestamp), evt.route_method, evt.route_path, evt.status_code)
@@ -389,6 +417,9 @@ class RunAnalyticsState(rx.State):
                     "status_code": evt.status_code,
                     "count": 0,
                     "total_time": 0.0,
+                    "request_headers": evt.request_headers,
+                    "query_params": evt.query_params,
+                    "request_body": evt.request_body,
                 }
             agg[key]["count"] += 1
             agg[key]["total_time"] += evt.response_time_ms
@@ -402,6 +433,9 @@ class RunAnalyticsState(rx.State):
                 path=v["path"],
                 status_code=v["status_code"],
                 avg_response_time_ms=v["total_time"] / v["count"],
+                request_headers=v["request_headers"],
+                query_params=v["query_params"],
+                request_body=v["request_body"],
             )
             for v in agg.values()
         ]
@@ -448,8 +482,7 @@ class RunAnalyticsState(rx.State):
 
             raw_history = data.get("history", [])
             if raw_history:
-                self.history_data = RunAnalyticsState._parse_history_raw(raw_history)
-                self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+                self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(raw_history))
 
             if self.run_data is not None:
                 new_total = data.get("total_requests", self.run_data.total_requests)
@@ -530,13 +563,45 @@ class RunAnalyticsState(rx.State):
             self._poll_generation += 1
             return type(self).poll_progress(self._current_run_id, self._poll_generation)
 
+    def set_poll_interval(self, value: str) -> None:
+        """Set live-update poll interval. 'Off' disables live updates; '5s' etc. sets the interval."""
+        if value.lower() == "off":
+            self.live_updates_enabled = False
+            return
+
+        try:
+            seconds = int(value.rstrip("s"))
+        except (ValueError, TypeError):
+            return
+
+        self.poll_interval_seconds = seconds
+        was_disabled = not self.live_updates_enabled
+        self.live_updates_enabled = True
+
+        if was_disabled and self._current_run_id and self.run_data is not None and self.run_data.status == "running":
+            self._is_polling = True
+            self._poll_generation += 1
+            return type(self).poll_progress(self._current_run_id, self._poll_generation)
+
+    @rx.var
+    def poll_interval_value(self) -> str:
+        """Current poll interval as string for the select widget ('Off' or 'Ns')."""
+        if not self.live_updates_enabled:
+            return "Off"
+        return f"{self.poll_interval_seconds}s"
+
     @rx.var
     def route_names(self) -> list[str]:
         return [s.name for s in (self.request_stats or [])]
 
     @rx.var
     def chart_display_data(self) -> list[dict]:
-        """Return chart data: global time-series or flat route aggregate."""
+        """Return chart data filtered by selected route.
+
+        Global req/s time-series is scaled by the route's share of total traffic
+        to preserve chart shape while reflecting per-route throughput.
+        Percentiles use the route's aggregate stats (no per-route time-series in DB).
+        """
         if not self.selected_route or not self.analytics_chart_data:
             return self.analytics_chart_data
         stat = next(
@@ -545,14 +610,20 @@ class RunAnalyticsState(rx.State):
         )
         if not stat:
             return self.analytics_chart_data
-        n = len(self.analytics_chart_data)
-        rps = stat.requests / n if n > 0 else 0
-        fps = stat.failures / n if n > 0 else 0
+        # Compute route's fraction of total traffic to scale the global time-series shape
+        total_reqs = total_fails = 0
+        for s in self.request_stats:
+            total_reqs += s.requests
+            total_fails += s.failures
+        total_reqs = total_reqs or 1
+        total_fails = total_fails or 1
+        req_fraction = stat.requests / total_reqs
+        fail_fraction = stat.failures / total_fails if stat.failures > 0 else req_fraction
         return [
             {
                 "name": d["name"],
-                "requests": round(rps, 2),
-                "failures": round(fps, 2),
+                "requests": round(d.get("requests", 0) * req_fraction, 2),
+                "failures": round(d.get("failures", 0) * fail_fraction, 2),
                 "p50": round(stat.p50, 2),
                 "p75": round(stat.p75, 2),
                 "p95": round(stat.p95, 2),
@@ -585,7 +656,6 @@ class RunAnalyticsState(rx.State):
         self._poll_generation += 1
 
         self.run_data = None
-        self.history_data = []
         self.request_stats = []
         self.error_events = []
         self.selected_route = ""

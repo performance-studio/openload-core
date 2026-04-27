@@ -69,6 +69,11 @@ class CompareState(rx.State):
         return ""
 
     @rx.var
+    def route_options(self) -> list[str]:
+        """Route options for dropdown: 'all' + available routes."""
+        return ["all", *self.available_routes]
+
+    @rx.var
     def baseline_data(self) -> dict:
         """Get baseline run data."""
         if not self.baseline_id:
@@ -205,6 +210,10 @@ class CompareState(rx.State):
 
             stats = self.runs_stats.get(run_id, [])
 
+            # Filter stats by selected route if not "all"
+            if self.graph_route != "all":
+                stats = [s for s in stats if s.get("name", "") == self.graph_route]
+
             # Always compute all metric values for this run
             total_reqs = run.get("total_requests", 0)
             failures = run.get("failures", 0)
@@ -217,14 +226,26 @@ class CompareState(rx.State):
             p95 = max((s.get("p95", 0) for s in stats), default=0)
             p99 = max((s.get("p99", 0) for s in stats), default=0)
 
+            # Time metrics: use per-route stats when filtered, run aggregate for "all"
+            if self.graph_route != "all" and stats:
+                avg_val = sum(s.get("avg", 0) for s in stats) / len(stats)
+                mean_val = sum(s.get("median", 0) for s in stats) / len(stats)
+                max_val = max((s.get("p99", 0) for s in stats), default=0)
+                min_val = min((s.get("p50", 0) for s in stats), default=0)
+            else:
+                avg_val = run.get("avg_time", 0)
+                mean_val = run.get("median_time", 0)
+                max_val = run.get("max_time", 0)
+                min_val = run.get("min_time", 0)
+
             run_data = {
                 "run_id": run_id,
                 "run_name": run.get("name", ""),
                 # Time metrics (avg/mean/max/min)
-                "avg_val": round(run.get("avg_time", 0), 2),
-                "mean_val": round(run.get("median_time", 0), 2),
-                "max_val": round(run.get("max_time", 0), 2),
-                "min_val": round(run.get("min_time", 0), 2),
+                "avg_val": round(avg_val, 2),
+                "mean_val": round(mean_val, 2),
+                "max_val": round(max_val, 2),
+                "min_val": round(min_val, 2),
                 # Percentiles
                 "p50_val": round(p50, 2),
                 "p75_val": round(p75, 2),

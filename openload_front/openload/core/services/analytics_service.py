@@ -49,12 +49,12 @@ def get_history_data(run_id: str) -> list[HistoryData]:
     return [HistoryData.from_dict(item) for item in raw_list] if raw_list else []
 
 
-def get_analytics_chart_data(history: list[HistoryData]) -> list[dict]:
-    """Transform history data into chart data format.
+def get_analytics_chart_data(history: list[HistoryData], max_points: int = 150) -> list[dict]:
+    """Transform history data into chart data format, downsampled to max_points.
 
     Note: Response time percentiles are kept in ms (not divided by 1000).
     """
-    return [
+    points = [
         {
             "name": f"{h.timestamp}s",
             "requests": h.req_per_sec,
@@ -66,6 +66,10 @@ def get_analytics_chart_data(history: list[HistoryData]) -> list[dict]:
         }
         for h in history
     ]
+    if len(points) > max_points:
+        stride = (len(points) + max_points - 1) // max_points
+        points = points[::stride]
+    return points
 
 
 def get_error_events(run_id: str) -> list[ErrorEvent]:

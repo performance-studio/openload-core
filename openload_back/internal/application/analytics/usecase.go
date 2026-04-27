@@ -138,6 +138,7 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 			ReqPerSec:      h.ReqPerSec,
 			FailuresPerSec: h.FailuresPerSec,
 			P50:            h.P50,
+			P75:            h.P75,
 			P95:            h.P95,
 			P99:            h.P99,
 		})
@@ -541,6 +542,9 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 				RoutePath:      e.Path,
 				StatusCode:     e.StatusCode,
 				ResponseTimeMS: e.ResponseTimeMS,
+				RequestHeaders: e.RequestHeaders,
+				QueryParams:    e.QueryParams,
+				RequestBody:    e.RequestBody,
 			}
 		}
 		if err := u.tsRepo.CreateErrorEvents(run.RunID, events); err != nil {

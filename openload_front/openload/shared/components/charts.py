@@ -14,6 +14,7 @@ def performance_chart() -> rx.Component:
                 fill=rx.color("green", 4),
                 name="Requests/s",
                 type_=RunAnalyticsState.chart_type,
+                is_animation_active=False,
             ),
             rx.recharts.area(
                 data_key="requests",
@@ -21,6 +22,7 @@ def performance_chart() -> rx.Component:
                 fill="none",
                 name="Requests/s",
                 type_=RunAnalyticsState.chart_type,
+                is_animation_active=False,
             ),
         ),
         rx.cond(
@@ -31,6 +33,7 @@ def performance_chart() -> rx.Component:
                 fill=rx.color("red", 4),
                 name="Failures/s",
                 type_=RunAnalyticsState.chart_type,
+                is_animation_active=False,
             ),
             rx.recharts.area(
                 data_key="failures",
@@ -38,6 +41,7 @@ def performance_chart() -> rx.Component:
                 fill="none",
                 name="Failures/s",
                 type_=RunAnalyticsState.chart_type,
+                is_animation_active=False,
             ),
         ),
         rx.recharts.x_axis(data_key="name"),
@@ -45,10 +49,14 @@ def performance_chart() -> rx.Component:
         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
         rx.recharts.legend(cursor="pointer"),
         rx.recharts.graphing_tooltip(),
-        rx.recharts.brush(
-            data_key="name",
-            height=30,
-            stroke=rx.color("accent", 6),
+        rx.cond(
+            RunAnalyticsState.is_run_live,
+            rx.recharts.reference_line(stroke="none"),
+            rx.recharts.brush(
+                data_key="name",
+                height=30,
+                stroke=rx.color("accent", 6),
+            ),
         ),
         data=RunAnalyticsState.chart_display_data,
         width="100%",
@@ -71,6 +79,7 @@ def response_time_chart() -> rx.Component:
                 name="p50 (ms)",
                 type_=RunAnalyticsState.response_time_chart_type,
                 dot=False,
+                is_animation_active=False,
             ),
             rx.recharts.line(
                 data_key="p50",
@@ -78,6 +87,7 @@ def response_time_chart() -> rx.Component:
                 name="p50 (ms)",
                 type_=RunAnalyticsState.response_time_chart_type,
                 dot=False,
+                is_animation_active=False,
             ),
         ),
         rx.cond(
@@ -88,6 +98,7 @@ def response_time_chart() -> rx.Component:
                 name="p75 (ms)",
                 type_=RunAnalyticsState.response_time_chart_type,
                 dot=False,
+                is_animation_active=False,
             ),
             rx.recharts.line(
                 data_key="p75",
@@ -95,6 +106,7 @@ def response_time_chart() -> rx.Component:
                 name="p75 (ms)",
                 type_=RunAnalyticsState.response_time_chart_type,
                 dot=False,
+                is_animation_active=False,
             ),
         ),
         rx.cond(
@@ -105,6 +117,7 @@ def response_time_chart() -> rx.Component:
                 name="p95 (ms)",
                 type_=RunAnalyticsState.response_time_chart_type,
                 dot=False,
+                is_animation_active=False,
             ),
             rx.recharts.line(
                 data_key="p95",
@@ -112,6 +125,7 @@ def response_time_chart() -> rx.Component:
                 name="p95 (ms)",
                 type_=RunAnalyticsState.response_time_chart_type,
                 dot=False,
+                is_animation_active=False,
             ),
         ),
         rx.cond(
@@ -122,6 +136,7 @@ def response_time_chart() -> rx.Component:
                 name="p99 (ms)",
                 type_=RunAnalyticsState.response_time_chart_type,
                 dot=False,
+                is_animation_active=False,
             ),
             rx.recharts.line(
                 data_key="p99",
@@ -129,6 +144,7 @@ def response_time_chart() -> rx.Component:
                 name="p99 (ms)",
                 type_=RunAnalyticsState.response_time_chart_type,
                 dot=False,
+                is_animation_active=False,
             ),
         ),
         rx.recharts.x_axis(data_key="name"),
@@ -136,10 +152,14 @@ def response_time_chart() -> rx.Component:
         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
         rx.recharts.legend(cursor="pointer"),
         rx.recharts.graphing_tooltip(),
-        rx.recharts.brush(
-            data_key="name",
-            height=30,
-            stroke=rx.color("accent", 6),
+        rx.cond(
+            RunAnalyticsState.is_run_live,
+            rx.recharts.reference_line(stroke="none"),
+            rx.recharts.brush(
+                data_key="name",
+                height=30,
+                stroke=rx.color("accent", 6),
+            ),
         ),
         data=RunAnalyticsState.chart_display_data,
         width="100%",

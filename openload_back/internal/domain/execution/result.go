@@ -38,4 +38,7 @@ type ErrorEvent struct {
 	Path           string
 	StatusCode     int     // 0 = network/timeout error
 	ResponseTimeMS float64
+	RequestHeaders string // JSON-encoded map of request headers
+	QueryParams    string // JSON-encoded map of query params
+	RequestBody    string // Request body (text or JSON-encoded)
 }

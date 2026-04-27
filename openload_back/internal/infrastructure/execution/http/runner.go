@@ -101,6 +101,18 @@ func newRunAccumulator(
 	return result
 }
 
+// marshalOrEmpty marshals data to JSON string or returns empty string on error.
+func marshalOrEmpty(data interface{}) string {
+	if data == nil {
+		return ""
+	}
+	jsonBytes, err := json.Marshal(data)
+	if err != nil {
+		return ""
+	}
+	return string(jsonBytes)
+}
+
 func (a *runAccumulator) record(
 	route domexec.RouteDefinition,
 	responseTimeMS float64,
@@ -108,6 +120,7 @@ func (a *runAccumulator) record(
 	statusCode int,
 	contentLength int,
 	activeUsers int,
+	requestBody string,
 ) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	// Round up to nearest 1s bucket
@@ -137,6 +150,9 @@ func (a *runAccumulator) record(
 			Path:           route.Path,
 			StatusCode:     statusCode,
 			ResponseTimeMS: responseTimeMS,
+			RequestHeaders: marshalOrEmpty(route.Headers),
+			QueryParams:    marshalOrEmpty(route.QueryParams),
+			RequestBody:    requestBody,
 		})
 	}
 
@@ -164,6 +180,7 @@ func (a *runAccumulator) recordWithRole(
 	contentLength int,
 	activeUsers int,
 	role string,
+	requestBody string,
 ) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	ts := math.Floor(elapsed) + 1
@@ -202,6 +219,9 @@ func (a *runAccumulator) recordWithRole(
 			Path:           route.Path,
 			StatusCode:     statusCode,
 			ResponseTimeMS: responseTimeMS,
+			RequestHeaders: marshalOrEmpty(route.Headers),
+			QueryParams:    marshalOrEmpty(route.QueryParams),
+			RequestBody:    requestBody,
 		})
 	}
 
@@ -547,7 +567,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 						}
 						if !inWarmup {
 							metricsLock.Lock()
-							accumulator.recordWithRole(preRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "pre")
+							accumulator.recordWithRole(preRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "pre", "")
 							metricsLock.Unlock()
 						}
 					}
@@ -566,7 +586,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 					client = httpOneClient
 				}
 
-				recorded, responseTimeMS, success, statusCode, contentLength := executeRouteRequest(
+				recorded, responseTimeMS, success, statusCode, contentLength, bodyStr := executeRouteRequest(
 					ctx,
 					client,
 					plan.TargetURL,
@@ -593,7 +613,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 						}
 						if !inWarmup {
 							metricsLock.Lock()
-							accumulator.recordWithRole(postRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "post")
+							accumulator.recordWithRole(postRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "post", "")
 							metricsLock.Unlock()
 						}
 					}
@@ -611,6 +631,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 						statusCode,
 						contentLength,
 						int(activeUsers.Load()),
+						bodyStr,
 					)
 				}
 			}
@@ -649,7 +670,13 @@ func executeSetupRouteWithMetrics(
 		return 0, false
 	}
 
-	req, err := http.NewRequestWithContext(ctx, route.Method, requestURL, bytes.NewReader(bodyBytes))
+	// Decouple from parent deadline to prevent context deadline collision.
+	// Use adaptive timeout based on remaining test duration.
+	reqCtx := context.WithoutCancel(ctx)
+	reqCtx, cancel := context.WithTimeout(reqCtx, infraexec.CalculateRequestTimeout(ctx))
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, route.Method, requestURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return 0, false
 	}
@@ -704,28 +731,37 @@ func executeRouteRequest(
 	route domexec.RouteDefinition,
 	vars map[string]string,
 	iterationCount int,
-) (bool, float64, bool, int, int) {
+) (bool, float64, bool, int, int, string) {
 	route = domexec.ApplyInjections(route, vars)
 	route = applyBodyParams(route, iterationCount)
 
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {
-		return true, 0, false, 0, 0
+		return true, 0, false, 0, 0, ""
 	}
 
 	bodyBytes, err := buildRequestBody(route)
 	if err != nil {
-		return true, 0, false, 0, 0
+		return true, 0, false, 0, 0, ""
 	}
 
+	// Capture the rendered body string for error logging
+	bodyStr := marshalOrEmpty(route.BodyPayload)
+
+	// Decouple from parent deadline to prevent context deadline collision.
+	// Use adaptive timeout based on remaining test duration.
+	reqCtx := context.WithoutCancel(ctx)
+	reqCtx, cancel := context.WithTimeout(reqCtx, infraexec.CalculateRequestTimeout(ctx))
+	defer cancel()
+
 	req, err := http.NewRequestWithContext(
-		ctx,
+		reqCtx,
 		route.Method,
 		requestURL,
 		bytes.NewReader(bodyBytes),
 	)
 	if err != nil {
-		return true, 0, false, 0, 0
+		return true, 0, false, 0, 0, ""
 	}
 
 	for key, value := range route.Headers {
@@ -739,9 +775,9 @@ func executeRouteRequest(
 	response, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return false, 0, false, 0, 0
+			return false, 0, false, 0, 0, ""
 		}
-		return true, elapsedMilliseconds(startedAt), false, 0, 0
+		return true, elapsedMilliseconds(startedAt), false, 0, 0, ""
 	}
 	defer response.Body.Close()
 
@@ -758,7 +794,7 @@ func executeRouteRequest(
 
 	responseTimeMS := elapsedMilliseconds(startedAt)
 	success := response.StatusCode == route.SLA.ExpectedStatusCode
-	return true, responseTimeMS, success, response.StatusCode, contentLength
+	return true, responseTimeMS, success, response.StatusCode, contentLength, bodyStr
 }
 
 func elapsedMilliseconds(startedAt time.Time) float64 {
