@@ -61,9 +61,10 @@ func BuildSnapshot(elapsed, durationSec int, routes []RouteSnapshotInput, histor
 			reqPerSec = float64(bucket.Requests)
 			failPerSec = float64(bucket.Failures)
 		}
-		p50, p95, p99 := 0.0, 0.0, 0.0
+		p50, p75, p95, p99 := 0.0, 0.0, 0.0, 0.0
 		if len(bucket.ResponseTimesMS) > 0 {
 			p50 = Percentile(bucket.ResponseTimesMS, 50)
+			p75 = Percentile(bucket.ResponseTimesMS, 75)
 			p95 = Percentile(bucket.ResponseTimesMS, 95)
 			p99 = Percentile(bucket.ResponseTimesMS, 99)
 		}
@@ -73,6 +74,7 @@ func BuildSnapshot(elapsed, durationSec int, routes []RouteSnapshotInput, histor
 			ReqPerSec:      reqPerSec,
 			FailuresPerSec: failPerSec,
 			P50:            p50,
+			P75:            p75,
 			P95:            p95,
 			P99:            p99,
 		})

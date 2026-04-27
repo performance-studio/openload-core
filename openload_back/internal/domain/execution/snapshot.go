@@ -23,6 +23,7 @@ type HistorySnapshotPoint struct {
 	ReqPerSec      float64 `json:"req_per_sec"`
 	FailuresPerSec float64 `json:"failures_per_sec"`
 	P50            float64 `json:"p50"`
+	P75            float64 `json:"p75"`
 	P95            float64 `json:"p95"`
 	P99            float64 `json:"p99"`
 }

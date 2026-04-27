@@ -138,6 +138,7 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 			ReqPerSec:      h.ReqPerSec,
 			FailuresPerSec: h.FailuresPerSec,
 			P50:            h.P50,
+			P75:            h.P75,
 			P95:            h.P95,
 			P99:            h.P99,
 		})

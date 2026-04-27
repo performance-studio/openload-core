@@ -26,7 +26,6 @@ from ..shared.utils.formatting import format_json
 class RunAnalyticsState(rx.State):
     _current_run_id: str = ""
     run_data: Run | None = None
-    history_data: list[HistoryData] = []
     request_stats: list[RequestStat] = []
     error_events: list[ErrorEvent] = []
     analytics_chart_data: list[dict] = []
@@ -128,10 +127,9 @@ class RunAnalyticsState(rx.State):
         self.scenario_role_filter = ""
 
         self.run_data = get_run(run_id)
-        self.history_data = get_history_data(run_id)
         self.request_stats = get_request_stats(run_id, self.scenario_role_filter)
         self.error_events = get_error_events(run_id)
-        self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+        self.analytics_chart_data = get_analytics_chart_data(get_history_data(run_id))
 
         self._loading = False
 
@@ -168,8 +166,7 @@ class RunAnalyticsState(rx.State):
 
                 if not skip_ui_update:
                     if raw:
-                        self.history_data = RunAnalyticsState._parse_history_raw(raw)
-                        self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+                        self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(raw))
 
                     # Update live counters; accurate aggregate stats (min/max/avg/median)
                     # come from the final DB reload below — don't compute them from the snapshot.
@@ -210,8 +207,7 @@ class RunAnalyticsState(rx.State):
 
                     async with self:
                         if final_raw:
-                            self.history_data = RunAnalyticsState._parse_history_raw(final_raw)
-                            self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+                            self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(final_raw))
 
                         if self.run_data is not None:
                             new_total = final_data.get("total_requests", self.run_data.total_requests)
@@ -256,7 +252,6 @@ class RunAnalyticsState(rx.State):
                         if run_data is not None:
                             self.run_data = run_data
                         if history_data:
-                            self.history_data = history_data
                             self.analytics_chart_data = chart_data
                         self.request_stats = request_stats or []
                         self.error_events = error_events or []
@@ -452,8 +447,7 @@ class RunAnalyticsState(rx.State):
 
             raw_history = data.get("history", [])
             if raw_history:
-                self.history_data = RunAnalyticsState._parse_history_raw(raw_history)
-                self.analytics_chart_data = get_analytics_chart_data(self.history_data)
+                self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(raw_history))
 
             if self.run_data is not None:
                 new_total = data.get("total_requests", self.run_data.total_requests)
@@ -621,7 +615,6 @@ class RunAnalyticsState(rx.State):
         self._poll_generation += 1
 
         self.run_data = None
-        self.history_data = []
         self.request_stats = []
         self.error_events = []
         self.selected_route = ""
