@@ -2,6 +2,7 @@ package websocket
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -86,7 +87,7 @@ func newRunAccumulator(routes []domexec.RouteDefinition, workers, rampUpSec, dur
 	return result
 }
 
-func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int) {
+func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, requestBody, actualURL string) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	ts := math.Floor(elapsed) + 1
 	maxTS := float64(a.durationSec)
@@ -108,12 +109,34 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
+		resolvedPath := route.Path
+		queryStr := ""
+		if actualURL != "" {
+			if parsed, err := url.Parse(actualURL); err == nil {
+				resolvedPath = parsed.Path
+				if qVals := parsed.Query(); len(qVals) > 0 {
+					flat := make(map[string]any, len(qVals))
+					for k, v := range qVals {
+						if len(v) == 1 {
+							flat[k] = v[0]
+						} else {
+							flat[k] = v
+						}
+					}
+					if b, err := json.Marshal(flat); err == nil {
+						queryStr = string(b)
+					}
+				}
+			}
+		}
 		a.errors = append(a.errors, domexec.ErrorEvent{
 			Timestamp:      ts,
 			Method:         route.Method,
-			Path:           route.Path,
+			Path:           resolvedPath,
 			StatusCode:     statusCode,
 			ResponseTimeMS: responseTimeMS,
+			RequestBody:    requestBody,
+			QueryParams:    queryStr,
 		})
 	}
 
@@ -345,9 +368,9 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 				}
 			}
 		}
-		acc.record(route, elapsed, true, resp.StatusCode, len(body), int(activeUsers.Load()))
+		acc.record(route, elapsed, true, resp.StatusCode, len(body), int(activeUsers.Load()), "", targetURL)
 	} else {
-		acc.record(route, elapsed, false, 0, 0, int(activeUsers.Load()))
+		acc.record(route, elapsed, false, 0, 0, int(activeUsers.Load()), "", targetURL)
 	}
 }
 
@@ -368,7 +391,7 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 	dialLatency := float64(time.Since(start).Milliseconds())
 
 	if err != nil {
-		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()))
+		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()), "", targetURL)
 		return
 	}
 	defer conn.Close()
@@ -380,7 +403,7 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 	sendLatency := float64(time.Since(start).Milliseconds())
 
 	if err != nil {
-		acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()))
+		acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()), msg, targetURL)
 		return
 	}
 
@@ -404,9 +427,9 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 				}
 			}
 		}
-		acc.record(route, recvLatency, true, 200, len(data), int(activeUsers.Load()))
+		acc.record(route, recvLatency, true, 200, len(data), int(activeUsers.Load()), msg, targetURL)
 	} else {
-		acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()))
+		acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL)
 	}
 }
 
@@ -431,7 +454,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 	}
 
 	// Send/receive on shared connection
-	r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, durationSec)
+	r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, durationSec, targetURL)
 }
 
 func (r *Runner) executeWebSocketRoute(ctx context.Context, route domexec.RouteDefinition,
@@ -453,18 +476,18 @@ func (r *Runner) executeWebSocketRoute(ctx context.Context, route domexec.RouteD
 	dialLatency := float64(time.Since(start).Milliseconds())
 
 	if err != nil {
-		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()))
+		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()), "", targetURL)
 		return
 	}
 	defer conn.Close()
-	acc.record(route, dialLatency, true, 200, 0, int(activeUsers.Load()))
+	acc.record(route, dialLatency, true, 200, 0, int(activeUsers.Load()), "", targetURL)
 
-	r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, durationSec)
+	r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, durationSec, targetURL)
 }
 
 func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32,
-	conn *websocket.Conn, durationSec int) {
+	conn *websocket.Conn, durationSec int, targetURL string) {
 
 	messageInterval := time.Duration(route.MessageIntervalMS) * time.Millisecond
 	readTimeout := time.Duration(route.ReadTimeoutMS) * time.Millisecond
@@ -488,7 +511,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 		sendLatency := float64(time.Since(sendStart).Milliseconds())
 
 		if err != nil {
-			acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()))
+			acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()), msg, targetURL)
 			return
 		}
 
@@ -500,19 +523,19 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()))
+				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL)
 				return
 			}
 			if strings.Contains(err.Error(), "i/o timeout") {
-				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()))
+				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL)
 			} else {
-				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()))
+				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL)
 				return
 			}
 		} else {
 			// Validate response and record result
 			valid := infraexec.ValidateResponse(route, data)
-			acc.record(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()))
+			acc.record(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()), msg, targetURL)
 
 			// Extract variables from response
 			for _, ext := range route.Extractors {

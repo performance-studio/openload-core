@@ -2,12 +2,13 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"regexp"
 	"sort"
-	"strings"
 	"time"
 
+	"github.com/PaesslerAG/jsonpath"
 	domexec "openload-backend/internal/domain/execution"
 )
 
@@ -48,7 +49,12 @@ func ValidateResponse(route domexec.RouteDefinition, body []byte) bool {
 				return false
 			}
 		case domexec.ValidatorTypeJSONPath:
-			if !strings.Contains(responseStr, v.Rule) {
+			var jsonData interface{}
+			if err := json.Unmarshal(body, &jsonData); err != nil {
+				return false
+			}
+			result, err := jsonpath.Get(v.Rule, jsonData)
+			if err != nil || result == nil {
 				return false
 			}
 		}

@@ -25,6 +25,19 @@ import (
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
+// routeRequestResult bundles the outcome of a single route execution.
+// Replaces the 8-value return tuple from executeRouteRequest.
+type routeRequestResult struct {
+	recorded       bool
+	responseTimeMS float64
+	success        bool
+	statusCode     int
+	contentLength  int
+	bodyStr        string
+	actualURL      string
+	actualHeaders  string
+}
+
 // Runner implements domain/execution.Runner for HTTP load tests.
 type Runner struct {
 	progressRegistry *infraexec.ProgressRegistry
@@ -121,6 +134,23 @@ func newRunAccumulator(
 	return result
 }
 
+// marshalRequestHeaders converts http.Header to a flat JSON string for error logging.
+// Only includes values set on the request (not auto-injected transport headers).
+func marshalRequestHeaders(h http.Header) string {
+	if len(h) == 0 {
+		return ""
+	}
+	flat := make(map[string]string, len(h))
+	for key := range h {
+		flat[key] = h.Get(key)
+	}
+	b, err := json.Marshal(flat)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 // marshalOrEmpty marshals data to JSON string or returns empty string on error.
 func marshalOrEmpty(data interface{}) string {
 	if data == nil {
@@ -133,6 +163,7 @@ func marshalOrEmpty(data interface{}) string {
 	return string(jsonBytes)
 }
 
+
 func (a *runAccumulator) record(
 	route domexec.RouteDefinition,
 	responseTimeMS float64,
@@ -140,7 +171,7 @@ func (a *runAccumulator) record(
 	statusCode int,
 	contentLength int,
 	activeUsers int,
-	requestBody string,
+	requestBody, actualURL, actualHeaders string,
 ) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	// Round up to nearest 1s bucket
@@ -164,7 +195,7 @@ func (a *runAccumulator) record(
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
-		appendError(a, ts, route, statusCode, responseTimeMS, requestBody)
+		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders)
 	}
 
 	tsInt := int(ts)
@@ -187,15 +218,37 @@ func (a *runAccumulator) record(
 // to prevent unbounded memory growth at very high error rates.
 const maxStoredErrors = 10_000
 
-func appendError(a *runAccumulator, ts float64, route domexec.RouteDefinition, statusCode int, responseTimeMS float64, requestBody string) {
+func appendError(a *runAccumulator, ts float64, route domexec.RouteDefinition, statusCode int, responseTimeMS float64, requestBody, actualURL, actualHeaders string) {
+	// Parse actual path and query params from the resolved URL (post-injection).
+	// Query params are serialized as JSON so the frontend can syntax-highlight them.
+	resolvedPath := route.Path
+	queryStr := ""
+	if actualURL != "" {
+		if parsed, err := url.Parse(actualURL); err == nil {
+			resolvedPath = parsed.Path
+			if qVals := parsed.Query(); len(qVals) > 0 {
+				flat := make(map[string]any, len(qVals))
+				for k, v := range qVals {
+					if len(v) == 1 {
+						flat[k] = v[0]
+					} else {
+						flat[k] = v
+					}
+				}
+				if b, err := json.Marshal(flat); err == nil {
+					queryStr = string(b)
+				}
+			}
+		}
+	}
 	a.errors = append(a.errors, domexec.ErrorEvent{
 		Timestamp:      ts,
 		Method:         route.Method,
-		Path:           route.Path,
+		Path:           resolvedPath,
 		StatusCode:     statusCode,
 		ResponseTimeMS: responseTimeMS,
-		RequestHeaders: marshalOrEmpty(route.Headers),
-		QueryParams:    marshalOrEmpty(route.QueryParams),
+		RequestHeaders: actualHeaders,
+		QueryParams:    queryStr,
 		RequestBody:    requestBody,
 	})
 	if len(a.errors) > maxStoredErrors {
@@ -211,7 +264,7 @@ func (a *runAccumulator) recordWithRole(
 	contentLength int,
 	activeUsers int,
 	role string,
-	requestBody string,
+	requestBody, actualURL, actualHeaders string,
 ) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	ts := math.Floor(elapsed) + 1
@@ -244,7 +297,7 @@ func (a *runAccumulator) recordWithRole(
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
-		appendError(a, ts, route, statusCode, responseTimeMS, requestBody)
+		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders)
 	}
 
 	tsInt := int(ts)
@@ -663,12 +716,12 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 						targetURL = plan.TargetURL
 					}
 					for _, preRoute := range scenario.Routes {
-						responseTimeMS, success := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, preRoute, vars)
-						if !success {
+						preMS, preOK, preURL, preHeaders, preCode := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, preRoute, vars)
+						if !preOK {
 							preSuccess = false
 						}
 						metricsLock.Lock()
-						accumulator.recordWithRole(preRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "pre", "")
+						accumulator.recordWithRole(preRoute, preMS, preOK, preCode, 0, int(activeUsers.Load()), "pre", "", preURL, preHeaders)
 						metricsLock.Unlock()
 					}
 				}
@@ -686,7 +739,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 					client = httpOneClient
 				}
 
-				recorded, responseTimeMS, success, statusCode, contentLength, bodyStr := executeRouteRequest(
+				res := executeRouteRequest(
 					ctx,
 					client,
 					plan.TargetURL,
@@ -694,7 +747,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 					vars,
 					iterationCount,
 				)
-				if !recorded {
+				if !res.recorded {
 					continue
 				}
 				iterationCount++
@@ -707,28 +760,30 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 						targetURL = plan.TargetURL
 					}
 					for _, postRoute := range scenario.Routes {
-						responseTimeMS, success := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, postRoute, vars)
-						if !success {
+						postMS, postOK, postURL, postHeaders, postCode := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, postRoute, vars)
+						if !postOK {
 							postSuccess = false
 						}
 						metricsLock.Lock()
-						accumulator.recordWithRole(postRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "post", "")
+						accumulator.recordWithRole(postRoute, postMS, postOK, postCode, 0, int(activeUsers.Load()), "post", "", postURL, postHeaders)
 						metricsLock.Unlock()
 					}
 				}
 
 				// Mark request as failed if any pre/post route failed, or if main route failed
-				finalSuccess := success && preSuccess && postSuccess
+				finalSuccess := res.success && preSuccess && postSuccess
 
 				// Record metrics for all phases (warmup and main test)
 				accumulator.record(
 					route,
-					responseTimeMS,
+					res.responseTimeMS,
 					finalSuccess,
-					statusCode,
-					contentLength,
+					res.statusCode,
+					res.contentLength,
 					int(activeUsers.Load()),
-					bodyStr,
+					res.bodyStr,
+					res.actualURL,
+					res.actualHeaders,
 				)
 			}
 		}(workerIndex)
@@ -742,7 +797,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 // It applies injections from vars, then runs extractors against the response, mutating vars.
 // Returns true if the route succeeded, false otherwise.
 func executeSetupRoute(ctx context.Context, defaultClient, httpOneClient *http.Client, targetURL string, route domexec.RouteDefinition, vars map[string]string) bool {
-	_, success := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, route, vars)
+	_, success, _, _, _ := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, route, vars)
 	return success
 }
 
@@ -752,18 +807,18 @@ func executeSetupRouteWithMetrics(
 	targetURL string,
 	route domexec.RouteDefinition,
 	vars map[string]string,
-) (float64, bool) {
+) (responseTimeMS float64, success bool, actualURL, actualHeaders string, statusCode int) {
 	start := time.Now()
 	route = domexec.ApplyInjections(route, vars)
 
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {
-		return 0, false
+		return 0, false, "", "", 0
 	}
 
 	bodyBytes, err := buildRequestBody(route)
 	if err != nil {
-		return 0, false
+		return 0, false, "", "", 0
 	}
 
 	// Decouple from parent deadline to prevent context deadline collision.
@@ -774,7 +829,7 @@ func executeSetupRouteWithMetrics(
 
 	req, err := http.NewRequestWithContext(reqCtx, route.Method, requestURL, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return 0, false
+		return 0, false, "", "", 0
 	}
 
 	for key, value := range route.Headers {
@@ -784,6 +839,8 @@ func executeSetupRouteWithMetrics(
 		req.Header.Set("Content-Type", "application/json")
 	}
 
+	hdrs := marshalRequestHeaders(req.Header)
+
 	client := defaultClient
 	if route.HTTPVersion != nil && *route.HTTPVersion == "1.1" {
 		client = httpOneClient
@@ -791,11 +848,12 @@ func executeSetupRouteWithMetrics(
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, false
+		return 0, false, requestURL, hdrs, 0
 	}
 	defer resp.Body.Close()
 
-	success := resp.StatusCode == route.SLA.ExpectedStatusCode
+	ok := resp.StatusCode == route.SLA.ExpectedStatusCode
+	code := resp.StatusCode
 
 	if len(route.Extractors) > 0 {
 		body, _ := io.ReadAll(resp.Body)
@@ -805,8 +863,8 @@ func executeSetupRouteWithMetrics(
 		io.Copy(io.Discard, resp.Body)
 	}
 
-	elapsed := time.Since(start).Seconds() * 1000 // Convert to milliseconds
-	return elapsed, success
+	elapsed := time.Since(start).Seconds() * 1000
+	return elapsed, ok, requestURL, hdrs, code
 }
 
 // extractVars runs all route extractors against the response, writing non-empty results into vars.
@@ -830,18 +888,18 @@ func executeRouteRequest(
 	route domexec.RouteDefinition,
 	vars map[string]string,
 	iterationCount int,
-) (bool, float64, bool, int, int, string) {
+) routeRequestResult {
 	route = domexec.ApplyInjections(route, vars)
 	route = applyBodyParams(route, iterationCount)
 
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {
-		return true, 0, false, 0, 0, ""
+		return routeRequestResult{recorded: true}
 	}
 
 	bodyBytes, err := buildRequestBody(route)
 	if err != nil {
-		return true, 0, false, 0, 0, ""
+		return routeRequestResult{recorded: true}
 	}
 
 	// Capture the rendered body string for error logging
@@ -860,7 +918,7 @@ func executeRouteRequest(
 		bytes.NewReader(bodyBytes),
 	)
 	if err != nil {
-		return true, 0, false, 0, 0, ""
+		return routeRequestResult{recorded: true}
 	}
 
 	for key, value := range route.Headers {
@@ -870,13 +928,16 @@ func executeRouteRequest(
 		req.Header.Set("Content-Type", "application/json")
 	}
 
+	// Capture actual request data after all headers are set (post-injection + auto-added).
+	actualHeaders := marshalRequestHeaders(req.Header)
+
 	startedAt := time.Now()
 	response, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return false, 0, false, 0, 0, ""
+			return routeRequestResult{}
 		}
-		return true, elapsedMilliseconds(startedAt), false, 0, 0, ""
+		return routeRequestResult{recorded: true, responseTimeMS: elapsedMilliseconds(startedAt), bodyStr: bodyStr, actualURL: requestURL, actualHeaders: actualHeaders}
 	}
 	defer response.Body.Close()
 
@@ -893,7 +954,16 @@ func executeRouteRequest(
 		responseTimeMS := elapsedMilliseconds(startedAt)
 		statusOK := response.StatusCode == route.SLA.ExpectedStatusCode
 		validatorOK := infraexec.ValidateResponse(route, body)
-		return true, responseTimeMS, statusOK && validatorOK, response.StatusCode, contentLength, bodyStr
+		return routeRequestResult{
+			recorded:       true,
+			responseTimeMS: responseTimeMS,
+			success:        statusOK && validatorOK,
+			statusCode:     response.StatusCode,
+			contentLength:  contentLength,
+			bodyStr:        bodyStr,
+			actualURL:      requestURL,
+			actualHeaders:  actualHeaders,
+		}
 	}
 
 	// Always drain body so the transport can reuse the TCP connection (keep-alive).
@@ -904,8 +974,16 @@ func executeRouteRequest(
 	}
 
 	responseTimeMS := elapsedMilliseconds(startedAt)
-	success := response.StatusCode == route.SLA.ExpectedStatusCode
-	return true, responseTimeMS, success, response.StatusCode, contentLength, bodyStr
+	return routeRequestResult{
+		recorded:       true,
+		responseTimeMS: responseTimeMS,
+		success:        response.StatusCode == route.SLA.ExpectedStatusCode,
+		statusCode:     response.StatusCode,
+		contentLength:  contentLength,
+		bodyStr:        bodyStr,
+		actualURL:      requestURL,
+		actualHeaders:  actualHeaders,
+	}
 }
 
 func elapsedMilliseconds(startedAt time.Time) float64 {
