@@ -24,6 +24,9 @@ INJECTION_INTO_HEADER = "header"
 INJECTION_INTO_BODY = "body"
 INJECTION_INTO_OPTIONS = [INJECTION_INTO_PATH, INJECTION_INTO_QUERY, INJECTION_INTO_HEADER, INJECTION_INTO_BODY]
 
+# Validator types
+VALIDATOR_TYPE_OPTIONS = ["exact", "regex", "jsonpath"]
+
 
 def route_change(index: int, field: str):
     return lambda value: LoadTestState.update_active_http_route(index, field, value)  # type: ignore[reportCallIssue]
@@ -94,6 +97,32 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
             width="100%",
             align="center",
             spacing="2",
+        )
+
+    def validator_row(v: Any, idx: int) -> rx.Component:
+        return rx.hstack(
+            rx.select(
+                VALIDATOR_TYPE_OPTIONS,
+                value=v.type,
+                on_change=lambda val: LoadTestState.update_active_http_validator(route_index, idx, "type", val),  # type: ignore[reportCallIssue]
+                width="110px",
+            ),
+            rx.input(
+                value=v.rule,
+                placeholder="exact string, /regex/, or $.field",
+                on_change=lambda val: LoadTestState.update_active_http_validator(route_index, idx, "rule", val),  # type: ignore[reportCallIssue]
+                flex="1",
+            ),
+            rx.icon_button(
+                rx.icon("trash-2", size=14),
+                size="2",
+                variant="ghost",
+                color_scheme="red",
+                on_click=LoadTestState.remove_active_http_validator(route_index, idx),  # type: ignore[reportCallIssue]
+            ),
+            spacing="2",
+            width="100%",
+            align="center",
         )
 
     return rx.vstack(
@@ -204,6 +233,59 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 padding="0.5rem",
             ),
         ),
+        # ── Validate Response ──────────────────────────────────────────────────
+        rx.hstack(
+            rx.vstack(
+                rx.hstack(
+                    rx.icon("shield-check", size=14, color=rx.color("green", 10)),
+                    rx.text("Validate Response", size="3", weight="bold"),
+                    align="center",
+                    spacing="1",
+                ),
+                rx.text(
+                    "Assert that the response body matches a rule. Requests failing "
+                    "validation are counted as failures regardless of status code.",
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                spacing="1",
+                align="start",
+            ),
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=14),
+                "Add Validator",
+                size="2",
+                variant="soft",
+                color_scheme="green",
+                on_click=LoadTestState.add_active_http_validator(route_index),  # type: ignore[reportCallIssue]
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            route.validators.length() > 0,
+            rx.vstack(
+                rx.hstack(
+                    rx.text("Type", size="2", color=rx.color("gray", 10), width="110px"),
+                    rx.text("Rule", size="2", color=rx.color("gray", 10), flex="1"),
+                    rx.box(width="32px"),
+                    width="100%",
+                    spacing="2",
+                ),
+                rx.foreach(route.validators, validator_row),
+                spacing="2",
+                width="100%",
+            ),
+            rx.box(
+                rx.text(
+                    "No validators. Add one to assert response body content.",
+                    size="2",
+                    color=rx.color("gray", 10),
+                ),
+                padding="0.5rem",
+            ),
+        ),
         spacing="3",
         width="100%",
         padding_top="0.5rem",
@@ -307,7 +389,17 @@ def route_row(route: Any, index: int) -> rx.Component:
                         on_change=route_change(index, "p99_latency_ms"),
                     ),
                 ),
-                columns="2",
+                top_field(
+                    "Request Timeout (ms)",
+                    "Max time to wait for response. 0 = 10s default.",
+                    rx.input(
+                        value=route.timeout_ms,
+                        type="number",
+                        min="0",
+                        on_change=route_change(index, "timeout_ms"),
+                    ),
+                ),
+                columns="3",
                 spacing="4",
                 width="100%",
             ),
@@ -606,8 +698,9 @@ def paste_payload_dialog() -> rx.Component:
                 ),
                 rx.hstack(
                     rx.dialog.close(
-                        rx.button("Cancel", variant="soft", color_scheme="gray",
-                                  on_click=LoadTestState.close_paste_dialog),
+                        rx.button(
+                            "Cancel", variant="soft", color_scheme="gray", on_click=LoadTestState.close_paste_dialog
+                        ),
                     ),
                     rx.button("Import", on_click=LoadTestState.import_from_paste),
                     spacing="3",

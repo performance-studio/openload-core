@@ -7,7 +7,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -355,7 +354,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
 	targetURL := wsURL(baseURL, route.Path)
-	dialTimeout := infraexec.CalculateRequestTimeout(ctx)
+	dialTimeout := infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS)
 	dialCtx := context.WithoutCancel(ctx)
 	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
 	defer cancel()
@@ -440,7 +439,7 @@ func (r *Runner) executeWebSocketRoute(ctx context.Context, route domexec.RouteD
 
 	// Persistent WebSocket connection for test duration (independent connection, not pooled)
 	targetURL := wsURL(baseURL, route.Path)
-	dialTimeout := infraexec.CalculateRequestTimeout(ctx)
+	dialTimeout := infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS)
 	dialCtx := context.WithoutCancel(ctx)
 	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
 	defer cancel()
@@ -512,7 +511,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 			}
 		} else {
 			// Validate response and record result
-			valid := r.validateResponse(route, data)
+			valid := infraexec.ValidateResponse(route, data)
 			acc.record(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()))
 
 			// Extract variables from response
@@ -563,7 +562,7 @@ func wsURL(baseURL, path string) string {
 }
 
 func dialWebSocket(ctx context.Context, targetURL string) (*websocket.Conn, error) {
-	dialTimeout := infraexec.CalculateRequestTimeout(ctx)
+	dialTimeout := infraexec.CalculateRequestTimeout(ctx, 0)
 	dialCtx := context.WithoutCancel(ctx)
 	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
 	defer cancel()
@@ -613,36 +612,6 @@ func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPe
 	}
 }
 
-func (r *Runner) validateResponse(route domexec.RouteDefinition, data []byte) bool {
-	if len(route.Validators) == 0 {
-		return true // No validators = always pass
-	}
-
-	responseStr := string(data)
-	for _, validator := range route.Validators {
-		switch validator.Type {
-		case domexec.ValidatorTypeExact:
-			if responseStr != validator.Rule {
-				return false
-			}
-		case domexec.ValidatorTypeRegex:
-			if re, err := regexp.Compile(validator.Rule); err == nil {
-				if !re.MatchString(responseStr) {
-					return false
-				}
-			} else {
-				return false
-			}
-		case domexec.ValidatorTypeJSONPath:
-			// JSONPath validation would require json parsing
-			// For now, try simple substring match as fallback
-			if !strings.Contains(responseStr, validator.Rule) {
-				return false
-			}
-		}
-	}
-	return true
-}
 
 func extractMessageText(payload interface{}) string {
 	if payload == nil {

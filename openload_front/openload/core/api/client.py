@@ -115,17 +115,17 @@ class AnalyticsAPIClient:
             return []
 
     @classmethod
-    def get_error_events(cls, run_id: str) -> list[dict]:
-        """Get error events for a specific run. Returns empty list on error."""
+    def get_error_events(cls, run_id: str, offset: int = 0, limit: int = 100) -> dict:
+        """Get paginated error events for a specific run. Returns {events, total, offset, limit} or empty on error."""
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
-            url = f"{base_url}/api/v1/runs/{run_id}/error-events"
+            url = f"{base_url}/api/v1/runs/{run_id}/error-events?offset={offset}&limit={limit}"
             response = client.get(url)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
-            return []
+            return {"events": [], "total": 0, "offset": offset, "limit": limit}
 
     @classmethod
     def get_run_progress(cls, run_id: str) -> dict | None:

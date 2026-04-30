@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	domanalytics "openload-backend/internal/domain/analytics"
@@ -17,12 +18,52 @@ import (
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
+// errorPageCache is a TTL cache for paginated error-event query results.
+// Keyed by "runID:offset:limit"; entries expire after cacheTTL.
+// Expired entries are evicted lazily on the next access for the same key.
+type errorPageCache struct {
+	mu      sync.Mutex
+	entries map[string]*errorPageEntry
+}
+
+type errorPageEntry struct {
+	result    map[string]interface{}
+	expiresAt time.Time
+}
+
+const errorPageCacheTTL = 30 * time.Second
+
+func newErrorPageCache() *errorPageCache {
+	return &errorPageCache{entries: make(map[string]*errorPageEntry)}
+}
+
+func (c *errorPageCache) get(key string) (map[string]interface{}, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(e.expiresAt) {
+		delete(c.entries, key)
+		return nil, false
+	}
+	return e.result, true
+}
+
+func (c *errorPageCache) set(key string, result map[string]interface{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries[key] = &errorPageEntry{result: result, expiresAt: time.Now().Add(errorPageCacheTTL)}
+}
+
 type Usecase struct {
 	repo             domanalytics.Repository
 	tsRepo           domanalytics.TimeSeriesRepository
 	runners          *infraexec.Registry
 	contextManager   *infraexec.RunContextManager
 	progressRegistry *infraexec.ProgressRegistry
+	errorPageCache   *errorPageCache
 }
 
 func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager, progressRegistry *infraexec.ProgressRegistry) *Usecase {
@@ -32,6 +73,7 @@ func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository,
 		runners:          runners,
 		contextManager:   contextManager,
 		progressRegistry: progressRegistry,
+		errorPageCache:   newErrorPageCache(),
 	}
 }
 
@@ -89,8 +131,9 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 			DurationSec:   snapshot.DurationSec,
 			TotalRequests: snapshot.TotalRequests,
 			TotalFailures: snapshot.TotalFailures,
-			History:       snapshot.History,
+			History:       downsampleHistory(snapshot.History, 300),
 			Routes:        snapshot.Routes,
+			ErrorEvents:   snapshot.RecentErrors,
 		}, nil
 	}
 
@@ -173,9 +216,23 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 		DurationSec:   run.DurationSeconds,
 		TotalRequests: run.TotalRequests,
 		TotalFailures: run.Failures,
-		History:       historySnapshots,
+		History:       downsampleHistory(historySnapshots, 300),
 		Routes:        routeSnapshots,
 	}, nil
+}
+
+// downsampleHistory reduces the history slice to at most maxPoints evenly-spaced points.
+// When the slice is already within the limit it is returned unchanged (no copy).
+func downsampleHistory(history []domexec.HistorySnapshotPoint, maxPoints int) []domexec.HistorySnapshotPoint {
+	if len(history) <= maxPoints {
+		return history
+	}
+	out := make([]domexec.HistorySnapshotPoint, maxPoints)
+	stride := float64(len(history)-1) / float64(maxPoints-1)
+	for i := 0; i < maxPoints; i++ {
+		out[i] = history[int(math.Round(float64(i)*stride))]
+	}
+	return out
 }
 
 func (u *Usecase) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
@@ -346,6 +403,32 @@ func (u *Usecase) GetRunsBatch(runIDs []string) map[string]*RunWithStats {
 
 func (u *Usecase) GetRunErrorEvents(runID string) ([]domanalytics.ErrorEvent, error) {
 	return u.tsRepo.GetRunErrorEvents(runID)
+}
+
+func (u *Usecase) GetRunErrorEventsPaginated(runID string, offset, limit int) (map[string]interface{}, error) {
+	cacheKey := fmt.Sprintf("%s:%d:%d", runID, offset, limit)
+	if cached, ok := u.errorPageCache.get(cacheKey); ok {
+		return cached, nil
+	}
+
+	events, err := u.tsRepo.GetRunErrorEventsPaginated(runID, offset, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	total, err := u.tsRepo.GetRunErrorEventsCount(runID)
+	if err != nil {
+		total = 0
+	}
+
+	result := map[string]interface{}{
+		"events": events,
+		"total":  total,
+		"offset": offset,
+		"limit":  limit,
+	}
+	u.errorPageCache.set(cacheKey, result)
+	return result, nil
 }
 
 func (u *Usecase) DeleteRun(runID string) error {
@@ -620,6 +703,7 @@ func buildRouteDefinition(r RouteDefinitionRequest) (domexec.RouteDefinition, er
 		Encoding:          r.Encoding,
 		MessageIntervalMS: r.MessageIntervalMS,
 		ReadTimeoutMS:     r.ReadTimeoutMS,
+		TimeoutMS:         r.TimeoutMS,
 		SLA: domexec.RouteSLA{
 			ExpectedStatusCode: r.SuccessCriteria.ExpectedStatusCode,
 			P99LatencyMS:       r.SuccessCriteria.P99LatencyMS,
@@ -681,6 +765,7 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) (domexec.Plan, error)
 		Scenarios:                  scenarios,
 		WarmupDurationSec:          req.LoadShape.WarmupDurationSec,
 		WarmupRPS:                  req.LoadShape.WarmupRPS,
+		WarmupWorkers:              req.LoadShape.WarmupWorkers,
 		WebSocketFailurePercentage: wsFailureThreshold,
 	}, nil
 }

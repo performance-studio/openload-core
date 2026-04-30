@@ -107,8 +107,10 @@ class HTTPRouteConfig(BaseModel):
     weight: str = "100"
     expected_status_code: str = "200"
     p99_latency_ms: str = "199"
+    timeout_ms: str = "0"
     extractors: list[ExtractorConfig] = Field(default_factory=list)
     injections: list[InjectionConfig] = Field(default_factory=list)
+    validators: list[ValidatorConfig] = Field(default_factory=list)
 
 
 class WebSocketRouteConfig(BaseModel):
@@ -129,6 +131,7 @@ class GRPCRouteConfig(BaseModel):
     headers: list[KeyValueItem] = Field(default_factory=list)
     weight: str = "100"
     p99_latency_ms: str = "500"
+    timeout_ms: str = "0"
     extractors: list[ExtractorConfig] = Field(default_factory=list)
     injections: list[InjectionConfig] = Field(default_factory=list)
 
@@ -382,6 +385,22 @@ class LoadTestState(rx.State):
     def update_body_field(self, route_index: int, field_index: int, field_name: str, value: str) -> None:
         routes = deepcopy(self.http_routes)
         setattr(routes[route_index].body_payload.fields[field_index], field_name, value)
+        self.http_routes = routes
+
+    def add_http_validator(self, route_index: int) -> None:
+        routes = deepcopy(self.http_routes)
+        routes[route_index].validators.append(ValidatorConfig())
+        self.http_routes = routes
+
+    def remove_http_validator(self, route_index: int, idx: int) -> None:
+        routes = deepcopy(self.http_routes)
+        if 0 <= idx < len(routes[route_index].validators):
+            routes[route_index].validators.pop(idx)
+        self.http_routes = routes
+
+    def update_http_validator(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = deepcopy(self.http_routes)
+        setattr(routes[route_index].validators[idx], field, value)
         self.http_routes = routes
 
     # ── WebSocket route management ─────────────────────────────────────────────
@@ -989,6 +1008,24 @@ class LoadTestState(rx.State):
         setattr(routes[route_index].injections[idx], field, value)
         self._set_active_routes(routes)
 
+    # ── Active-scenario HTTP validators ───────────────────────────────────────
+
+    def add_active_http_validator(self, route_index: int) -> None:
+        routes = self._get_active_routes()
+        routes[route_index].validators.append(ValidatorConfig())
+        self._set_active_routes(routes)
+
+    def remove_active_http_validator(self, route_index: int, idx: int) -> None:
+        routes = self._get_active_routes()
+        if 0 <= idx < len(routes[route_index].validators):
+            routes[route_index].validators.pop(idx)
+        self._set_active_routes(routes)
+
+    def update_active_http_validator(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = self._get_active_routes()
+        setattr(routes[route_index].validators[idx], field, value)
+        self._set_active_routes(routes)
+
     # ── Active-scenario body params ────────────────────────────────────────────
 
     def add_active_body_param(self, route_index: int) -> None:
@@ -1345,6 +1382,7 @@ class LoadTestState(rx.State):
                 "path_params": self._items_to_dict(route.path_params),
                 "body_payload": self._build_body_payload_for_request(route.body_payload, route.body_params),
                 "weight": int(route.weight or "0"),
+                "timeout_ms": int(route.timeout_ms or "0"),
                 "success_criteria": {
                     "expected_status_code": int(route.expected_status_code or "0"),
                     "p99_latency_ms": int(route.p99_latency_ms or "0"),
@@ -1365,6 +1403,8 @@ class LoadTestState(rx.State):
                 rd["injections"] = [
                     {"into": inj.into, "key": inj.key, "var_name": inj.var_name} for inj in route.injections
                 ]
+            if route.validators:
+                rd["validators"] = [{"type": v.type, "rule": v.rule} for v in route.validators if v.rule]
             result.append(rd)
         return result
 
@@ -1536,6 +1576,7 @@ class LoadTestState(rx.State):
                 "headers": self._items_to_dict(route.headers),
                 "body_payload": body,
                 "weight": int(route.weight or "100"),
+                "timeout_ms": int(route.timeout_ms or "0"),
                 "success_criteria": {
                     "expected_status_code": 200,
                     "p99_latency_ms": int(route.p99_latency_ms or "500"),
@@ -1866,6 +1907,7 @@ class LoadTestState(rx.State):
             weight=str(route_config.get("weight", "100")),
             expected_status_code=str(route_config.get("success_criteria", {}).get("expected_status_code", "200")),
             p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "199")),
+            timeout_ms=str(route_config.get("timeout_ms", "0")),
         )
 
         def _load_kv_dict(items_dict: dict, target_list: list) -> None:
@@ -1930,6 +1972,15 @@ class LoadTestState(rx.State):
                 )
             )
 
+        # Load validators
+        for val_config in route_config.get("validators", []):
+            route.validators.append(
+                ValidatorConfig(
+                    type=val_config.get("type", "exact"),
+                    rule=val_config.get("rule", ""),
+                )
+            )
+
         return route
 
     def _apply_config_dict(self, config: dict) -> None:
@@ -1971,15 +2022,17 @@ class LoadTestState(rx.State):
                 loaded_scenarios = []
                 for sc in scenarios_data:
                     scenario_routes = [self._load_route_config(r) for r in sc.get("routes", [])]
-                    loaded_scenarios.append(ScenarioConfig(
-                        scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
-                        label=sc.get("label", ""),
-                        role=sc.get("role", "pre"),
-                        order=sc.get("order", 0),
-                        target_url=sc.get("target_url", ""),
-                        test_name="",
-                        http_routes=scenario_routes,
-                    ))
+                    loaded_scenarios.append(
+                        ScenarioConfig(
+                            scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                            label=sc.get("label", ""),
+                            role=sc.get("role", "pre"),
+                            order=sc.get("order", 0),
+                            target_url=sc.get("target_url", ""),
+                            test_name="",
+                            http_routes=scenario_routes,
+                        )
+                    )
                 self.scenarios = loaded_scenarios
         elif self.active_tab == "websocket":
             routes = config.get("routes", [])
@@ -1995,9 +2048,15 @@ class LoadTestState(rx.State):
             run_data = AnalyticsAPIClient.get_run(run_id)
             if not run_data:
                 return
-            config_json = run_data.get("config_json") if isinstance(run_data, dict) else getattr(run_data, "config_json", None)
-            project_iid = run_data.get("project_iid") if isinstance(run_data, dict) else getattr(run_data, "project_iid", None)
-            service_iid = run_data.get("service_iid") if isinstance(run_data, dict) else getattr(run_data, "service_iid", None)
+            config_json = (
+                run_data.get("config_json") if isinstance(run_data, dict) else getattr(run_data, "config_json", None)
+            )
+            project_iid = (
+                run_data.get("project_iid") if isinstance(run_data, dict) else getattr(run_data, "project_iid", None)
+            )
+            service_iid = (
+                run_data.get("service_iid") if isinstance(run_data, dict) else getattr(run_data, "service_iid", None)
+            )
             if not config_json:
                 return
             config = json.loads(config_json)
@@ -2104,8 +2163,8 @@ class LoadTestState(rx.State):
                     import json
 
                     return json.loads(body_config.text_body)
-                except (json.JSONDecodeError, ValueError) as e:
-                    logging.warning(f"Failed to parse JSON body: {e}")
+                except (json.JSONDecodeError, ValueError):
+                    # Silent failure for incomplete JSON (user still typing) — return empty dict
                     return {}
             # For text/raw, return as-is wrapped (backend will handle)
             return {"content_type": body_config.content_type, "text_body": body_config.text_body}

@@ -14,6 +14,7 @@ type RunSnapshot struct {
 	TotalFailures int
 	History       []HistorySnapshotPoint
 	Routes        []RouteSnapshotStat
+	RecentErrors  []ErrorEvent // Last N error events, for live progress display
 }
 
 // HistorySnapshotPoint represents metrics for a 1-second bucket.

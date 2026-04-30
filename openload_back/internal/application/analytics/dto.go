@@ -26,6 +26,7 @@ type LoadShapeRequest struct {
 	DurationSeconds    int `json:"duration_seconds"`
 	WarmupDurationSec  int `json:"warmup_duration_seconds,omitempty"`
 	WarmupRPS          int `json:"warmup_rps,omitempty"`
+	WarmupWorkers      int `json:"warmup_workers,omitempty"`
 }
 
 type RouteDefinitionRequest struct {
@@ -43,6 +44,7 @@ type RouteDefinitionRequest struct {
 	Encoding          string                      `json:"encoding,omitempty"`
 	MessageIntervalMS int                         `json:"message_interval_ms,omitempty"`
 	ReadTimeoutMS     int                         `json:"read_timeout_ms,omitempty"`
+	TimeoutMS         int                         `json:"timeout_ms,omitempty"`
 	SuccessCriteria   RouteSuccessCriteriaRequest `json:"success_criteria"`
 	Extractors        []ExtractorRequest          `json:"extractors,omitempty"`
 	Injections        []InjectionRequest          `json:"injections,omitempty"`
@@ -86,12 +88,13 @@ type ScenarioRequest struct {
 
 // RunProgressResponse is the response DTO for the live progress endpoint.
 type RunProgressResponse struct {
-	RunID         string                           `json:"run_id"`
-	Status        string                           `json:"status"`
-	ElapsedSec    int                              `json:"elapsed_sec"`
-	DurationSec   int                              `json:"duration_sec"`
-	TotalRequests int                              `json:"total_requests"`
-	TotalFailures int                              `json:"total_failures"`
-	History       []domexec.HistorySnapshotPoint   `json:"history"`
-	Routes        []domexec.RouteSnapshotStat      `json:"routes"`
+	RunID         string                         `json:"run_id"`
+	Status        string                         `json:"status"`
+	ElapsedSec    int                            `json:"elapsed_sec"`
+	DurationSec   int                            `json:"duration_sec"`
+	TotalRequests int                            `json:"total_requests"`
+	TotalFailures int                            `json:"total_failures"`
+	History       []domexec.HistorySnapshotPoint `json:"history"`
+	Routes        []domexec.RouteSnapshotStat    `json:"routes"`
+	ErrorEvents   []domexec.ErrorEvent           `json:"error_events,omitempty"`
 }

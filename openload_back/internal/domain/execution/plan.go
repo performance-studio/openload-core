@@ -55,6 +55,7 @@ type Plan struct {
 	Scenarios                   []Scenario // pre/post scenarios; main routes live in Routes
 	WarmupDurationSec           int        // Duration of warmup phase in seconds (0 = no warmup)
 	WarmupRPS                   int        // Requests per second during warmup (0 = auto: min 2 or 10% of LoadValue)
+	WarmupWorkers               int        // Workers (concurrency) during warmup (0 = auto: min 2 or 10% of LoadValue)
 	WebSocketFailurePercentage  int        // WebSocket: failure threshold (default 5); test fails if failures > threshold
 }
 
@@ -77,6 +78,7 @@ type RouteDefinition struct {
 	Validators        []Validator // WebSocket/HTTP: validate response matches criteria
 	MessageIntervalMS int         // WebSocket: delay between message iterations (ms); 0 = no delay
 	ReadTimeoutMS     int         // WebSocket: timeout waiting for server response (ms); 0 = 5000
+	TimeoutMS         int         // HTTP/gRPC: request timeout in milliseconds; 0 = use default (10s)
 }
 
 type BodyParam struct {

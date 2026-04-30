@@ -1,5 +1,6 @@
 import reflex as rx
 
+from ...core.entities import ErrorEvent
 from ...shared.components.badges import protocol_badge
 from ...shared.components.charts import (
     analytics_chart,
@@ -340,27 +341,70 @@ def _error_detail_section(title: str, content: str) -> rx.Component:
     )
 
 
+def _error_item(evt: ErrorEvent) -> rx.Component:
+    """One collapsible row per individual error event sample.
+
+    Uses native <details>/<summary> so each row manages its own open/closed state
+    independently — no shared Radix accordion state that causes all rows to toggle together.
+    """
+    return rx.el.details(
+        rx.el.summary(
+            rx.hstack(
+                rx.text(evt.timestamp.to_string() + "s", size="2", width="60px", color=rx.color("gray", 11)),
+                rx.text(evt.route_method, size="2", width="60px"),
+                rx.text(
+                    evt.route_path,
+                    size="2",
+                    flex="1",
+                    max_width="200px",
+                    overflow="hidden",
+                    text_overflow="ellipsis",
+                    white_space="nowrap",
+                    title=evt.route_path,
+                ),
+                rx.badge(evt.status_code.to_string(), width="60px", color_scheme="red"),
+                rx.text(
+                    evt.response_time_ms.to_string() + "ms",
+                    size="2",
+                    color=rx.color("gray", 11),
+                    width="80px",
+                ),
+                spacing="2",
+                width="100%",
+                align="center",
+            ),
+            cursor="pointer",
+            padding="0.4rem 0.5rem",
+            list_style="none",
+        ),
+        rx.vstack(
+            rx.divider(),
+            _error_detail_section("Request Headers", evt.request_headers),
+            _error_detail_section("Query Parameters", evt.query_params),
+            _error_detail_section("Request Body", evt.request_body),
+            spacing="2",
+            width="100%",
+            padding="0.5rem",
+        ),
+        width="100%",
+        border_bottom="1px solid",
+        border_color=rx.color("gray", 4),
+    )
+
+
 def failure_logs_section() -> rx.Component:
     """Failure logs with aggregated error details."""
     return rx.cond(
         RunAnalyticsState.has_errors,
         rx.vstack(
             rx.heading("Failure Logs", size="5"),
+            # Error summary
             rx.vstack(
-                rx.text(
-                    "Error Summary",
-                    size="3",
-                    weight="bold",
-                    color=rx.color("gray", 11),
-                ),
+                rx.text("Error Summary", size="3", weight="bold", color=rx.color("gray", 11)),
                 rx.foreach(
                     RunAnalyticsState.error_status_items,
                     lambda item: rx.hstack(
-                        rx.text(
-                            f"HTTP {item[0]}: ",
-                            size="2",
-                            weight="bold",
-                        ),
+                        rx.text(f"HTTP {item[0]}: ", size="2", weight="bold"),
                         rx.text(f"{item[1]} failures", size="2"),
                         spacing="2",
                     ),
@@ -371,21 +415,16 @@ def failure_logs_section() -> rx.Component:
                 border_radius="0.5rem",
                 spacing="2",
             ),
+            # Failed Requests Log
             rx.vstack(
-                rx.text(
-                    "Failed Requests Log",
-                    size="3",
-                    weight="bold",
-                ),
-                # Header row with consistent column widths; variable-width columns clamped to 200px
-                # with ellipsis truncation. Hover over truncated text to see full value in tooltip.
+                rx.text("Failed Requests Log", size="3", weight="bold"),
+                # Column header (outside scroll area so it stays visible)
                 rx.hstack(
                     rx.text("Time", size="1", weight="bold", color=rx.color("gray", 10), width="60px"),
-                    rx.text("#", size="1", weight="bold", color=rx.color("gray", 10), width="40px"),
                     rx.text("Method", size="1", weight="bold", color=rx.color("gray", 10), width="60px"),
                     rx.text("Path", size="1", weight="bold", color=rx.color("gray", 10), flex="1", max_width="200px"),
                     rx.text("Status", size="1", weight="bold", color=rx.color("gray", 10), width="60px"),
-                    rx.text("Avg (ms)", size="1", weight="bold", color=rx.color("gray", 10), width="80px"),
+                    rx.text("ms", size="1", weight="bold", color=rx.color("gray", 10), width="80px"),
                     spacing="2",
                     width="100%",
                     align="center",
@@ -393,79 +432,57 @@ def failure_logs_section() -> rx.Component:
                     background=rx.color("gray", 2),
                     border_radius="0.25rem",
                 ),
-                rx.foreach(
-                    RunAnalyticsState.aggregated_errors,
-                    lambda err: rx.accordion.root(
-                        rx.accordion.item(
-                            header=rx.hstack(
-                                rx.text(
-                                    f"{err.timestamp}s",
-                                    size="2",
-                                    width="60px",
-                                ),
-                                rx.text(
-                                    f"{err.count}",
-                                    size="2",
-                                    weight="bold",
-                                    width="40px",
-                                ),
-                                rx.text(
-                                    f"{err.method}",
-                                    size="2",
-                                    width="60px",
-                                ),
-                                rx.text(
-                                    f"{err.path}",
-                                    size="2",
-                                    flex="1",
-                                    max_width="200px",
-                                    overflow="hidden",
-                                    text_overflow="ellipsis",
-                                    white_space="nowrap",
-                                    title=err.path,
-                                ),
-                                rx.badge(
-                                    f"{err.status_code}",
-                                    width="60px",
-                                ),
-                                rx.text(
-                                    f"{err.avg_response_time_ms:.1f}ms",
-                                    size="2",
-                                    color=rx.color("gray", 11),
-                                    width="80px",
-                                ),
-                                spacing="2",
-                                width="100%",
-                                align="center",
-                            ),
-                            content=rx.vstack(
-                                rx.divider(),
-                                _error_detail_section("Request Headers", err.request_headers),
-                                _error_detail_section("Query Parameters", err.query_params),
-                                _error_detail_section("Request Body", err.request_body),
-                                spacing="2",
-                                width="100%",
-                            ),
-                            value=f"err-{err.timestamp}-{err.status_code}",
-                        ),
+                # Scrollable error items (fixed height for ~10 items)
+                rx.box(
+                    rx.vstack(
+                        rx.foreach(RunAnalyticsState.error_events, _error_item),
+                        spacing="0",
                         width="100%",
-                        collapsible=True,
                     ),
+                    height="500px",
+                    overflow_y="auto",
+                    border="1px solid",
+                    border_color=rx.color("gray", 4),
+                    border_radius="0.25rem",
+                    width="100%",
                 ),
-                max_height="400px",
-                overflow_y="auto",
-                spacing="0",
+                # Pagination buttons (not scrollable)
+                rx.hstack(
+                    rx.button(
+                        rx.icon("chevron-left", size=14),
+                        "Prev",
+                        on_click=RunAnalyticsState.prev_error_page,
+                        size="2",
+                        variant="soft",
+                        disabled=~RunAnalyticsState.has_prev_error_page,
+                    ),
+                    rx.text(
+                        RunAnalyticsState.error_page + 1,
+                        " / ",
+                        RunAnalyticsState.error_page_count,
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    rx.button(
+                        "Next",
+                        rx.icon("chevron-right", size=14),
+                        on_click=RunAnalyticsState.next_error_page,
+                        size="2",
+                        variant="soft",
+                        disabled=~RunAnalyticsState.has_next_error_page,
+                    ),
+                    spacing="2",
+                    align="center",
+                    justify="center",
+                    width="100%",
+                    padding_top="0.25rem",
+                ),
+                spacing="2",
                 width="100%",
             ),
-            spacing="4",
-            width="100%",
         ),
         rx.box(
-            rx.text(
-                "No errors occurred",
-                size="3",
-                color=rx.color("gray", 11),
-            ),
+            rx.text("No errors occurred", size="3", color=rx.color("gray", 11)),
             padding="1rem",
             width="100%",
         ),

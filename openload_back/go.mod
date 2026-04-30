@@ -3,7 +3,7 @@ module openload-backend
 go 1.25.0
 
 require (
-	github.com/gofiber/fiber/v3 v3.1.0
+	github.com/gofiber/fiber/v3 v3.2.0
 	github.com/jhump/protoreflect v1.16.0
 	github.com/robfig/cron/v3 v3.0.0
 	golang.org/x/time v0.3.0

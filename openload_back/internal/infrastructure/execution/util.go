@@ -3,8 +3,12 @@ package execution
 import (
 	"context"
 	"math"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
+
+	domexec "openload-backend/internal/domain/execution"
 )
 
 // Percentile calculates the Nth percentile of a slice of float64 values.
@@ -25,6 +29,33 @@ func Percentile(values []float64, percent float64) float64 {
 	return sorted[position]
 }
 
+// ValidateResponse checks whether body satisfies all validators on the route.
+// Returns true when there are no validators.
+func ValidateResponse(route domexec.RouteDefinition, body []byte) bool {
+	if len(route.Validators) == 0 {
+		return true
+	}
+	responseStr := string(body)
+	for _, v := range route.Validators {
+		switch v.Type {
+		case domexec.ValidatorTypeExact:
+			if responseStr != v.Rule {
+				return false
+			}
+		case domexec.ValidatorTypeRegex:
+			re, err := regexp.Compile(v.Rule)
+			if err != nil || !re.MatchString(responseStr) {
+				return false
+			}
+		case domexec.ValidatorTypeJSONPath:
+			if !strings.Contains(responseStr, v.Rule) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // MaxInt returns the larger of two integers.
 func MaxInt(left, right int) int {
 	if left > right {
@@ -33,26 +64,40 @@ func MaxInt(left, right int) int {
 	return right
 }
 
-// CalculateRequestTimeout returns the timeout for an individual request based on the parent context's deadline.
-// For tests shorter than minTimeout, uses minTimeout (allows edge-case delayed tests to complete naturally).
-// For longer tests, uses remaining time until deadline (preventing arbitrary short timeouts on hour-long tests).
-// This prevents: (1) DeadlineExceeded errors from context deadline collision, (2) premature kills of edge tests.
-func CalculateRequestTimeout(ctx context.Context) time.Duration {
+// CalculateRequestTimeout returns the timeout for an individual request based on the parent context's deadline
+// and optional per-route timeout.
+// Parameters:
+//   - ctx: parent context with potential deadline
+//   - routeTimeoutMS: per-route timeout in milliseconds (0 = use default)
+//
+// Logic:
+// 1. If route has explicit timeout, use it (capped at 30s to prevent hung requests)
+// 2. Otherwise, use remaining time until deadline (ensuring requests can complete even near test end)
+// 3. Default minimum is 10 seconds to allow reasonable requests to complete
+func CalculateRequestTimeout(ctx context.Context, routeTimeoutMS int) time.Duration {
+	const defaultTimeout = 10 * time.Second
+	const maxTimeout = 30 * time.Second
+
+	// If route has explicit timeout, use it (with sanity caps)
+	if routeTimeoutMS > 0 {
+		routeTimeout := time.Duration(routeTimeoutMS) * time.Millisecond
+		if routeTimeout > maxTimeout {
+			return maxTimeout
+		}
+		return routeTimeout
+	}
+
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return 30 * time.Second
+		return maxTimeout
 	}
 
 	remaining := time.Until(deadline)
-	minTimeout := 30 * time.Second
 
-	if remaining < minTimeout {
-		return minTimeout
-	}
-
+	// Use remaining time minus small buffer, but ensure minimum timeout
 	if remaining > 2*time.Second {
 		return remaining - 2*time.Second
 	}
 
-	return minTimeout
+	return defaultTimeout
 }

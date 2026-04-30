@@ -183,6 +183,36 @@ func (r *HistoryRepository) GetRunErrorEvents(runID string) ([]domanalytics.Erro
 	return result, nil
 }
 
+func (r *HistoryRepository) GetRunErrorEventsPaginated(runID string, offset, limit int) ([]domanalytics.ErrorEvent, error) {
+	var rows []errorEventRow
+	if err := r.db.Where("run_id = ?", runID).Order("timestamp asc").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	result := make([]domanalytics.ErrorEvent, len(rows))
+	for i, row := range rows {
+		result[i] = domanalytics.ErrorEvent{
+			RunID:          row.RunID,
+			Timestamp:      row.Timestamp,
+			RouteMethod:    row.RouteMethod,
+			RoutePath:      row.RoutePath,
+			StatusCode:     int(row.StatusCode),
+			ResponseTimeMS: row.ResponseTimeMS,
+			RequestHeaders: row.RequestHeaders,
+			QueryParams:    row.QueryParams,
+			RequestBody:    row.RequestBody,
+		}
+	}
+	return result, nil
+}
+
+func (r *HistoryRepository) GetRunErrorEventsCount(runID string) (int, error) {
+	var count int64
+	if err := r.db.Where("run_id = ?", runID).Model(&errorEventRow{}).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return int(count), nil
+}
+
 func (r *HistoryRepository) DeleteRunData(runID string) error {
 	// Delete from history_data
 	if err := r.db.Where("run_id = ?", runID).Delete(&historyRow{}).Error; err != nil {

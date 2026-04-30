@@ -33,12 +33,12 @@ type HistoryPoint struct {
 
 // ErrorEvent captures a single failed request.
 type ErrorEvent struct {
-	Timestamp      float64 // seconds offset from run start
-	Method         string
-	Path           string
-	StatusCode     int     // 0 = network/timeout error
-	ResponseTimeMS float64
-	RequestHeaders string // JSON-encoded map of request headers
-	QueryParams    string // JSON-encoded map of query params
-	RequestBody    string // Request body (text or JSON-encoded)
+	Timestamp      float64 `json:"timestamp"`
+	Method         string  `json:"route_method"`
+	Path           string  `json:"route_path"`
+	StatusCode     int     `json:"status_code"`
+	ResponseTimeMS float64 `json:"response_time_ms"`
+	RequestHeaders string  `json:"request_headers"`
+	QueryParams    string  `json:"query_params"`
+	RequestBody    string  `json:"request_body"`
 }

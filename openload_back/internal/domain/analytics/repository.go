@@ -45,5 +45,7 @@ type TimeSeriesRepository interface {
 	CreateHistory(runID string, history []HistoryData) error
 	CreateErrorEvents(runID string, events []ErrorEvent) error
 	GetRunErrorEvents(runID string) ([]ErrorEvent, error)
+	GetRunErrorEventsPaginated(runID string, offset, limit int) ([]ErrorEvent, error)
+	GetRunErrorEventsCount(runID string) (int, error)
 	DeleteRunData(runID string) error
 }

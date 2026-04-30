@@ -25,8 +25,6 @@ import (
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
-const defaultRunnerRequestTimeout = 10 * time.Second
-
 // Runner implements domain/execution.Runner for HTTP load tests.
 type Runner struct {
 	progressRegistry *infraexec.ProgressRegistry
@@ -42,6 +40,25 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 	}
 
 	return r.executeHTTPRun(ctx, plan)
+}
+
+// Reservoir sizes cap memory and sort cost regardless of test duration or RPS.
+// Route reservoir: 10K samples → sort in ~1ms, percentile error < 1% at p99.
+// History reservoir: 500 samples per second → sort in ~0.05ms per bucket.
+const routeReservoirSize = 10_000
+const historyReservoirSize = 500
+
+// reservoirSample implements Algorithm R.
+// n is the 1-based ordinal of the current sample (total count after this one).
+func reservoirSample(buf []float64, v float64, n, maxSize int) []float64 {
+	if n <= maxSize {
+		return append(buf, v)
+	}
+	j := rand.Intn(n)
+	if j < maxSize {
+		buf[j] = v
+	}
+	return buf
 }
 
 type routeAccumulator struct {
@@ -72,6 +89,9 @@ type runAccumulator struct {
 	routes      map[string]*routeAccumulator
 	history     map[int]*historyAccumulator
 	errors      []domexec.ErrorEvent
+	// Snapshot caching — avoids re-sorting millions of values on every poll.
+	cachedSnapshot   *domexec.RunSnapshot
+	lastSnapshotTime time.Time
 }
 
 func newRunAccumulator(
@@ -140,20 +160,11 @@ func (a *runAccumulator) record(
 
 	routeMetrics := a.routes[key]
 	routeMetrics.Requests++
-	routeMetrics.ResponseTimesMS = append(routeMetrics.ResponseTimesMS, responseTimeMS)
+	routeMetrics.ResponseTimesMS = reservoirSample(routeMetrics.ResponseTimesMS, responseTimeMS, routeMetrics.Requests, routeReservoirSize)
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
-		a.errors = append(a.errors, domexec.ErrorEvent{
-			Timestamp:      ts,
-			Method:         route.Method,
-			Path:           route.Path,
-			StatusCode:     statusCode,
-			ResponseTimeMS: responseTimeMS,
-			RequestHeaders: marshalOrEmpty(route.Headers),
-			QueryParams:    marshalOrEmpty(route.QueryParams),
-			RequestBody:    requestBody,
-		})
+		appendError(a, ts, route, statusCode, responseTimeMS, requestBody)
 	}
 
 	tsInt := int(ts)
@@ -163,12 +174,32 @@ func (a *runAccumulator) record(
 		a.history[tsInt] = bucket
 	}
 	bucket.Requests++
-	bucket.ResponseTimes = append(bucket.ResponseTimes, responseTimeMS)
+	bucket.ResponseTimes = reservoirSample(bucket.ResponseTimes, responseTimeMS, bucket.Requests, historyReservoirSize)
 	if !success {
 		bucket.Failures++
 	}
 	if activeUsers > bucket.UserCount {
 		bucket.UserCount = activeUsers
+	}
+}
+
+// appendError adds a failed request error to the accumulator, capping at maxStoredErrors
+// to prevent unbounded memory growth at very high error rates.
+const maxStoredErrors = 10_000
+
+func appendError(a *runAccumulator, ts float64, route domexec.RouteDefinition, statusCode int, responseTimeMS float64, requestBody string) {
+	a.errors = append(a.errors, domexec.ErrorEvent{
+		Timestamp:      ts,
+		Method:         route.Method,
+		Path:           route.Path,
+		StatusCode:     statusCode,
+		ResponseTimeMS: responseTimeMS,
+		RequestHeaders: marshalOrEmpty(route.Headers),
+		QueryParams:    marshalOrEmpty(route.QueryParams),
+		RequestBody:    requestBody,
+	})
+	if len(a.errors) > maxStoredErrors {
+		a.errors = a.errors[len(a.errors)-maxStoredErrors:]
 	}
 }
 
@@ -209,20 +240,11 @@ func (a *runAccumulator) recordWithRole(
 	}
 
 	routeMetrics.Requests++
-	routeMetrics.ResponseTimesMS = append(routeMetrics.ResponseTimesMS, responseTimeMS)
+	routeMetrics.ResponseTimesMS = reservoirSample(routeMetrics.ResponseTimesMS, responseTimeMS, routeMetrics.Requests, routeReservoirSize)
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
-		a.errors = append(a.errors, domexec.ErrorEvent{
-			Timestamp:      ts,
-			Method:         route.Method,
-			Path:           route.Path,
-			StatusCode:     statusCode,
-			ResponseTimeMS: responseTimeMS,
-			RequestHeaders: marshalOrEmpty(route.Headers),
-			QueryParams:    marshalOrEmpty(route.QueryParams),
-			RequestBody:    requestBody,
-		})
+		appendError(a, ts, route, statusCode, responseTimeMS, requestBody)
 	}
 
 	tsInt := int(ts)
@@ -232,7 +254,7 @@ func (a *runAccumulator) recordWithRole(
 		a.history[tsInt] = bucket
 	}
 	bucket.Requests++
-	bucket.ResponseTimes = append(bucket.ResponseTimes, responseTimeMS)
+	bucket.ResponseTimes = reservoirSample(bucket.ResponseTimes, responseTimeMS, bucket.Requests, historyReservoirSize)
 	if !success {
 		bucket.Failures++
 	}
@@ -242,10 +264,19 @@ func (a *runAccumulator) recordWithRole(
 }
 
 func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
+	const snapshotCacheTTL = 2 * time.Second
+	const recentErrorsMax = 100
+
 	a.mu.Lock()
+	if a.cachedSnapshot != nil && time.Since(a.lastSnapshotTime) < snapshotCacheTTL {
+		snapshot := *a.cachedSnapshot
+		a.mu.Unlock()
+		return snapshot
+	}
+
 	elapsed := int(time.Since(a.startedAt).Seconds())
 
-	// Copy all mutable data under the lock so sorting happens outside.
+	// Copy all mutable slices under the lock; sorting happens outside.
 	routeInputs := make([]infraexec.RouteSnapshotInput, 0, len(a.routes))
 	for _, r := range a.routes {
 		times := append([]float64(nil), r.ResponseTimesMS...)
@@ -267,9 +298,26 @@ func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
 			ResponseTimesMS: times,
 		}
 	}
+	var recentErrors []domexec.ErrorEvent
+	if n := len(a.errors); n > 0 {
+		start := 0
+		if n > recentErrorsMax {
+			start = n - recentErrorsMax
+		}
+		recentErrors = append([]domexec.ErrorEvent(nil), a.errors[start:]...)
+	}
 	a.mu.Unlock()
 
-	return infraexec.BuildSnapshot(elapsed, a.durationSec, routeInputs, historyBuckets)
+	// BuildSnapshot sorts the copied slices — runs outside the lock so record() isn't blocked.
+	snapshot := infraexec.BuildSnapshot(elapsed, a.durationSec, routeInputs, historyBuckets)
+	snapshot.RecentErrors = recentErrors
+
+	a.mu.Lock()
+	a.cachedSnapshot = &snapshot
+	a.lastSnapshotTime = time.Now()
+	a.mu.Unlock()
+
+	return snapshot
 }
 
 func (a *runAccumulator) finalize() domexec.Result {
@@ -363,6 +411,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 	loadValue := infraexec.MaxInt(plan.LoadValue, 1)
 	warmupDurationSec := infraexec.MaxInt(plan.WarmupDurationSec, 0)
 	warmupRPS := plan.WarmupRPS
+	warmupWorkers := plan.WarmupWorkers
 
 	// Calculate warmup RPS: if not specified, use 2 or 10% of LoadValue
 	if warmupDurationSec > 0 && warmupRPS <= 0 {
@@ -372,19 +421,60 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 		}
 	}
 
-	// Total timeout includes warmup phase
+	// Calculate warmup workers: if not specified, use 2 or 10% of LoadValue
+	if warmupDurationSec > 0 && warmupWorkers <= 0 {
+		warmupWorkers = loadValue / 10
+		if warmupWorkers < 2 {
+			warmupWorkers = 2
+		}
+	}
+
+	// Total timeout includes warmup phase + max route timeout to ensure in-flight requests complete
 	totalDurationSec := durationSec + warmupDurationSec
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(totalDurationSec)*time.Second)
+	maxRouteTimeoutSec := calculateMaxRouteTimeoutSec(plan)
+	contextTimeoutSec := totalDurationSec + maxRouteTimeoutSec
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(contextTimeoutSec)*time.Second)
 	defer cancel()
 	defer r.progressRegistry.Deregister(plan.RunID)
 
 	chooser := newWeightedRouteChooser(plan.Routes)
 	activeUsers := atomic.Int32{}
-	defaultClient := &http.Client{Timeout: defaultRunnerRequestTimeout}
+
+	// Size the connection pool based on expected concurrency.
+	// Workers mode: pool = number of workers (each goroutine holds at most one connection).
+	// RPS mode: pool proportional to RPS — at 1ms avg latency, 1000 RPS needs ~1000 connections.
+	// The body-drain fix means connections are always returned to the pool after use.
+	poolSize := plan.LoadValue
+	if plan.LoadMode == "" || plan.LoadMode == "workers" {
+		// Workers mode: one idle conn per worker is enough
+		if poolSize < 10 {
+			poolSize = 10
+		}
+	} else {
+		// RPS mode: estimate based on target RPS; cap at 2000 to avoid fd exhaustion
+		if poolSize < 50 {
+			poolSize = 50
+		}
+		if poolSize > 2000 {
+			poolSize = 2000
+		}
+	}
+	sharedTransport := &http.Transport{
+		MaxIdleConns:        poolSize,
+		MaxIdleConnsPerHost: poolSize,
+		MaxConnsPerHost:     0, // unlimited — let pool manage reuse
+		IdleConnTimeout:     90 * time.Second,
+		DisableKeepAlives:   false,
+	}
+	defaultClient := &http.Client{Transport: sharedTransport}
 	httpOneClient := &http.Client{
-		Timeout: defaultRunnerRequestTimeout,
 		Transport: &http.Transport{
-			ForceAttemptHTTP2: false,
+			MaxIdleConns:        poolSize,
+			MaxIdleConnsPerHost: poolSize,
+			MaxConnsPerHost:     0,
+			IdleConnTimeout:     90 * time.Second,
+			DisableKeepAlives:   false,
+			ForceAttemptHTTP2:   false,
 		},
 	}
 
@@ -397,12 +487,14 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 	// Track warmup phase end time
 	warmupEndTime := time.Now().Add(time.Duration(warmupDurationSec) * time.Second)
 
-	// Set up accumulator based on mode (for main test, not warmup)
+	// Set up accumulator that tracks both warmup and main test metrics
 	var accumulator *runAccumulator
 	var numWorkers int
+	var initialWorkers int // Workers to spawn during warmup
 	if loadMode == "rps" {
 		// For RPS mode, use loadValue (target RPS) for accumulator tracking
-		accumulator = newRunAccumulator(plan.Routes, loadValue, rampUpSec, durationSec)
+		// For warmup graph: total duration = warmup + main test
+		accumulator = newRunAccumulator(plan.Routes, loadValue, rampUpSec, warmupDurationSec+durationSec)
 		r.progressRegistry.Register(plan.RunID, accumulator)
 		// Spawn enough workers to sustain RPS (cap at 100)
 		numWorkers = loadValue
@@ -412,10 +504,17 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 		if numWorkers < 1 {
 			numWorkers = 1
 		}
+		initialWorkers = numWorkers
 	} else {
 		// Workers mode: loadValue is the worker count
 		numWorkers = loadValue
-		accumulator = newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
+		// For warmup: start with fewer workers (warmupWorkers calculated above)
+		initialWorkers = numWorkers
+		if warmupDurationSec > 0 && warmupWorkers > 0 {
+			initialWorkers = warmupWorkers
+		}
+		// For warmup graph: total duration = warmup + main test
+		accumulator = newRunAccumulator(plan.Routes, numWorkers, rampUpSec, warmupDurationSec+durationSec)
 		r.progressRegistry.Register(plan.RunID, accumulator)
 	}
 
@@ -491,7 +590,6 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 
 	var workersGroup sync.WaitGroup
 	var metricsLock sync.Mutex
-	metricsStarted := false
 
 	// Separate pre/post scenarios sorted by Order
 	var preScenarios, postScenarios []domexec.Scenario
@@ -513,14 +611,28 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 
 			// For workers mode, apply staggered start delay; for RPS mode, no delay
 			if loadMode == "workers" {
-				delay := workerStartDelay(index, numWorkers, rampUpSec)
-				if delay > 0 {
+				// If warmup is enabled: only spawn initialWorkers during warmup
+				// Others wait until warmup ends, then start with staggered delays
+				if warmupDurationSec > 0 && initialWorkers > 0 && index >= initialWorkers {
+					// This worker is extra (beyond initialWorkers); wait for warmup to end
 					select {
 					case <-ctx.Done():
 						return
-					case <-time.After(delay):
+					case <-time.After(time.Until(warmupEndTime)):
+						// Warmup ended; now apply staggered delay for remaining ramp-up
+					}
+				} else if warmupDurationSec <= 0 || initialWorkers <= 0 {
+					// No warmup: use standard staggered delay
+					delay := workerStartDelay(index, numWorkers, rampUpSec)
+					if delay > 0 {
+						select {
+						case <-ctx.Done():
+							return
+						case <-time.After(delay):
+						}
 					}
 				}
+				// Warmup mode with this worker in initialWorkers: start immediately
 			}
 
 			activeUsers.Add(1)
@@ -539,17 +651,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 				default:
 				}
 
-				// Check if warmup phase has ended
-				now := time.Now()
-				metricsLock.Lock()
-				if warmupDurationSec > 0 && !metricsStarted && now.After(warmupEndTime) {
-					// Warmup phase just ended, reset accumulator for main test
-					metricsStarted = true
-					accumulator = newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
-					r.progressRegistry.Register(plan.RunID, accumulator)
-				}
-				inWarmup := warmupDurationSec > 0 && !metricsStarted
-				metricsLock.Unlock()
+				// Warmup metrics are now recorded along with main test metrics
 
 				// Run pre scenario routes: extract variables, track failures.
 				// If any pre-route fails, the entire iteration is marked failed (preSuccess=false).
@@ -565,11 +667,9 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 						if !success {
 							preSuccess = false
 						}
-						if !inWarmup {
-							metricsLock.Lock()
-							accumulator.recordWithRole(preRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "pre", "")
-							metricsLock.Unlock()
-						}
+						metricsLock.Lock()
+						accumulator.recordWithRole(preRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "pre", "")
+						metricsLock.Unlock()
 					}
 				}
 
@@ -611,29 +711,25 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 						if !success {
 							postSuccess = false
 						}
-						if !inWarmup {
-							metricsLock.Lock()
-							accumulator.recordWithRole(postRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "post", "")
-							metricsLock.Unlock()
-						}
+						metricsLock.Lock()
+						accumulator.recordWithRole(postRoute, responseTimeMS, success, 0, 0, int(activeUsers.Load()), "post", "")
+						metricsLock.Unlock()
 					}
 				}
 
 				// Mark request as failed if any pre/post route failed, or if main route failed
 				finalSuccess := success && preSuccess && postSuccess
 
-				// Record metrics only after warmup phase
-				if !inWarmup {
-					accumulator.record(
-						route,
-						responseTimeMS,
-						finalSuccess,
-						statusCode,
-						contentLength,
-						int(activeUsers.Load()),
-						bodyStr,
-					)
-				}
+				// Record metrics for all phases (warmup and main test)
+				accumulator.record(
+					route,
+					responseTimeMS,
+					finalSuccess,
+					statusCode,
+					contentLength,
+					int(activeUsers.Load()),
+					bodyStr,
+				)
 			}
 		}(workerIndex)
 	}
@@ -671,9 +767,9 @@ func executeSetupRouteWithMetrics(
 	}
 
 	// Decouple from parent deadline to prevent context deadline collision.
-	// Use adaptive timeout based on remaining test duration.
+	// Use adaptive timeout based on route-specific timeout or remaining test duration.
 	reqCtx := context.WithoutCancel(ctx)
-	reqCtx, cancel := context.WithTimeout(reqCtx, infraexec.CalculateRequestTimeout(ctx))
+	reqCtx, cancel := context.WithTimeout(reqCtx, infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS))
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, route.Method, requestURL, bytes.NewReader(bodyBytes))
@@ -704,6 +800,9 @@ func executeSetupRouteWithMetrics(
 	if len(route.Extractors) > 0 {
 		body, _ := io.ReadAll(resp.Body)
 		extractVars(route, resp.StatusCode, resp.Header, body, vars)
+	} else {
+		// Drain body to enable TCP connection reuse (keep-alive).
+		io.Copy(io.Discard, resp.Body)
 	}
 
 	elapsed := time.Since(start).Seconds() * 1000 // Convert to milliseconds
@@ -749,9 +848,9 @@ func executeRouteRequest(
 	bodyStr := marshalOrEmpty(route.BodyPayload)
 
 	// Decouple from parent deadline to prevent context deadline collision.
-	// Use adaptive timeout based on remaining test duration.
+	// Use adaptive timeout based on route-specific timeout or remaining test duration.
 	reqCtx := context.WithoutCancel(ctx)
-	reqCtx, cancel := context.WithTimeout(reqCtx, infraexec.CalculateRequestTimeout(ctx))
+	reqCtx, cancel := context.WithTimeout(reqCtx, infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS))
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(
@@ -782,14 +881,26 @@ func executeRouteRequest(
 	defer response.Body.Close()
 
 	contentLength := int(response.ContentLength)
-	if len(route.Extractors) > 0 {
+	needsBody := len(route.Extractors) > 0 || len(route.Validators) > 0
+	if needsBody {
 		body, _ := io.ReadAll(response.Body)
 		if contentLength < 0 {
 			contentLength = len(body)
 		}
-		extractVars(route, response.StatusCode, response.Header, body, vars)
-	} else if contentLength < 0 {
-		contentLength = 0
+		if len(route.Extractors) > 0 {
+			extractVars(route, response.StatusCode, response.Header, body, vars)
+		}
+		responseTimeMS := elapsedMilliseconds(startedAt)
+		statusOK := response.StatusCode == route.SLA.ExpectedStatusCode
+		validatorOK := infraexec.ValidateResponse(route, body)
+		return true, responseTimeMS, statusOK && validatorOK, response.StatusCode, contentLength, bodyStr
+	}
+
+	// Always drain body so the transport can reuse the TCP connection (keep-alive).
+	// Without this, every request opens a new connection, exhausting ephemeral ports at high RPS.
+	n, _ := io.Copy(io.Discard, response.Body)
+	if contentLength < 0 {
+		contentLength = int(n)
 	}
 
 	responseTimeMS := elapsedMilliseconds(startedAt)
@@ -1045,4 +1156,32 @@ func routeKeyWithRole(route domexec.RouteDefinition, role string) string {
 		return routeKey(route)
 	}
 	return fmt.Sprintf("%s %s [%s]", route.Method, route.Path, role)
+}
+
+// calculateMaxRouteTimeoutSec finds the maximum timeout across all routes (including scenarios)
+// and returns it in seconds. Returns at least 1 to ensure adequate buffer for in-flight requests.
+func calculateMaxRouteTimeoutSec(plan domexec.Plan) int {
+	maxTimeoutMS := 0
+
+	// Check main routes
+	for _, route := range plan.Routes {
+		if route.TimeoutMS > maxTimeoutMS {
+			maxTimeoutMS = route.TimeoutMS
+		}
+	}
+
+	// Check scenario routes (pre/post)
+	for _, scenario := range plan.Scenarios {
+		for _, route := range scenario.Routes {
+			if route.TimeoutMS > maxTimeoutMS {
+				maxTimeoutMS = route.TimeoutMS
+			}
+		}
+	}
+
+	// Convert to seconds, rounding up
+	if maxTimeoutMS == 0 {
+		return 10 // Default 10s if no explicit timeout set (covers default request timeout)
+	}
+	return (maxTimeoutMS + 999) / 1000 // Round up
 }
