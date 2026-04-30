@@ -23,6 +23,17 @@ from ..shared.constants.run_status import TERMINAL_STATUSES
 from ..shared.utils.formatting import format_json
 
 
+def _unwrap_error_events(data) -> tuple[list, int]:
+    """Unpack the (events, total) tuple returned by get_error_events."""
+    if isinstance(data, tuple) and len(data) == 2:
+        return data[0], data[1]
+    if isinstance(data, dict):
+        return data.get("events", []), data.get("total", 0)
+    if isinstance(data, list):
+        return data, len(data)
+    return [], 0
+
+
 class RunAnalyticsState(rx.State):
     _current_run_id: str = ""
     run_data: Run | None = None
@@ -49,6 +60,10 @@ class RunAnalyticsState(rx.State):
     scenario_role_filter: str = ""  # "" (all), "main", "pre", "post"
     live_updates_enabled: bool = True
     poll_interval_seconds: int = 5
+    error_events_total: int = 0  # Total count of error events on backend
+    error_page: int = 0  # Current page in the failure log (0-indexed, 25 per page)
+    error_logs_page: int = 0  # Current page for aggregated error logs pagination
+    _error_refresh_running: bool = False
 
     @rx.var
     def query_run_id(self) -> str | None:
@@ -125,19 +140,44 @@ class RunAnalyticsState(rx.State):
         self._current_run_id = run_id
         self.selected_route = ""
         self.scenario_role_filter = ""
-
         self.run_data = get_run(run_id)
         self.request_stats = get_request_stats(run_id, self.scenario_role_filter)
-        self.error_events = get_error_events(run_id)
+        self._fetch_error_page(0)
         self.analytics_chart_data = get_analytics_chart_data(get_history_data(run_id))
-
         self._loading = False
+
+    def _fetch_error_page(self, page: int) -> None:
+        """Fetch exactly one page (25 events) from the server and update state."""
+        if not self._current_run_id:
+            return
+        offset = page * 25
+        data = get_error_events(self._current_run_id, offset, 25)
+        events, total = _unwrap_error_events(data)
+        self.error_events = events or []
+        self.error_events_total = total
+        self.error_page = page
 
     @rx.event(background=True)
     async def poll_progress(self, run_id: str, generation: int):
+        import time as _time
+
+        # Throttle intervals (seconds) for expensive sub-fetches.
+        # Heavy ops (request_stats, error_events) are polled much less frequently
+        # to avoid rebuilding large state arrays on every chart tick.
+        stats_refresh_interval = 30  # request_stats: every 30s
+        errors_refresh_interval = 30  # error_events: every 30s
+
+        _last_stats_at: float = 0.0
+        _last_errors_at: float = 0.0
+
         while True:
             async with self:
-                interval = self.poll_interval_seconds
+                base_interval = self.poll_interval_seconds
+
+            # Adaptive interval: increase poll delay for long-running tests so the
+            # browser accumulates fewer large state updates.  Cap at 30s.
+            now = _time.monotonic()
+            interval = min(base_interval, 30)
 
             await asyncio.sleep(interval)
 
@@ -146,14 +186,35 @@ class RunAnalyticsState(rx.State):
                     return
                 updates_enabled = self.live_updates_enabled
 
+            now = _time.monotonic()
+
             # I/O outside the state lock
             data = AnalyticsAPIClient.get_run_progress(run_id)
             if data is None:
                 continue
 
-            # Fetch request stats and error events every cycle for live updates
-            request_stats = get_request_stats(run_id, "")
-            error_events = get_error_events(run_id)
+            # Throttled: request_stats changes slowly during a live run.
+            request_stats = None
+            if now - _last_stats_at >= stats_refresh_interval:
+                request_stats = get_request_stats(run_id, "")
+                _last_stats_at = now
+
+            # Error events during a live run come from the snapshot (included in the
+            # progress response as "error_events").  Only fall back to a DB fetch
+            # (throttled) when the snapshot doesn't include them (e.g. completed runs).
+            live_error_events_raw = data.get("error_events") if data else None
+            error_events = None
+            error_events_total_live = None
+            if live_error_events_raw:
+                error_events = [ErrorEvent.from_dict(e) if isinstance(e, dict) else e for e in live_error_events_raw]
+                error_events_total_live = data.get("total_failures", len(error_events))
+                _last_errors_at = now  # suppress the throttled DB fetch this cycle
+            elif now - _last_errors_at >= errors_refresh_interval:
+                # Fallback: fetch from DB for completed runs or runners that don't embed errors.
+                error_events, error_events_total_live = _unwrap_error_events(
+                    get_error_events(run_id, 0, 100)
+                )
+                _last_errors_at = now
 
             # Normalize status to lowercase so HTTP ("completed") and
             # WebSocket ("COMPLETED", "COMPLETED_WITH_ERRORS") both match.
@@ -172,9 +233,12 @@ class RunAnalyticsState(rx.State):
                     if raw:
                         self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(raw))
 
-                    # Update error events and request stats from live data
+                    # Update error events and request stats only when freshly fetched.
+                    # Don't reset error_page during live polling — user may be on a later page.
                     if error_events is not None:
                         self.error_events = error_events
+                    if error_events_total_live is not None:
+                        self.error_events_total = error_events_total_live
                     if request_stats is not None:
                         self.request_stats = request_stats
 
@@ -212,7 +276,6 @@ class RunAnalyticsState(rx.State):
                     if final_data is None:
                         continue
 
-                    final_error_events = get_error_events(run_id)
                     final_request_stats = get_request_stats(run_id, "")
 
                     final_status = final_data.get("status", "running").lower()
@@ -224,14 +287,15 @@ class RunAnalyticsState(rx.State):
                                 RunAnalyticsState._parse_history_raw(final_raw)
                             )
 
-                        if final_error_events is not None:
-                            self.error_events = final_error_events
                         if final_request_stats is not None:
                             self.request_stats = final_request_stats
 
                         if self.run_data is not None:
                             new_total = final_data.get("total_requests", self.run_data.total_requests)
-                            new_failures = final_data.get("total_failures", self.run_data.failures)
+                            raw_failures = final_data.get("total_failures", self.run_data.failures)
+                            # Never let the snapshot decrease the failure count — the snapshot
+                            # may return 0 after runner cleanup even though failures occurred.
+                            new_failures = max(raw_failures, self.run_data.failures)
                             if (
                                 new_total != self.run_data.total_requests
                                 or new_failures != self.run_data.failures
@@ -246,25 +310,31 @@ class RunAnalyticsState(rx.State):
                                     }
                                 )
 
-                # Now reload final aggregated stats from the DB
                 try:
                     await asyncio.sleep(1)
-                    run_data, history_data, request_stats, error_events = await asyncio.gather(
+                    run_data, history_data, request_stats, error_events_data = await asyncio.gather(
                         asyncio.to_thread(get_run, run_id),
                         asyncio.to_thread(get_history_data, run_id),
                         asyncio.to_thread(get_request_stats, run_id, ""),
-                        asyncio.to_thread(get_error_events, run_id),
+                        asyncio.to_thread(get_error_events, run_id, 0, 25),
                     )
 
-                    # Retry all endpoints if any are missing (DB write delays)
+                    final_error_events, final_error_total = _unwrap_error_events(error_events_data)
+
+                    # Only wait for error events when the run actually had failures.
+                    # Tuples are always truthy, so check the list directly.
+                    expects_errors = run_data is not None and run_data.failures > 0
                     for _ in range(3):
-                        if request_stats and history_data:
+                        if request_stats and history_data and (not expects_errors or final_error_events):
                             break
                         await asyncio.sleep(2)
                         if not history_data:
                             history_data = await asyncio.to_thread(get_history_data, run_id)
                         if not request_stats:
                             request_stats = await asyncio.to_thread(get_request_stats, run_id, "")
+                        if expects_errors and not final_error_events:
+                            error_events_data = await asyncio.to_thread(get_error_events, run_id, 0, 25)
+                            final_error_events, final_error_total = _unwrap_error_events(error_events_data)
 
                     chart_data = get_analytics_chart_data(history_data or [])
 
@@ -274,12 +344,47 @@ class RunAnalyticsState(rx.State):
                         if history_data:
                             self.analytics_chart_data = chart_data
                         self.request_stats = request_stats or []
-                        self.error_events = error_events or []
+                        self.error_events = final_error_events or []
+                        self.error_events_total = final_error_total
+                        self.error_page = 0
                         self._loading = False
+
+                    # If failures > 0 but error events still empty (ClickHouse write lag),
+                    # spawn one background refresh task. Guard prevents double-spawn.
+                    if not final_error_events:
+                        async with self:
+                            needs_refresh = self.failures > 0 and not self._error_refresh_running
+                            if needs_refresh:
+                                self._error_refresh_running = True
+                        if needs_refresh:
+                            yield RunAnalyticsState.auto_refresh_error_events(run_id)
+
                 except Exception:
                     async with self:
                         self._loading = False
                 return
+
+    @rx.event(background=True)
+    async def auto_refresh_error_events(self, run_id: str):
+        """Retry fetching error events after test completion to handle ClickHouse write lag."""
+        try:
+            for _ in range(6):
+                await asyncio.sleep(5)
+                async with self:
+                    if self.error_events or self._current_run_id != run_id:
+                        return
+
+                events_data = await asyncio.to_thread(get_error_events, run_id, 0, 25)
+                events, total = _unwrap_error_events(events_data)
+                if events:
+                    async with self:
+                        self.error_events = events
+                        self.error_events_total = total
+                        self.error_page = 0
+                    return
+        finally:
+            async with self:
+                self._error_refresh_running = False
 
     def set_scenario_role_filter(self, role: str) -> None:
         self.scenario_role_filter = role if role else ""
@@ -387,11 +492,20 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def error_status_breakdown(self) -> dict[int, int]:
-        """Count errors by HTTP status code."""
+        """Count errors by HTTP status code, scaled to total failure count."""
         breakdown: dict[int, int] = {}
         for event in self.error_events or []:
-            code = event.status_code
-            breakdown[code] = breakdown.get(code, 0) + 1
+            if hasattr(event, "status_code"):
+                code = event.status_code
+                breakdown[code] = breakdown.get(code, 0) + 1
+
+        # Scale sample counts to real total using run_data.failures (accurate) or error_events_total
+        loaded = len(self.error_events or [])
+        total = self.failures  # run_data.failures is the ground truth
+        if loaded > 0 and total > loaded:
+            scale = total / loaded
+            breakdown = {code: round(count * scale) for code, count in breakdown.items()}
+
         return breakdown
 
     @rx.var
@@ -401,30 +515,59 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def aggregated_errors(self) -> list[AggregatedErrorItem]:
-        """Aggregate errors by timestamp, method, path, and status code.
+        """Aggregate errors by method, path, and status code (not timestamp).
 
-        Request headers and query params are sampled from the first error in each aggregation group.
-        Multiple errors per second with different request data will show only the first sample.
+        Counts are scaled to the real total failure count using the sample ratio.
+        Request headers and body are sampled from the first matching error event.
         """
         agg = {}
         for evt in self.error_events or []:
-            key = (int(evt.timestamp), evt.route_method, evt.route_path, evt.status_code)
+            if isinstance(evt, dict):
+                timestamp = int(evt.get("timestamp", 0))
+                method = evt.get("route_method", "")
+                path = evt.get("route_path", "")
+                status_code = evt.get("status_code", 0)
+                response_time = evt.get("response_time_ms", 0)
+                headers = evt.get("request_headers", {})
+                params = evt.get("query_params", {})
+                body = evt.get("request_body", "")
+            else:
+                timestamp = int(evt.timestamp) if hasattr(evt, "timestamp") else 0
+                method = evt.route_method if hasattr(evt, "route_method") else ""
+                path = evt.route_path if hasattr(evt, "route_path") else ""
+                status_code = evt.status_code if hasattr(evt, "status_code") else 0
+                response_time = evt.response_time_ms if hasattr(evt, "response_time_ms") else 0
+                headers = evt.request_headers if hasattr(evt, "request_headers") else {}
+                params = evt.query_params if hasattr(evt, "query_params") else {}
+                body = evt.request_body if hasattr(evt, "request_body") else ""
+
+            # Aggregate by (method, path, status_code) only — removes per-second noise
+            key = (method, path, status_code)
             if key not in agg:
                 agg[key] = {
-                    "timestamp": int(evt.timestamp),
-                    "method": evt.route_method,
-                    "path": evt.route_path,
-                    "status_code": evt.status_code,
+                    "timestamp": timestamp,
+                    "method": method,
+                    "path": path,
+                    "status_code": status_code,
                     "count": 0,
                     "total_time": 0.0,
-                    "request_headers": evt.request_headers,
-                    "query_params": evt.query_params,
-                    "request_body": evt.request_body,
+                    "request_headers": headers,
+                    "query_params": params,
+                    "request_body": body,
                 }
             agg[key]["count"] += 1
-            agg[key]["total_time"] += evt.response_time_ms
+            agg[key]["total_time"] += response_time
 
-        # Convert to AggregatedErrorItem objects and sort by timestamp
+        # Scale sample counts to real total failures
+        loaded = len(self.error_events or [])
+        total = self.failures
+        if loaded > 0 and total > loaded:
+            scale = total / loaded
+            for v in agg.values():
+                v["count"] = round(v["count"] * scale)
+                v["total_time"] = v["total_time"] * scale
+
+        # Convert to AggregatedErrorItem objects and sort by count desc
         result = [
             AggregatedErrorItem(
                 timestamp=v["timestamp"],
@@ -432,15 +575,56 @@ class RunAnalyticsState(rx.State):
                 method=v["method"],
                 path=v["path"],
                 status_code=v["status_code"],
-                avg_response_time_ms=v["total_time"] / v["count"],
+                avg_response_time_ms=v["total_time"] / v["count"] if v["count"] > 0 else 0,
                 request_headers=v["request_headers"],
                 query_params=v["query_params"],
                 request_body=v["request_body"],
             )
             for v in agg.values()
         ]
-        result.sort(key=lambda x: x.timestamp)
+        result.sort(key=lambda x: x.count, reverse=True)
         return result
+
+    @rx.var
+    def paginated_aggregated_errors(self) -> list[AggregatedErrorItem]:
+        """Return paginated aggregated errors (25 per page) for efficient rendering."""
+        errors = self.aggregated_errors
+        page_size = 25
+        start = self.error_logs_page * page_size
+        end = start + page_size
+        return errors[start:end]
+
+    def set_error_logs_page(self, page: int) -> None:
+        """Set current page for error logs pagination."""
+        self.error_logs_page = max(0, page)
+
+    @rx.var
+    def error_logs_page_count(self) -> int:
+        """Get total number of pages for error logs."""
+        errors = self.aggregated_errors
+        page_size = 25
+        return (len(errors) + page_size - 1) // page_size if errors else 0
+
+    @rx.var
+    def error_page_count(self) -> int:
+        """Total pages derived from the server-side total — pre-calculated, not from buffer size."""
+        return max(1, (self.error_events_total + 24) // 25)
+
+    @rx.var
+    def has_prev_error_page(self) -> bool:
+        return self.error_page > 0
+
+    @rx.var
+    def has_next_error_page(self) -> bool:
+        return self.error_page < self.error_page_count - 1
+
+    def next_error_page(self) -> None:
+        if self.has_next_error_page:
+            self._fetch_error_page(self.error_page + 1)
+
+    def prev_error_page(self) -> None:
+        if self.has_prev_error_page:
+            self._fetch_error_page(self.error_page - 1)
 
     @rx.var
     def median_time_formatted(self) -> str:

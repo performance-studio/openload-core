@@ -49,7 +49,7 @@ def get_history_data(run_id: str) -> list[HistoryData]:
     return [HistoryData.from_dict(item) for item in raw_list] if raw_list else []
 
 
-def get_analytics_chart_data(history: list[HistoryData], max_points: int = 150) -> list[dict]:
+def get_analytics_chart_data(history: list[HistoryData], max_points: int = 300) -> list[dict]:
     """Transform history data into chart data format, downsampled to max_points.
 
     Note: Response time percentiles are kept in ms (not divided by 1000).
@@ -72,7 +72,9 @@ def get_analytics_chart_data(history: list[HistoryData], max_points: int = 150) 
     return points
 
 
-def get_error_events(run_id: str) -> list[ErrorEvent]:
-    """Get error events for a run."""
-    raw_list = AnalyticsAPIClient.get_error_events(run_id)
-    return [ErrorEvent.from_dict(item) for item in raw_list] if raw_list else []
+def get_error_events(run_id: str, offset: int = 0, limit: int = 100) -> tuple[list[ErrorEvent], int]:
+    """Get paginated error events for a run. Returns (events, total_count)."""
+    result = AnalyticsAPIClient.get_error_events(run_id, offset, limit)
+    events = result.get("events", []) if isinstance(result, dict) else result
+    total = result.get("total", 0) if isinstance(result, dict) else 0
+    return ([ErrorEvent.from_dict(item) for item in events] if events else [], total)

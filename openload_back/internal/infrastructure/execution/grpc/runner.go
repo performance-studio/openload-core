@@ -538,7 +538,7 @@ func executeGRPCCallJSON(ctx context.Context, conn *grpc.ClientConn, route domex
 	// Preserve cancellation signals for graceful shutdown.
 	callCtx := context.WithoutCancel(ctx)
 	callCtx = metadata.NewOutgoingContext(callCtx, md)
-	callCtx, callCancel := context.WithTimeout(callCtx, infraexec.CalculateRequestTimeout(ctx))
+	callCtx, callCancel := context.WithTimeout(callCtx, infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS))
 	defer callCancel()
 
 	var respMsg json.RawMessage
@@ -583,7 +583,7 @@ func executeGRPCCallProtobuf(ctx context.Context, conn *grpc.ClientConn, route d
 	// Preserve cancellation signals for graceful shutdown.
 	callCtx := context.WithoutCancel(ctx)
 	callCtx = metadata.NewOutgoingContext(callCtx, md)
-	callCtx, callCancel := context.WithTimeout(callCtx, infraexec.CalculateRequestTimeout(ctx))
+	callCtx, callCancel := context.WithTimeout(callCtx, infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS))
 	defer callCancel()
 
 	var rawResp []byte

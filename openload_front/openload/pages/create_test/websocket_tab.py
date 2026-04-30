@@ -333,6 +333,34 @@ def ws_submission_card() -> rx.Component:
     )
 
 
+def ws_load_mode_warning_card() -> rx.Component:
+    """Warning about using workers mode instead of RPS for WebSocket."""
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.icon("triangle-alert", color=rx.color("orange", 10), size=20),
+                rx.vstack(
+                    rx.text("Use Workers Mode for WebSocket", size="3", weight="bold"),
+                    rx.text(
+                        "WebSocket requires persistent connections (workers mode). "
+                        "RPS mode is not supported because each request maintains an open connection. "
+                        "Connections are pooled per unique target URL.",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    spacing="1",
+                ),
+                width="100%",
+                spacing="3",
+            ),
+            width="100%",
+        ),
+        width="100%",
+        border=f"1px solid {rx.color('orange', 6)}",
+        bg=rx.color("orange", 2),
+    )
+
+
 def ws_failure_percentage_card() -> rx.Component:
     return rx.card(
         rx.vstack(
@@ -368,6 +396,7 @@ def websocket_tab() -> rx.Component:
         scenarios_tab_bar(),
         ws_scenario_config_card(),
         ws_routes_card(),
+        ws_load_mode_warning_card(),
         global_load_config_card(),
         ws_failure_percentage_card(),
         ws_contract_and_payload_cards(),

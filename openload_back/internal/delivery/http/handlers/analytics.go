@@ -86,11 +86,24 @@ func (h *AnalyticsHandler) GetRunRequestStats(c fiber.Ctx) error {
 }
 
 func (h *AnalyticsHandler) GetRunErrorEvents(c fiber.Ctx) error {
-	events, err := h.usecase.GetRunErrorEvents(c.Params("run_id"))
+	offset := 0
+	limit := 100
+	if o := c.Query("offset"); o != "" {
+		if parsed, err := strconv.Atoi(o); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+	if l := c.Query("limit"); l != "" {
+		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 && parsed <= 500 {
+			limit = parsed
+		}
+	}
+
+	result, err := h.usecase.GetRunErrorEventsPaginated(c.Params("run_id"), offset, limit)
 	if err != nil {
 		return WriteError(c, err)
 	}
-	return c.JSON(events)
+	return c.JSON(result)
 }
 
 func (h *AnalyticsHandler) DeleteRun(c fiber.Ctx) error {
