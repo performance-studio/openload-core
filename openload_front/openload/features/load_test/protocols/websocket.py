@@ -178,9 +178,10 @@ class WebSocketProtocol(ProtocolPlugin):
                     width="100%",
                 ),
                 rx.divider(),
-                # Extractors / Injections / Validators
+                # Extractors / Injections / Dataset Injections / Validators
                 self._render_extractors_section(route, index),
                 self._render_injections_section(route, index),
+                self._render_dataset_injections_section(route, index),
                 self._render_validators_section(route, index),
                 spacing="4",
                 width="100%",
@@ -427,6 +428,101 @@ class WebSocketProtocol(ProtocolPlugin):
             ),
             spacing="2",
             width="100%",
+        )
+
+    # ── Dataset Injections ──
+    def _render_dataset_injections_section(self, route: Any, route_index: int) -> rx.Component:
+        def dataset_injection_row(dinj: Any, didx: int) -> rx.Component:
+            return rx.hstack(
+                rx.select(
+                    INJECTION_INTO_OPTIONS,
+                    value=dinj.into,
+                    on_change=lambda v: LoadTestState.update_active_ws_dataset_injection(route_index, didx, "into", v),  # type: ignore[reportCallIssue]
+                    width="90px",
+                ),
+                rx.input(
+                    value=dinj.key,
+                    placeholder="key / placeholder",
+                    on_change=lambda v: LoadTestState.update_active_ws_dataset_injection(route_index, didx, "key", v),  # type: ignore[reportCallIssue]
+                    flex="1",
+                ),
+                rx.select(
+                    LoadTestState.selected_dataset_columns,
+                    placeholder="column…",
+                    value=dinj.var_name,
+                    on_change=lambda v: LoadTestState.update_active_ws_dataset_injection(route_index, didx, "var_name", v),  # type: ignore[reportCallIssue]
+                    flex="1",
+                ),
+                rx.icon_button(
+                    rx.icon("trash-2"),
+                    size="2",
+                    variant="soft",
+                    color_scheme="red",
+                    on_click=LoadTestState.remove_active_ws_dataset_injection(route_index, didx),  # type: ignore[reportCallIssue]
+                ),
+                width="100%",
+                align="center",
+                spacing="2",
+            )
+
+        return rx.cond(
+            LoadTestState.selected_dataset_id != "",
+            rx.vstack(
+                rx.hstack(
+                    rx.vstack(
+                        rx.hstack(
+                            rx.icon("database", size=14, color=rx.color("purple", 10)),
+                            rx.text("Dataset Inject", size="3", weight="bold"),
+                            align="center",
+                            spacing="1",
+                        ),
+                        rx.text(
+                            "Map a dataset column into this message or headers. Each VU reads its assigned row value.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="1",
+                        align="start",
+                    ),
+                    rx.spacer(),
+                    rx.button(
+                        rx.icon("plus", size=14),
+                        "Add Dataset Inject",
+                        size="2",
+                        variant="soft",
+                        color_scheme="purple",
+                        on_click=LoadTestState.add_active_ws_dataset_injection(route_index),  # type: ignore[reportCallIssue]
+                    ),
+                    width="100%",
+                    align="center",
+                ),
+                rx.cond(
+                    route.dataset_injections.length() > 0,
+                    rx.vstack(
+                        rx.hstack(
+                            rx.text("Into", size="2", color=rx.color("gray", 10), width="90px"),
+                            rx.text("Key / placeholder", size="2", color=rx.color("gray", 10), flex="1"),
+                            rx.text("Dataset column", size="2", color=rx.color("gray", 10), flex="1"),
+                            rx.box(width="32px"),
+                            width="100%",
+                            spacing="2",
+                        ),
+                        rx.foreach(route.dataset_injections, dataset_injection_row),
+                        spacing="2",
+                        width="100%",
+                    ),
+                    rx.box(
+                        rx.text(
+                            "No dataset injections added. Add one to map a column value into this message.",
+                            size="2",
+                            color=rx.color("gray", 10),
+                        ),
+                        padding="0.5rem",
+                    ),
+                ),
+                spacing="3",
+                width="100%",
+            ),
         )
 
     # ── Validators ──

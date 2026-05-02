@@ -122,6 +122,7 @@ class WebSocketRouteConfig(BaseModel):
     read_timeout_ms: str = "5000"
     extractors: list[ExtractorConfig] = Field(default_factory=list)
     injections: list[InjectionConfig] = Field(default_factory=list)
+    dataset_injections: list[InjectionConfig] = Field(default_factory=list)
     validators: list[ValidatorConfig] = Field(default_factory=list)
 
 
@@ -676,6 +677,22 @@ class LoadTestState(rx.State):
     def update_active_ws_injection(self, route_index: int, idx: int, field: str, value: str) -> None:
         routes = self._get_active_ws_routes()
         setattr(routes[route_index].injections[idx], field, value)
+        self._set_active_ws_routes(routes)
+
+    def add_active_ws_dataset_injection(self, route_index: int) -> None:
+        routes = self._get_active_ws_routes()
+        routes[route_index].dataset_injections.append(InjectionConfig())
+        self._set_active_ws_routes(routes)
+
+    def remove_active_ws_dataset_injection(self, route_index: int, idx: int) -> None:
+        routes = self._get_active_ws_routes()
+        if 0 <= idx < len(routes[route_index].dataset_injections):
+            routes[route_index].dataset_injections.pop(idx)
+        self._set_active_ws_routes(routes)
+
+    def update_active_ws_dataset_injection(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = self._get_active_ws_routes()
+        setattr(routes[route_index].dataset_injections[idx], field, value)
         self._set_active_ws_routes(routes)
 
     def add_active_ws_validator(self, route_index: int) -> None:
@@ -1546,10 +1563,11 @@ class LoadTestState(rx.State):
                     for e in route.extractors
                     if e.var_name and e.rule
                 ]
-            if route.injections:
+            all_injections = list(route.injections) + list(route.dataset_injections)
+            if all_injections:
                 rd["injections"] = [
                     {"into": inj.into, "key": inj.key, "var_name": inj.var_name}
-                    for inj in route.injections
+                    for inj in all_injections
                     if inj.var_name and inj.key
                 ]
             if route.validators:
@@ -1605,7 +1623,7 @@ class LoadTestState(rx.State):
             elif self.warmup_mode == "workers" and self.warmup_workers:
                 load_shape["warmup_workers"] = int(self.warmup_workers or "0")
 
-        return {
+        payload: dict = {
             "name": self.test_name or "Untitled load test",
             "kind": "websocket",
             "target_url": self.target_url,
@@ -1618,6 +1636,9 @@ class LoadTestState(rx.State):
             "service_iid": self.selected_service_iid,
             "ws_failure_percentage": int(self.ws_failure_percentage or "5") if self.ws_failure_percentage else 5,
         }
+        if self.selected_dataset_id:
+            payload["dataset_id"] = self.selected_dataset_id
+        return payload
 
     @rx.var
     def ws_payload_preview(self) -> str:

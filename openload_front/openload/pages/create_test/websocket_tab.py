@@ -13,6 +13,7 @@ from ...features.load_test.protocols import get_protocol
 from ...states import LoadTestState
 from .common import top_field
 from .http_tab import (
+    dataset_source_card,
     global_load_config_card,
     run_type_card,
     warmup_settings_card,
@@ -395,6 +396,7 @@ def websocket_tab() -> rx.Component:
     return rx.vstack(
         scenarios_tab_bar(),
         ws_scenario_config_card(),
+        dataset_source_card(),
         ws_routes_card(),
         ws_load_mode_warning_card(),
         global_load_config_card(),
