@@ -125,6 +125,39 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
             align="center",
         )
 
+    def dataset_injection_row(dinj: Any, didx: int) -> rx.Component:
+        return rx.hstack(
+            rx.select(
+                INJECTION_INTO_OPTIONS,
+                value=dinj.into,
+                on_change=lambda v: LoadTestState.update_active_dataset_injection(route_index, didx, "into", v),  # type: ignore[reportCallIssue]
+                width="90px",
+            ),
+            rx.input(
+                value=dinj.key,
+                placeholder="key / placeholder",
+                on_change=lambda v: LoadTestState.update_active_dataset_injection(route_index, didx, "key", v),  # type: ignore[reportCallIssue]
+                flex="1",
+            ),
+            rx.select(
+                LoadTestState.selected_dataset_columns,
+                placeholder="column…",
+                value=dinj.var_name,
+                on_change=lambda v: LoadTestState.update_active_dataset_injection(route_index, didx, "var_name", v),  # type: ignore[reportCallIssue]
+                flex="1",
+            ),
+            rx.icon_button(
+                rx.icon("trash-2"),
+                size="2",
+                variant="soft",
+                color_scheme="red",
+                on_click=LoadTestState.remove_active_dataset_injection(route_index, didx),  # type: ignore[reportCallIssue]
+            ),
+            width="100%",
+            align="center",
+            spacing="2",
+        )
+
     return rx.vstack(
         rx.divider(),
         # ── Extractors ────────────────────────────────────────────────────────
@@ -231,6 +264,66 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                     color=rx.color("gray", 10),
                 ),
                 padding="0.5rem",
+            ),
+        ),
+        # ── Dataset Inject ────────────────────────────────────────────────────
+        rx.cond(
+            LoadTestState.selected_dataset_id != "",
+            rx.vstack(
+                rx.hstack(
+                    rx.vstack(
+                        rx.hstack(
+                            rx.icon("database", size=14, color=rx.color("purple", 10)),
+                            rx.text("Dataset Inject", size="3", weight="bold"),
+                            align="center",
+                            spacing="1",
+                        ),
+                        rx.text(
+                            "Map a dataset column into this request. Each VU will read its assigned row value.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="1",
+                        align="start",
+                    ),
+                    rx.spacer(),
+                    rx.button(
+                        rx.icon("plus", size=14),
+                        "Add Dataset Inject",
+                        size="2",
+                        variant="soft",
+                        color_scheme="purple",
+                        on_click=LoadTestState.add_active_dataset_injection(route_index),  # type: ignore[reportCallIssue]
+                    ),
+                    width="100%",
+                    align="center",
+                ),
+                rx.cond(
+                    route.dataset_injections.length() > 0,
+                    rx.vstack(
+                        rx.hstack(
+                            rx.text("Into", size="2", color=rx.color("gray", 10), width="90px"),
+                            rx.text("Key / placeholder", size="2", color=rx.color("gray", 10), flex="1"),
+                            rx.text("Dataset column", size="2", color=rx.color("gray", 10), flex="1"),
+                            rx.box(width="32px"),
+                            width="100%",
+                            spacing="2",
+                        ),
+                        rx.foreach(route.dataset_injections, dataset_injection_row),
+                        spacing="2",
+                        width="100%",
+                    ),
+                    rx.box(
+                        rx.text(
+                            "No dataset injections added. Add one to map a column value into this request.",
+                            size="2",
+                            color=rx.color("gray", 10),
+                        ),
+                        padding="0.5rem",
+                    ),
+                ),
+                spacing="3",
+                width="100%",
             ),
         ),
         # ── Validate Response ──────────────────────────────────────────────────
@@ -991,12 +1084,86 @@ def submission_card() -> rx.Component:
     )
 
 
+def dataset_source_card() -> rx.Component:
+    """Card for attaching a pre-collected dataset as VU variable source."""
+
+    def column_badge(col: str) -> rx.Component:
+        return rx.badge(
+            rx.code("{{" + col + "}}", font_size="11px"),
+            color_scheme="purple",
+            variant="soft",
+            size="1",
+        )
+
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.icon("database", size=16, color=rx.color("purple", 10)),
+                rx.vstack(
+                    rx.text("Dataset Source", size="3", weight="bold"),
+                    rx.text(
+                        "Attach a completed dataset so each VU starts with a unique data row. "
+                        "Use column names as variables in any route — e.g. {{user_id}}.",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    spacing="0",
+                    align="start",
+                ),
+                spacing="3",
+                align="start",
+                width="100%",
+            ),
+            rx.hstack(
+                rx.select(
+                    LoadTestState.dataset_name_options,
+                    placeholder="— no dataset —",
+                    value=LoadTestState.selected_dataset_name,
+                    on_change=LoadTestState.on_select_dataset,  # type: ignore[reportCallIssue]
+                    width="280px",
+                ),
+                rx.cond(
+                    LoadTestState.selected_dataset_id != "",
+                    rx.icon_button(
+                        rx.icon("x", size=14),
+                        size="2",
+                        variant="ghost",
+                        color_scheme="gray",
+                        on_click=LoadTestState.on_select_dataset(""),  # type: ignore[reportCallIssue]
+                    ),
+                ),
+                spacing="2",
+                align="center",
+            ),
+            rx.cond(
+                (LoadTestState.selected_dataset_id != "") & (LoadTestState.selected_dataset_columns.length() > 0),
+                rx.vstack(
+                    rx.text(
+                        "Available columns — use these names in your routes:", size="2", color=rx.color("gray", 10)
+                    ),
+                    rx.hstack(
+                        rx.foreach(LoadTestState.selected_dataset_columns, column_badge),
+                        wrap="wrap",
+                        spacing="1",
+                    ),
+                    spacing="1",
+                    align="start",
+                ),
+            ),
+            spacing="3",
+            width="100%",
+        ),
+        width="100%",
+    )
+
+
 def http_tab() -> rx.Component:
     return rx.vstack(
         # ── Scenario tab bar ──────────────────────────────────────────────────
         scenarios_tab_bar(),
         # ── Per-scenario config (URL + Routes) ────────────────────────────────
         scenario_config_card(),
+        dataset_source_card(),
         routes_card(),
         # ── Global settings ───────────────────────────────────────────────────
         global_load_config_card(),

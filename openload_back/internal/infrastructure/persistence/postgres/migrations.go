@@ -2,6 +2,7 @@ package postgres
 
 import (
 	domanalytics "openload-backend/internal/domain/analytics"
+	domdataset "openload-backend/internal/domain/dataset"
 	domproj "openload-backend/internal/domain/project"
 	domscheduled "openload-backend/internal/domain/scheduled"
 	domseq "openload-backend/internal/domain/sequence"
@@ -18,6 +19,7 @@ func Migrate(db *gorm.DB) error {
 		&domanalytics.RequestStat{},
 		&domscheduled.ScheduledRun{},
 		&domseq.Sequence{},
+		&domdataset.Dataset{},
 	); err != nil {
 		return err
 	}
@@ -39,6 +41,12 @@ func Migrate(db *gorm.DB) error {
 		// sequences FKs used for filtering
 		`CREATE INDEX IF NOT EXISTS idx_sequences_project_id ON sequences(project_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_sequences_service_id ON sequences(service_id)`,
+		// datasets.dataset_id — every GetDataset lookup hits this
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_datasets_dataset_id ON datasets(dataset_id)`,
+		// datasets FKs used for filtering
+		`CREATE INDEX IF NOT EXISTS idx_datasets_project_id ON datasets(project_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_datasets_service_id ON datasets(service_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_datasets_status ON datasets(status)`,
 	}
 	for _, ddl := range indexes {
 		if err := db.Exec(ddl).Error; err != nil {

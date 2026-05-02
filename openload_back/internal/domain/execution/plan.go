@@ -57,6 +57,7 @@ type Plan struct {
 	WarmupRPS                   int        // Requests per second during warmup (0 = auto: min 2 or 10% of LoadValue)
 	WarmupWorkers               int        // Workers (concurrency) during warmup (0 = auto: min 2 or 10% of LoadValue)
 	WebSocketFailurePercentage  int        // WebSocket: failure threshold (default 5); test fails if failures > threshold
+	DatasetRows                 []map[string]string // Pre-loaded dataset rows; VU-N gets rows[N % len] at startup
 }
 
 type RouteDefinition struct {

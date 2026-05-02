@@ -695,6 +695,13 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 			// Variables extracted in pre-scenarios persist across iterations until overwritten.
 			// This enables stateful test flows like: create resource → extract ID → use in main → cleanup in post.
 			vars := make(map[string]string)
+			// Seed dataset variables: VU-N gets rows[N % len] so each VU works with a distinct row.
+			if len(plan.DatasetRows) > 0 {
+				row := plan.DatasetRows[index%len(plan.DatasetRows)]
+				for k, v := range row {
+					vars[k] = v
+				}
+			}
 			iterationCount := 0
 
 			for {

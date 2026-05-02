@@ -211,9 +211,7 @@ class RunAnalyticsState(rx.State):
                 _last_errors_at = now  # suppress the throttled DB fetch this cycle
             elif now - _last_errors_at >= errors_refresh_interval:
                 # Fallback: fetch from DB for completed runs or runners that don't embed errors.
-                error_events, error_events_total_live = _unwrap_error_events(
-                    get_error_events(run_id, 0, 100)
-                )
+                error_events, error_events_total_live = _unwrap_error_events(get_error_events(run_id, 0, 100))
                 _last_errors_at = now
 
             # Normalize status to lowercase so HTTP ("completed") and

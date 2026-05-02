@@ -13,6 +13,7 @@ import (
 	"time"
 
 	domanalytics "openload-backend/internal/domain/analytics"
+	domdataset "openload-backend/internal/domain/dataset"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
@@ -63,16 +64,18 @@ type Usecase struct {
 	runners          *infraexec.Registry
 	contextManager   *infraexec.RunContextManager
 	progressRegistry *infraexec.ProgressRegistry
+	datasetRepo      domdataset.Repository
 	errorPageCache   *errorPageCache
 }
 
-func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager, progressRegistry *infraexec.ProgressRegistry) *Usecase {
+func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager, progressRegistry *infraexec.ProgressRegistry, datasetRepo domdataset.Repository) *Usecase {
 	return &Usecase{
 		repo:             repo,
 		tsRepo:           tsRepo,
 		runners:          runners,
 		contextManager:   contextManager,
 		progressRegistry: progressRegistry,
+		datasetRepo:      datasetRepo,
 		errorPageCache:   newErrorPageCache(),
 	}
 }
@@ -504,6 +507,24 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 
 	// Thread run ID into plan so runners can self-register for live progress
 	plan.RunID = run.RunID
+
+	// Load dataset rows if a dataset is attached to this run
+	if request.DatasetID != "" && u.datasetRepo != nil {
+		if ds, err := u.datasetRepo.GetByDatasetID(context.Background(), request.DatasetID); err == nil {
+			var rawRows []map[string]any
+			if jsonErr := json.Unmarshal([]byte(ds.RowsJSON), &rawRows); jsonErr == nil {
+				strRows := make([]map[string]string, 0, len(rawRows))
+				for _, row := range rawRows {
+					sr := make(map[string]string, len(row))
+					for k, v := range row {
+						sr[k] = fmt.Sprintf("%v", v)
+					}
+					strRows = append(strRows, sr)
+				}
+				plan.DatasetRows = strRows
+			}
+		}
+	}
 
 	// Look up runner for protocol
 	runner, ok := u.runners.Get(plan.Kind)

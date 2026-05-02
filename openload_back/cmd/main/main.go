@@ -9,6 +9,7 @@ import (
 
 	"openload-backend/config"
 	appanalytics "openload-backend/internal/application/analytics"
+	appdataset "openload-backend/internal/application/dataset"
 	appproj "openload-backend/internal/application/project"
 	appscheduled "openload-backend/internal/application/scheduled"
 	appseq "openload-backend/internal/application/sequence"
@@ -64,22 +65,25 @@ func main() {
 	analyticsRepo := infrapgres.NewAnalyticsRepository(db)
 	scheduledRepo := infrapgres.NewScheduledRunRepository(db)
 	sequenceRepo := infrapgres.NewSequenceRepository(db)
+	datasetRepo := infrapgres.NewDatasetRepository(db)
 	historyRepo := infraclickhouse.NewHistoryRepository(chDB)
 
 	// Use cases
 	projectUsecase := appproj.New(projectRepo)
-	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager, progressRegistry)
+	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager, progressRegistry, datasetRepo)
 	scheduledUsecase := appscheduled.NewUseCase(scheduledRepo, projectRepo, analyticsUsecase)
 	sequenceUsecase := appseq.NewUseCase(sequenceRepo, projectRepo)
+	datasetUsecase := appdataset.NewUseCase(datasetRepo, projectRepo)
 
 	// HTTP handlers
 	projectHandler := handlers.NewProjectHandler(projectUsecase)
 	analyticsHandler := handlers.NewAnalyticsHandler(analyticsUsecase, projectUsecase, contextManager)
 	scheduledHandler := handlers.NewScheduledHandler(scheduledUsecase, analyticsUsecase)
 	sequenceHandler := handlers.NewSequenceHandler(sequenceUsecase)
+	datasetHandler := handlers.NewDatasetHandler(datasetUsecase)
 
 	// HTTP server
-	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler)
+	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler)
 
 	// Scheduler for executing scheduled runs
 	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase)

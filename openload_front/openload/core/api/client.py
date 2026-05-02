@@ -530,3 +530,189 @@ class ScheduledAPIClient:
             return response.json()
         except httpx.HTTPError:
             return []
+
+
+class PrepareDataAPIClient:
+    """Client for the prepare-data (datasets) API."""
+
+    @classmethod
+    def _get_base_url(cls) -> str:
+        """Get or cache the base URL."""
+        return AnalyticsAPIClient._get_base_url()
+
+    @classmethod
+    def _get_client(cls) -> httpx.Client:
+        """Get or create shared HTTP client."""
+        return AnalyticsAPIClient._get_client()
+
+    @classmethod
+    def list_datasets(cls, **filters) -> list[dict]:
+        """Get list of datasets. Returns empty list on error."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.get(f"{base_url}/api/v1/datasets", params=filters)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return []
+
+    @classmethod
+    def get_dataset(cls, dataset_id: str) -> dict | None:
+        """Get a specific dataset. Returns None on error."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.get(f"{base_url}/api/v1/datasets/{dataset_id}")
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return None
+
+    @classmethod
+    def create_dataset(cls, payload: dict) -> dict:
+        """Create a new dataset."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.post(
+                f"{base_url}/api/v1/datasets",
+                json=payload,
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            return {
+                "ok": False,
+                "status_code": response.status_code if response else None,
+                "error": response.text if response else str(exc),
+            }
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def update_dataset(cls, dataset_id: str, payload: dict) -> dict:
+        """Update an existing dataset."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.put(
+                f"{base_url}/api/v1/datasets/{dataset_id}",
+                json=payload,
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            return {
+                "ok": False,
+                "status_code": response.status_code if response else None,
+                "error": response.text if response else str(exc),
+            }
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def delete_dataset(cls, dataset_id: str) -> dict:
+        """Delete a dataset."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.delete(f"{base_url}/api/v1/datasets/{dataset_id}")
+            response.raise_for_status()
+            return {"ok": True}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def execute_dataset(cls, dataset_id: str) -> dict:
+        """Execute a dataset (run requests and collect rows)."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.post(
+                f"{base_url}/api/v1/datasets/{dataset_id}/execute",
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            return {
+                "ok": False,
+                "status_code": response.status_code if response else None,
+                "error": response.text if response else str(exc),
+            }
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def preview_dataset(cls, dataset_id: str) -> dict:
+        """Preview dataset execution (run once, don't save)."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.post(
+                f"{base_url}/api/v1/datasets/{dataset_id}/preview",
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError as exc:
+            return {"rows": [], "error": str(exc)}
+
+    @classmethod
+    def regenerate_dataset(cls, dataset_id: str) -> dict:
+        """Regenerate dataset rows with same config."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.post(
+                f"{base_url}/api/v1/datasets/{dataset_id}/regenerate",
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            return {
+                "ok": False,
+                "status_code": response.status_code if response else None,
+                "error": response.text if response else str(exc),
+            }
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def clone_dataset(cls, dataset_id: str) -> dict:
+        """Clone a dataset to create a copy."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.post(
+                f"{base_url}/api/v1/datasets/{dataset_id}/clone",
+            )
+            response.raise_for_status()
+            return {"ok": True, "data": response.json()}
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            return {
+                "ok": False,
+                "status_code": response.status_code if response else None,
+                "error": response.text if response else str(exc),
+            }
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @classmethod
+    def get_rows(cls, dataset_id: str, page: int = 1, page_size: int = 100) -> dict:
+        """Get paginated rows from a dataset."""
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.get(
+                f"{base_url}/api/v1/datasets/{dataset_id}/rows",
+                params={"page": page, "page_size": page_size},
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError:
+            return {"rows": [], "total": 0, "page": page, "page_size": page_size}

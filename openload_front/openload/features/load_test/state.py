@@ -110,6 +110,7 @@ class HTTPRouteConfig(BaseModel):
     timeout_ms: str = "0"
     extractors: list[ExtractorConfig] = Field(default_factory=list)
     injections: list[InjectionConfig] = Field(default_factory=list)
+    dataset_injections: list[InjectionConfig] = Field(default_factory=list)
     validators: list[ValidatorConfig] = Field(default_factory=list)
 
 
@@ -191,6 +192,12 @@ class LoadTestState(rx.State):
     services_list: list[str] = []
     selected_service_iid: str = ""
     show_no_services_toast: bool = False
+
+    # Dataset selection
+    selected_dataset_id: str = ""
+    selected_dataset_name: str = ""
+    selected_dataset_columns: list[str] = []
+    datasets_list: list[dict] = []
 
     # Import dialog state
     import_dialog_for_route: int = -1
@@ -306,6 +313,7 @@ class LoadTestState(rx.State):
     def on_mount_combined(self) -> None:
         self.on_mount_prefill()
         self._load_projects()
+        self.load_datasets()
 
     def on_select_project(self, iid: str) -> None:
         self.selected_project_iid = iid
@@ -323,6 +331,34 @@ class LoadTestState(rx.State):
 
     def on_select_service(self, iid: str) -> None:
         self.selected_service_iid = iid
+
+    def load_datasets(self) -> None:
+        from ...core.api import PrepareDataAPIClient
+
+        try:
+            data = PrepareDataAPIClient().list_datasets(status="completed")
+            if isinstance(data, list):
+                self.datasets_list = [
+                    {"id": d.get("dataset_id", ""), "name": d.get("name", ""), "columns": d.get("columns", [])}
+                    for d in data
+                ]
+        except Exception as e:
+            logger.error(f"Failed to load datasets: {e}")
+            self.datasets_list = []
+
+    def on_select_dataset(self, name: str) -> None:
+        """Select a dataset by its display name (what rx.select gives us)."""
+        if not name:
+            self.selected_dataset_id = ""
+            self.selected_dataset_name = ""
+            self.selected_dataset_columns = []
+            return
+        for d in self.datasets_list:
+            if d["name"] == name:
+                self.selected_dataset_id = d["id"]
+                self.selected_dataset_name = d["name"]
+                self.selected_dataset_columns = d.get("columns", [])
+                return
 
     # ── Main-scenario route CRUD (unchanged, used by active-scenario dispatch) ─
 
@@ -1008,6 +1044,22 @@ class LoadTestState(rx.State):
         setattr(routes[route_index].injections[idx], field, value)
         self._set_active_routes(routes)
 
+    def add_active_dataset_injection(self, route_index: int) -> None:
+        routes = self._get_active_routes()
+        routes[route_index].dataset_injections.append(InjectionConfig())
+        self._set_active_routes(routes)
+
+    def remove_active_dataset_injection(self, route_index: int, idx: int) -> None:
+        routes = self._get_active_routes()
+        if 0 <= idx < len(routes[route_index].dataset_injections):
+            routes[route_index].dataset_injections.pop(idx)
+        self._set_active_routes(routes)
+
+    def update_active_dataset_injection(self, route_index: int, idx: int, field: str, value: str) -> None:
+        routes = self._get_active_routes()
+        setattr(routes[route_index].dataset_injections[idx], field, value)
+        self._set_active_routes(routes)
+
     # ── Active-scenario HTTP validators ───────────────────────────────────────
 
     def add_active_http_validator(self, route_index: int) -> None:
@@ -1227,6 +1279,10 @@ class LoadTestState(rx.State):
     # ── Computed vars ──────────────────────────────────────────────────────────
 
     @rx.var
+    def dataset_name_options(self) -> list[str]:
+        return [d["name"] for d in self.datasets_list if d.get("name")]
+
+    @rx.var
     def pre_scenarios(self) -> list[ScenarioConfig]:
         return sorted([s for s in self.scenarios if s.role == "pre"], key=lambda s: s.order)
 
@@ -1399,9 +1455,12 @@ class LoadTestState(rx.State):
                 rd["extractors"] = [
                     {"source": e.source, "rule": e.rule, "var_name": e.var_name} for e in route.extractors
                 ]
-            if route.injections:
+            all_injections = list(route.injections) + list(route.dataset_injections)
+            if all_injections:
                 rd["injections"] = [
-                    {"into": inj.into, "key": inj.key, "var_name": inj.var_name} for inj in route.injections
+                    {"into": inj.into, "key": inj.key, "var_name": inj.var_name}
+                    for inj in all_injections
+                    if inj.key and inj.var_name
                 ]
             if route.validators:
                 rd["validators"] = [{"type": v.type, "rule": v.rule} for v in route.validators if v.rule]
@@ -1448,7 +1507,7 @@ class LoadTestState(rx.State):
             elif self.warmup_mode == "workers" and self.warmup_workers:
                 load_shape["warmup_workers"] = int(self.warmup_workers or "0")
 
-        return {
+        payload: dict = {
             "name": self.test_name or "Untitled load test",
             "kind": "http",
             "target_url": self.target_url,
@@ -1460,6 +1519,9 @@ class LoadTestState(rx.State):
             "project_iid": self.selected_project_iid,
             "service_iid": self.selected_service_iid,
         }
+        if self.selected_dataset_id:
+            payload["dataset_id"] = self.selected_dataset_id
+        return payload
 
     @rx.var
     def http_payload_preview(self) -> str:
