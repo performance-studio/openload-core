@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"net/url"
 	"regexp"
@@ -510,9 +511,15 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 
 	// Load dataset rows if a dataset is attached to this run
 	if request.DatasetID != "" && u.datasetRepo != nil {
-		if ds, err := u.datasetRepo.GetByDatasetID(context.Background(), request.DatasetID); err == nil {
+		lookupCtx, lookupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer lookupCancel()
+		if ds, err := u.datasetRepo.GetByDatasetID(lookupCtx, request.DatasetID); err != nil {
+			log.Printf("run %s: failed to load dataset %s: %v", run.RunID, request.DatasetID, err)
+		} else {
 			var rawRows []map[string]any
-			if jsonErr := json.Unmarshal([]byte(ds.RowsJSON), &rawRows); jsonErr == nil {
+			if jsonErr := json.Unmarshal([]byte(ds.RowsJSON), &rawRows); jsonErr != nil {
+				log.Printf("run %s: failed to unmarshal dataset rows: %v", run.RunID, jsonErr)
+			} else {
 				strRows := make([]map[string]string, 0, len(rawRows))
 				for _, row := range rawRows {
 					sr := make(map[string]string, len(row))
@@ -814,10 +821,19 @@ func buildRunName(request CreateRunRequest) string {
 	return fmt.Sprintf("%s load test", strings.ToUpper(kind[:1])+kind[1:])
 }
 
+// RunValidationError is returned for invalid request fields so the delivery layer can respond with 400.
+type RunValidationError struct{ msg string }
+
+func (e RunValidationError) Error() string { return e.msg }
+
+func runValidationErrorf(format string, args ...any) RunValidationError {
+	return RunValidationError{msg: fmt.Sprintf(format, args...)}
+}
+
 func validateCreateRunRequest(request CreateRunRequest) error {
 	kind := strings.TrimSpace(request.Kind)
 	if kind == "" {
-		return fmt.Errorf("kind is required")
+		return runValidationErrorf("kind is required")
 	}
 
 	validKinds := []string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindWebSocket}
@@ -829,61 +845,61 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 		}
 	}
 	if !isValidKind {
-		return fmt.Errorf("kind must be one of: http, grpc, websocket")
+		return runValidationErrorf("kind must be one of: http, grpc, websocket")
 	}
 
 	targetURL := strings.TrimSpace(request.TargetURL)
 	if targetURL == "" {
-		return fmt.Errorf("target_url is required")
+		return runValidationErrorf("target_url is required")
 	}
 
 	parsedURL, err := url.ParseRequestURI(targetURL)
 	if err != nil || parsedURL.Scheme == "" || parsedURL.Host == "" {
-		return fmt.Errorf("target_url must be an absolute URL")
+		return runValidationErrorf("target_url must be an absolute URL")
 	}
 
 	if request.LoadShape.LoadValue <= 0 {
-		return fmt.Errorf("load_shape.load_value must be greater than 0")
+		return runValidationErrorf("load_shape.load_value must be greater than 0")
 	}
 
 	loadMode := strings.TrimSpace(request.LoadMode)
 	if loadMode != domexec.LoadModeWorkers && loadMode != domexec.LoadModeRPS {
-		return fmt.Errorf("load_mode must be '%s' or '%s'", domexec.LoadModeWorkers, domexec.LoadModeRPS)
+		return runValidationErrorf("load_mode must be '%s' or '%s'", domexec.LoadModeWorkers, domexec.LoadModeRPS)
 	}
 
-	if request.LoadShape.RampUpSeconds <= 0 {
-		return fmt.Errorf("load_shape.ramp_up_seconds must be greater than 0")
+	if request.LoadShape.RampUpSeconds < 0 {
+		return runValidationErrorf("load_shape.ramp_up_seconds must be 0 or greater")
 	}
 
 	if request.LoadShape.DurationSeconds <= 0 {
-		return fmt.Errorf("load_shape.duration_seconds must be greater than 0")
+		return runValidationErrorf("load_shape.duration_seconds must be greater than 0")
 	}
 
 	if len(request.Routes) == 0 {
-		return fmt.Errorf("at least one route is required")
+		return runValidationErrorf("at least one route is required")
 	}
 
 	for index, route := range request.Routes {
 		if strings.TrimSpace(route.Method) == "" {
-			return fmt.Errorf("routes[%d].method is required", index)
+			return runValidationErrorf("routes[%d].method is required", index)
 		}
 
 		if strings.TrimSpace(route.Path) == "" {
-			return fmt.Errorf("routes[%d].path is required", index)
+			return runValidationErrorf("routes[%d].path is required", index)
 		}
 
 		if route.Weight <= 0 {
-			return fmt.Errorf("routes[%d].weight must be greater than 0", index)
+			return runValidationErrorf("routes[%d].weight must be greater than 0", index)
 		}
 
 		// WebSocket routes don't require HTTP status codes
 		if strings.ToUpper(strings.TrimSpace(route.Method)) != "WS" {
 			if route.SuccessCriteria.ExpectedStatusCode < 100 || route.SuccessCriteria.ExpectedStatusCode > 599 {
-				return fmt.Errorf("routes[%d].success_criteria.expected_status_code must be a valid HTTP status", index)
+				return runValidationErrorf("routes[%d].success_criteria.expected_status_code must be a valid HTTP status", index)
 			}
 
 			if route.SuccessCriteria.P99LatencyMS <= 0 {
-				return fmt.Errorf("routes[%d].success_criteria.p99_latency_ms must be greater than 0", index)
+				return runValidationErrorf("routes[%d].success_criteria.p99_latency_ms must be greater than 0", index)
 			}
 		}
 	}

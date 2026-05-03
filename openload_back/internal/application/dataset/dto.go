@@ -77,19 +77,20 @@ type DatasetResponse struct {
 }
 
 type DatasetListItem struct {
-	DatasetID   string `json:"dataset_id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	CollectMode string `json:"collect_mode"`
-	Scope       string `json:"scope"`
-	Visibility  string `json:"visibility"`
-	RowCount    int    `json:"row_count"`
-	Version     int    `json:"version"`
-	Status      string `json:"status"`
-	ProjectIID  string `json:"project_iid,omitempty"`
-	ServiceIID  string `json:"service_iid,omitempty"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	DatasetID   string   `json:"dataset_id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	CollectMode string   `json:"collect_mode"`
+	Columns     []string `json:"columns"`
+	Scope       string   `json:"scope"`
+	Visibility  string   `json:"visibility"`
+	RowCount    int      `json:"row_count"`
+	Version     int      `json:"version"`
+	Status      string   `json:"status"`
+	ProjectIID  string   `json:"project_iid,omitempty"`
+	ServiceIID  string   `json:"service_iid,omitempty"`
+	CreatedAt   string   `json:"created_at"`
+	UpdatedAt   string   `json:"updated_at"`
 }
 
 type RowsResponse struct {

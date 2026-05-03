@@ -9,6 +9,7 @@ from copy import deepcopy
 
 import reflex as rx
 
+from openload_front.openload.shared.utils.validation import parse_positive_int
 from pydantic import BaseModel, Field
 
 from ...core.api import PrepareDataAPIClient
@@ -366,6 +367,13 @@ class PrepareDataState(rx.State):
     # ------------------------------------------------------------------ wizard navigation
 
     def wizard_next(self):
+        if self.wizard_step == 2:
+            for i, route in enumerate(self.wizard_main_routes):
+                tms = route.get("timeout_ms", "0") or "0"
+                err = parse_positive_int(tms, f"Route {i + 1}: Request Timeout", 0)
+                if err:
+                    yield rx.toast.error(err, duration=4000)
+                    return
         if self.wizard_can_advance:
             self.wizard_step += 1
             self.wizard_error = ""
@@ -738,7 +746,7 @@ class PrepareDataState(rx.State):
 
     def set_wizard_retention_days(self, v: str) -> None:
         try:
-            self.wizard_retention_days = int(v) if v else 0
+            self.wizard_retention_days = max(0, int(v)) if v else 0
         except ValueError:
             self.wizard_retention_days = 0
 

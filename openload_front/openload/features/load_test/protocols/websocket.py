@@ -446,11 +446,16 @@ class WebSocketProtocol(ProtocolPlugin):
                     on_change=lambda v: LoadTestState.update_active_ws_dataset_injection(route_index, didx, "key", v),  # type: ignore[reportCallIssue]
                     flex="1",
                 ),
-                rx.select(
-                    LoadTestState.selected_dataset_columns,
-                    placeholder="column…",
-                    value=dinj.var_name,
-                    on_change=lambda v: LoadTestState.update_active_ws_dataset_injection(route_index, didx, "var_name", v),  # type: ignore[reportCallIssue]
+                rx.box(
+                    rx.select(
+                        LoadTestState.selected_dataset_columns,
+                        placeholder="column…",
+                        value=dinj.var_name,
+                        on_change=lambda v: LoadTestState.update_active_ws_dataset_injection(
+                            route_index, didx, "var_name", v
+                        ),  # type: ignore[reportCallIssue]
+                        width="100%",
+                    ),
                     flex="1",
                 ),
                 rx.icon_button(

@@ -153,7 +153,7 @@ func (uc *UseCase) CreateDataset(ctx context.Context, req *CreateDatasetRequest)
 func (uc *UseCase) GetDataset(ctx context.Context, datasetID string) (*DatasetResponse, error) {
 	ds, err := uc.repo.GetByDatasetID(ctx, datasetID)
 	if err != nil {
-		return nil, domdataset.ErrDatasetNotFound
+		return nil, err
 	}
 	return uc.entityToResponse(ds), nil
 }
@@ -187,11 +187,16 @@ func (uc *UseCase) ListDatasets(ctx context.Context, req *ListDatasetsRequest) (
 
 	items := make([]DatasetListItem, len(datasets))
 	for i, ds := range datasets {
+		var columns []string
+		if err := json.Unmarshal([]byte(ds.ColumnsJSON), &columns); err != nil {
+			columns = []string{}
+		}
 		items[i] = DatasetListItem{
 			DatasetID:   ds.DatasetID,
 			Name:        ds.Name,
 			Description: ds.Description,
 			CollectMode: ds.CollectMode,
+			Columns:     columns,
 			Scope:       ds.Scope,
 			Visibility:  ds.Visibility,
 			RowCount:    ds.RowCount,
@@ -209,7 +214,7 @@ func (uc *UseCase) ListDatasets(ctx context.Context, req *ListDatasetsRequest) (
 func (uc *UseCase) UpdateDataset(ctx context.Context, datasetID string, req *UpdateDatasetRequest) (*DatasetResponse, error) {
 	ds, err := uc.repo.GetByDatasetID(ctx, datasetID)
 	if err != nil {
-		return nil, domdataset.ErrDatasetNotFound
+		return nil, err
 	}
 
 	if req.Name == "" {
@@ -275,7 +280,7 @@ func (uc *UseCase) UpdateDataset(ctx context.Context, datasetID string, req *Upd
 func (uc *UseCase) DeleteDataset(ctx context.Context, datasetID string) error {
 	ds, err := uc.repo.GetByDatasetID(ctx, datasetID)
 	if err != nil {
-		return domdataset.ErrDatasetNotFound
+		return err
 	}
 	return uc.repo.Delete(ctx, ds.ID)
 }
@@ -315,8 +320,14 @@ func (uc *UseCase) runExecution(ctx context.Context, ds *domdataset.Dataset, inc
 	for i, ext := range extractors {
 		columns[i] = ext.Column
 	}
-	columnsJSON, _ := json.Marshal(columns)
-	rowsJSON, _ := json.Marshal(rows)
+	columnsJSON, err := json.Marshal(columns)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal columns: %w", err)
+	}
+	rowsJSON, err := json.Marshal(rows)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal rows: %w", err)
+	}
 	ds.ColumnsJSON = string(columnsJSON)
 	ds.RowsJSON = string(rowsJSON)
 	ds.RowCount = len(rows)
@@ -336,7 +347,7 @@ func (uc *UseCase) runExecution(ctx context.Context, ds *domdataset.Dataset, inc
 func (uc *UseCase) ExecuteDataset(ctx context.Context, datasetID string) (*DatasetResponse, error) {
 	ds, err := uc.repo.GetByDatasetID(ctx, datasetID)
 	if err != nil {
-		return nil, domdataset.ErrDatasetNotFound
+		return nil, err
 	}
 	if ds.Status == "running" {
 		return nil, domdataset.ErrDatasetNotReady
@@ -347,7 +358,7 @@ func (uc *UseCase) ExecuteDataset(ctx context.Context, datasetID string) (*Datas
 func (uc *UseCase) PreviewDataset(ctx context.Context, datasetID string) (*PreviewResponse, error) {
 	ds, err := uc.repo.GetByDatasetID(ctx, datasetID)
 	if err != nil {
-		return nil, domdataset.ErrDatasetNotFound
+		return nil, err
 	}
 
 	mainRoutes, preRoutes, postRoutes, extractors := uc.unmarshalRoutes(ds)
@@ -377,7 +388,7 @@ func (uc *UseCase) PreviewDataset(ctx context.Context, datasetID string) (*Previ
 func (uc *UseCase) RegenerateDataset(ctx context.Context, datasetID string) (*DatasetResponse, error) {
 	ds, err := uc.repo.GetByDatasetID(ctx, datasetID)
 	if err != nil {
-		return nil, domdataset.ErrDatasetNotFound
+		return nil, err
 	}
 	if ds.Status == "running" {
 		return nil, domdataset.ErrDatasetNotReady
@@ -388,7 +399,7 @@ func (uc *UseCase) RegenerateDataset(ctx context.Context, datasetID string) (*Da
 func (uc *UseCase) CloneDataset(ctx context.Context, datasetID string) (*DatasetResponse, error) {
 	source, err := uc.repo.GetByDatasetID(ctx, datasetID)
 	if err != nil {
-		return nil, domdataset.ErrDatasetNotFound
+		return nil, err
 	}
 
 	// Copies rows only if the source is completed; otherwise start fresh as a draft.
@@ -439,12 +450,12 @@ func (uc *UseCase) CloneDataset(ctx context.Context, datasetID string) (*Dataset
 func (uc *UseCase) GetRows(ctx context.Context, datasetID string, req *RowsRequest) (*RowsResponse, error) {
 	ds, err := uc.repo.GetByDatasetID(ctx, datasetID)
 	if err != nil {
-		return nil, domdataset.ErrDatasetNotFound
+		return nil, err
 	}
 
 	var rows []map[string]any
 	if err := json.Unmarshal([]byte(ds.RowsJSON), &rows); err != nil {
-		log.Printf("dataset %s: failed to unmarshal rows: %v", ds.DatasetID, err)
+		return nil, fmt.Errorf("dataset rows data is corrupt: %w", err)
 	}
 
 	total := len(rows)
@@ -554,9 +565,11 @@ func (uc *UseCase) executeRepeatMode(ctx context.Context, targetURL string, preR
 		}
 		rows = append(rows, row)
 
-		// Post-routes run per iteration; errors are ignored
+		// Post-routes run per iteration; errors are intentionally non-fatal
 		for _, route := range postRoutes {
-			_, _ = uc.makeHTTPRequest(ctx, uc.httpClient, targetURL, route, iterVars)
+			if _, err := uc.makeHTTPRequest(ctx, uc.httpClient, targetURL, route, iterVars); err != nil {
+				log.Printf("post-route failed (non-fatal): %v", err)
+			}
 		}
 	}
 
@@ -573,9 +586,16 @@ func (uc *UseCase) executeBatchMode(ctx context.Context, targetURL string, preRo
 		return nil, err
 	}
 
-	body, err := uc.makeHTTPRequest(ctx, uc.httpClient, targetURL, mainRoutes[len(mainRoutes)-1], sessionVars)
-	if err != nil {
-		return nil, err
+	// Execute all main routes sequentially; the last response is the array source.
+	var body string
+	for _, route := range mainRoutes {
+		body, err = uc.makeHTTPRequest(ctx, uc.httpClient, targetURL, route, sessionVars)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range uc.extractRouteVars(body, route) {
+			sessionVars[k] = v
+		}
 	}
 
 	var data interface{}
@@ -589,7 +609,10 @@ func (uc *UseCase) executeBatchMode(ctx context.Context, targetURL string, preRo
 	for _, item := range arrayData {
 		if itemMap, ok := item.(map[string]interface{}); ok {
 			row := map[string]any{}
-			itemBody, _ := json.Marshal(itemMap)
+			itemBody, err := json.Marshal(itemMap)
+			if err != nil {
+				continue
+			}
 			for _, ext := range extractors {
 				row[ext.Column] = uc.extract(string(itemBody), ext)
 			}
@@ -714,6 +737,24 @@ func (uc *UseCase) makeHTTPRequest(ctx context.Context, client *http.Client, tar
 		return "", err
 	}
 
+	// Enforce expected_status_code (default 200).
+	expectedStatus := 200
+	if v, ok := route["expected_status_code"]; ok {
+		switch s := v.(type) {
+		case float64:
+			expectedStatus = int(s)
+		case int:
+			expectedStatus = s
+		case string:
+			if parsed, err := strconv.Atoi(s); err == nil {
+				expectedStatus = parsed
+			}
+		}
+	}
+	if resp.StatusCode != expectedStatus {
+		return "", fmt.Errorf("unexpected status %d (expected %d): %s", resp.StatusCode, expectedStatus, string(bodyBytes))
+	}
+
 	return string(bodyBytes), nil
 }
 
@@ -755,7 +796,9 @@ func (uc *UseCase) extractRouteVars(body string, route map[string]interface{}) m
 // getCompiledRegex returns a cached *regexp.Regexp for the given pattern.
 func (uc *UseCase) getCompiledRegex(pattern string) (*regexp.Regexp, error) {
 	if cached, ok := uc.regexCache.Load(pattern); ok {
-		return cached.(*regexp.Regexp), nil
+		if re, ok := cached.(*regexp.Regexp); ok {
+			return re, nil
+		}
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
@@ -793,6 +836,9 @@ func (uc *UseCase) resolveTemplates(s string, vars map[string]string) string {
 			n := 8
 			if len(parts) >= 2 {
 				fmt.Sscanf(parts[1], "%d", &n)
+				if n < 1 || n > 256 {
+					n = 8
+				}
 			}
 			return randomAlphaString(n)
 		case "random_email":

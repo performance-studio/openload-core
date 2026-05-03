@@ -16,6 +16,7 @@ from ...core.api import AnalyticsAPIClient, ProjectAPIClient, ScheduledAPIClient
 from ...core.services.project_service import get_projects
 from ...shared.constants.filters import HTTPMethod, LoadProfile, Protocol
 from ...shared.utils import parse_query_params
+from ...shared.utils.validation import parse_positive_int
 
 logger = logging.getLogger(__name__)
 
@@ -311,10 +312,12 @@ class LoadTestState(rx.State):
             logger.error(f"Failed to load projects for load test: {e}", exc_info=True)
             self.projects_list = []
 
-    def on_mount_combined(self) -> None:
-        self.on_mount_prefill()
+    def on_mount_combined(self):
         self._load_projects()
         self.load_datasets()
+        warnings = self.on_mount_prefill()  # must run after datasets are loaded so dataset_id can be restored
+        for w in warnings:
+            yield rx.toast.warning(w, duration=6000)
 
     def on_select_project(self, iid: str) -> None:
         self.selected_project_iid = iid
@@ -347,15 +350,15 @@ class LoadTestState(rx.State):
             logger.error(f"Failed to load datasets: {e}")
             self.datasets_list = []
 
-    def on_select_dataset(self, name: str) -> None:
-        """Select a dataset by its display name (what rx.select gives us)."""
-        if not name:
+    def on_select_dataset(self, dataset_id: str) -> None:
+        """Select a dataset by its ID (rx.select.root passes item value)."""
+        if not dataset_id:
             self.selected_dataset_id = ""
             self.selected_dataset_name = ""
             self.selected_dataset_columns = []
             return
         for d in self.datasets_list:
-            if d["name"] == name:
+            if d["id"] == dataset_id:
                 self.selected_dataset_id = d["id"]
                 self.selected_dataset_name = d["name"]
                 self.selected_dataset_columns = d.get("columns", [])
@@ -1296,10 +1299,6 @@ class LoadTestState(rx.State):
     # ── Computed vars ──────────────────────────────────────────────────────────
 
     @rx.var
-    def dataset_name_options(self) -> list[str]:
-        return [d["name"] for d in self.datasets_list if d.get("name")]
-
-    @rx.var
     def pre_scenarios(self) -> list[ScenarioConfig]:
         return sorted([s for s in self.scenarios if s.role == "pre"], key=lambda s: s.order)
 
@@ -1786,11 +1785,74 @@ class LoadTestState(rx.State):
 
     # ── Submission ─────────────────────────────────────────────────────────────
 
+    def _validate_numeric_fields(self) -> list[str]:
+        """Return a list of human-readable validation error messages for numeric fields."""
+        errors = []
+
+        # Global load shape fields
+        err = parse_positive_int(self.load_value or "", "Workers / Target RPS", 1)
+        if err:
+            errors.append(err)
+
+        err = parse_positive_int(self.ramp_up_seconds or "0", "Ramp-Up Seconds", 0)
+        if err:
+            errors.append(err)
+
+        err = parse_positive_int(self.duration_seconds or "", "Duration Seconds", 1)
+        if err:
+            errors.append(err)
+
+        if self.enable_warmup:
+            err = parse_positive_int(self.warmup_duration_seconds or "", "Warmup Duration", 1)
+            if err:
+                errors.append(err)
+            if self.warmup_mode == "rps" and self.warmup_rps:
+                err = parse_positive_int(self.warmup_rps, "Warmup RPS", 1)
+                if err:
+                    errors.append(err)
+            if self.warmup_mode == "workers" and self.warmup_workers:
+                err = parse_positive_int(self.warmup_workers, "Warmup Workers", 1)
+                if err:
+                    errors.append(err)
+
+        self._validate_routes(errors)
+        return errors
+
+    def _validate_routes(self, errors: list[str]) -> None:
+        """Validate per-route numeric fields. Routes can be HTTP or WebSocket depending on active tab."""
+        routes = self.ws_routes if self.active_tab == "websocket" else self.http_routes
+        route_type = "WS Route" if self.active_tab == "websocket" else "Route"
+
+        for i, route in enumerate(routes):
+            label = f"{route_type} {i + 1}"
+            err = parse_positive_int(route.weight or "", f"{label}: Weight", 1)
+            if err:
+                errors.append(err)
+            err = parse_positive_int(route.p99_latency_ms or "", f"{label}: P99 Max RT", 1)
+            if err:
+                errors.append(err)
+            err = parse_positive_int(route.timeout_ms or "0", f"{label}: Request Timeout", 0)
+            if err:
+                errors.append(err)
+
+            if self.active_tab == "websocket":
+                err = parse_positive_int(route.read_timeout_ms or "0", f"{label}: Read Timeout", 0)
+                if err:
+                    errors.append(err)
+
     def submit_http_test(self) -> None:
         self.is_submitting = True
         self.submission_error = False
         self.submission_message = ""
         self.last_response = ""
+
+        # Validate numeric fields before sending
+        field_errors = self._validate_numeric_fields()
+        if field_errors:
+            for msg in field_errors:
+                yield rx.toast.error(msg, duration=5000)
+            self.is_submitting = False
+            return
 
         if self.run_type == "scheduled":
             if not self.cron_expression.strip():
@@ -1840,6 +1902,7 @@ class LoadTestState(rx.State):
             else:
                 error = response.get("error", "Unknown error")
                 self.submission_message = f"Run request failed: {error}"
+                yield rx.toast.error(f"Run failed: {error}", duration=6000)
 
         self.is_submitting = False
         self.submission_error = not response.get("ok")
@@ -1889,15 +1952,14 @@ class LoadTestState(rx.State):
 
     # ── Prefill ────────────────────────────────────────────────────────────────
 
-    def on_mount_prefill(self) -> None:
+    def on_mount_prefill(self) -> list:
         try:
             url_str = str(self.router.url)
             params = parse_query_params(url_str)
 
             repeat_run_id = params.get("repeat_run_id")
             if repeat_run_id:
-                self._load_repeat_run(repeat_run_id)
-                return
+                return self._load_repeat_run(repeat_run_id)
 
             target_url = params.get("target_url")
             tab = params.get("tab")
@@ -1914,6 +1976,7 @@ class LoadTestState(rx.State):
                 self.selected_service_iid = service_iid
         except Exception:
             pass
+        return []
 
     def _load_ws_route_config(self, route_config: dict) -> WebSocketRouteConfig:
         """Deserialize a route config dict into WebSocketRouteConfig."""
@@ -2126,11 +2189,21 @@ class LoadTestState(rx.State):
             routes = config.get("routes", [])
             self.grpc_routes = [self._load_grpc_route_config(r) for r in routes] if routes else [default_grpc_route()]
 
-    def _load_repeat_run(self, run_id: str) -> None:
+        dataset_id = config.get("dataset_id", "")
+        if dataset_id:
+            self.on_select_dataset(dataset_id)
+        else:
+            self.selected_dataset_id = ""
+            self.selected_dataset_name = ""
+            self.selected_dataset_columns = []
+
+    def _load_repeat_run(self, run_id: str) -> list:
+        """Returns list of warning strings for resources that no longer exist."""
+        warnings = []
         try:
             run_data = AnalyticsAPIClient.get_run(run_id)
             if not run_data:
-                return
+                return warnings
             config_json = (
                 run_data.get("config_json") if isinstance(run_data, dict) else getattr(run_data, "config_json", None)
             )
@@ -2141,15 +2214,29 @@ class LoadTestState(rx.State):
                 run_data.get("service_iid") if isinstance(run_data, dict) else getattr(run_data, "service_iid", None)
             )
             if not config_json:
-                return
+                return warnings
             config = json.loads(config_json)
             self._apply_config_dict(config)
+
             if project_iid:
                 self.on_select_project(project_iid)
+                if project_iid not in self.projects_list:
+                    self.selected_project_iid = ""
+                    warnings.append(f"Project '{project_iid}' no longer exists — project cleared.")
+
             if service_iid:
-                self.selected_service_iid = service_iid
+                if service_iid in self.services_list:
+                    self.selected_service_iid = service_iid
+                else:
+                    warnings.append(f"Service '{service_iid}' no longer exists — service cleared.")
+
+            dataset_id = config.get("dataset_id", "")
+            if dataset_id and not self.selected_dataset_id:
+                warnings.append("The dataset attached to this run no longer exists — dataset cleared.")
+
         except Exception:
             pass
+        return warnings
 
     def prefill_from_scheduled_run(self, run_data: dict) -> None:
         try:
@@ -2200,16 +2287,31 @@ class LoadTestState(rx.State):
             self.paste_payload_error = "Invalid JSON — check your paste and try again."
             return
         self._load_projects()
+        self.load_datasets()
         self._apply_config_dict(config)
+
+        warnings = []
         proj = config.get("project_iid", "")
         svc = config.get("service_iid", "")
         if proj:
             self.on_select_project(proj)
+            if proj not in self.projects_list:
+                self.selected_project_iid = ""
+                warnings.append(f"Project '{proj}' no longer exists — project cleared.")
         if svc:
-            self.selected_service_iid = svc
+            if svc in self.services_list:
+                self.selected_service_iid = svc
+            else:
+                warnings.append(f"Service '{svc}' no longer exists — service cleared.")
+        dataset_id = config.get("dataset_id", "")
+        if dataset_id and not self.selected_dataset_id:
+            warnings.append("The dataset attached to this test no longer exists — dataset cleared.")
+
         self.paste_dialog_open = False
         self.paste_payload_error = ""
         yield rx.toast.success("Payload imported", duration=3000)
+        for w in warnings:
+            yield rx.toast.warning(w, duration=6000)
 
     # ── Internal helpers ───────────────────────────────────────────────────────
 

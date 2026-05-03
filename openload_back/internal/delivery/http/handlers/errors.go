@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	appanalytics "openload-backend/internal/application/analytics"
 	domanalytics "openload-backend/internal/domain/analytics"
 	domdataset "openload-backend/internal/domain/dataset"
 	domproj "openload-backend/internal/domain/project"
@@ -11,6 +12,11 @@ import (
 )
 
 func WriteError(c fiber.Ctx, err error) error {
+	var runValErr appanalytics.RunValidationError
+	if errors.As(err, &runValErr) {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": runValErr.Error()})
+	}
+
 	var projValidationErr domproj.ValidationError
 	if errors.As(err, &projValidationErr) {
 		return c.Status(http.StatusBadRequest).JSON(

@@ -37,6 +37,9 @@ func (h *DatasetHandler) ListDatasets(c fiber.Ctx) error {
 	if req.Limit <= 0 {
 		req.Limit = 50
 	}
+	if req.Limit > 1000 {
+		req.Limit = 1000
+	}
 	if req.Offset < 0 {
 		req.Offset = 0
 	}
@@ -151,7 +154,7 @@ func (h *DatasetHandler) CloneDataset(c fiber.Ctx) error {
 		return WriteError(c, err)
 	}
 
-	return c.JSON(resp)
+	return c.Status(fiber.StatusCreated).JSON(resp)
 }
 
 func (h *DatasetHandler) GetRows(c fiber.Ctx) error {
@@ -170,6 +173,9 @@ func (h *DatasetHandler) GetRows(c fiber.Ctx) error {
 	}
 	if req.PageSize <= 0 {
 		req.PageSize = 100
+	}
+	if req.PageSize > 10000 {
+		req.PageSize = 10000
 	}
 
 	resp, err := h.usecase.GetRows(c.Context(), datasetID, &req)

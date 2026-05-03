@@ -139,11 +139,14 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 on_change=lambda v: LoadTestState.update_active_dataset_injection(route_index, didx, "key", v),  # type: ignore[reportCallIssue]
                 flex="1",
             ),
-            rx.select(
-                LoadTestState.selected_dataset_columns,
-                placeholder="column…",
-                value=dinj.var_name,
-                on_change=lambda v: LoadTestState.update_active_dataset_injection(route_index, didx, "var_name", v),  # type: ignore[reportCallIssue]
+            rx.box(
+                rx.select(
+                    LoadTestState.selected_dataset_columns,
+                    placeholder="column…",
+                    value=dinj.var_name,
+                    on_change=lambda v: LoadTestState.update_active_dataset_injection(route_index, didx, "var_name", v),  # type: ignore[reportCallIssue]
+                    width="100%",
+                ),
                 flex="1",
             ),
             rx.icon_button(
@@ -1115,12 +1118,16 @@ def dataset_source_card() -> rx.Component:
                 width="100%",
             ),
             rx.hstack(
-                rx.select(
-                    LoadTestState.dataset_name_options,
-                    placeholder="— no dataset —",
-                    value=LoadTestState.selected_dataset_name,
+                rx.select.root(
+                    rx.select.trigger(placeholder="— no dataset —", width="280px"),
+                    rx.select.content(
+                        rx.foreach(
+                            LoadTestState.datasets_list,
+                            lambda d: rx.select.item(d["name"], value=d["id"]),
+                        ),
+                    ),
+                    value=LoadTestState.selected_dataset_id,
                     on_change=LoadTestState.on_select_dataset,  # type: ignore[reportCallIssue]
-                    width="280px",
                 ),
                 rx.cond(
                     LoadTestState.selected_dataset_id != "",
