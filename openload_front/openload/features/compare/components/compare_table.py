@@ -2,7 +2,7 @@
 
 import reflex as rx
 
-from ..state import CompareState
+from ....states import CompareState
 
 # Column width specifications (percentage of table width)
 _COLUMN_WIDTHS = ["3%", "3%", "15%", "12%", "8%", "10%", "10%", "10%", "10%", "10%", "9%"]

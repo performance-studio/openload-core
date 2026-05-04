@@ -5,9 +5,9 @@ import re
 
 import reflex as rx
 
-from ...core.api.client import AnalyticsAPIClient
-from ...shared.utils.url import parse_query_param
-from ...states.compare_selection import CompareSelectionState
+from ..core.api.client import AnalyticsAPIClient
+from ..shared.utils.url import parse_query_param
+from ..states.compare_selection_state import CompareSelectionState
 
 logger = logging.getLogger(__name__)
 

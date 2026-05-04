@@ -1,5 +1,5 @@
 from .analytics import analytics
-from .analytics_run import run_analytics  # imports from package/module
+from .analytics_run import run_analytics
 from .compare import compare
 from .create_project import create_project
 from .create_service import create_service

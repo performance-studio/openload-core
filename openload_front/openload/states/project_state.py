@@ -1,5 +1,3 @@
-"""Project feature state (extracted from mega-state)."""
-
 import json
 import logging
 import re
@@ -8,14 +6,14 @@ from copy import deepcopy
 
 import reflex as rx
 
-from ...core.api.client import ProjectAPIClient
-from ...core.entities.project_models import (
+from ..core.api.client import ProjectAPIClient
+from ..core.entities.project_models import (
     GRPCMethodItem,
     HTTPURLItem,
     ProjectModel,
     ServiceModel,
 )
-from ...core.services.project_service import (
+from ..core.services.project_service import (
     create_project,
     create_service,
     delete_project,

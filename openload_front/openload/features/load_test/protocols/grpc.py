@@ -2,6 +2,7 @@
 
 import reflex as rx
 
+from ....states.load_test_state import LoadTestState
 from .base import ProtocolPlugin
 
 
@@ -43,8 +44,6 @@ class GRPCProtocol(ProtocolPlugin):
         return rx.text("See route-level encoding selector below.", size="2")
 
     def render_routes_editor(self) -> rx.Component:
-        from ..state import LoadTestState
-
         def grpc_route_card(route: dict, index: int) -> rx.Component:
             encoding = route.get("encoding", "json")
             return rx.card(

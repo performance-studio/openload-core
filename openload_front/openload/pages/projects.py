@@ -1,7 +1,7 @@
 import reflex as rx
 
-from ..features.projects.state import ProjectState
 from ..shared.components import base_page
+from ..states import ProjectState
 
 
 def _project_card(project: rx.Var) -> rx.Component:

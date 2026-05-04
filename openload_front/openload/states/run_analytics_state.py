@@ -1,4 +1,5 @@
 import asyncio
+import time as _time
 
 from dataclasses import asdict
 
@@ -159,8 +160,6 @@ class RunAnalyticsState(rx.State):
 
     @rx.event(background=True)
     async def poll_progress(self, run_id: str, generation: int):
-        import time as _time
-
         # Throttle intervals (seconds) for expensive sub-fetches.
         # Heavy ops (request_stats, error_events) are polled much less frequently
         # to avoid rebuilding large state arrays on every chart tick.

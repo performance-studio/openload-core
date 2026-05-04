@@ -1,4 +1,4 @@
-"""Analytics feature state."""
+"""Analytics state - manages filters, pagination, and runs data for the analytics page."""
 
 import logging
 
@@ -6,12 +6,12 @@ from urllib.parse import quote
 
 import reflex as rx
 
-from ...core.api import ProjectAPIClient
-from ...core.services.project_service import get_projects
-from ...shared.constants.filters import FilterValue, SortField
-from ...shared.utils import parse_query_param
-from ...states.compare_selection import CompareSelectionState
-from . import api
+from ..core.api import ProjectAPIClient
+from ..core.services.project_service import get_projects
+from ..features.analytics import api
+from ..shared.constants.filters import FilterValue, SortField
+from ..shared.utils import parse_query_param
+from .compare_selection_state import CompareSelectionState
 
 logger = logging.getLogger(__name__)
 

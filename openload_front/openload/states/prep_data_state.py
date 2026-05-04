@@ -11,9 +11,9 @@ import reflex as rx
 
 from pydantic import BaseModel, Field
 
-from ...core.api import PrepareDataAPIClient
-from ...shared.utils import parse_query_params
-from ...shared.utils.validation import parse_positive_int
+from ..core.api import PrepareDataAPIClient
+from ..shared.utils import parse_query_params
+from ..shared.utils.validation import parse_positive_int
 
 logger = logging.getLogger(__name__)
 

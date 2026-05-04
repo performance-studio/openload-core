@@ -1,9 +1,8 @@
 import reflex as rx
 
-from ...features.scheduled.state import ScheduledRunsState
 from ...shared.components import base_page
 from ...shared.components.tabs import TabButton
-from ...states import LoadTestState
+from ...states import LoadTestState, ScheduledRunsState
 from ..create_test.grpc_tab import grpc_tab
 from ..create_test.http_tab import http_tab
 from ..create_test.websocket_tab import websocket_tab
