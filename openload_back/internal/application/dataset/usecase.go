@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -21,22 +22,71 @@ import (
 
 const maxExecutionDuration = 10 * time.Minute
 const maxResponseBodyBytes = 10 * 1024 * 1024 // 10 MB per response
+const maxConcurrentExecutions = 5
 
 // templateRegex compiled once; reused across all resolveTemplates calls.
 var templateRegex = regexp.MustCompile(`\{\{([^}]+)\}\}`)
 
+// privateRanges lists CIDR blocks that must not be reachable from user-supplied URLs.
+var privateRanges = func() []*net.IPNet {
+	blocks := []string{
+		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+		"127.0.0.0/8", "169.254.0.0/16", "::1/128", "fc00::/7",
+	}
+	nets := make([]*net.IPNet, 0, len(blocks))
+	for _, b := range blocks {
+		_, n, _ := net.ParseCIDR(b)
+		nets = append(nets, n)
+	}
+	return nets
+}()
+
+func isPrivateIP(ip net.IP) bool {
+	for _, block := range privateRanges {
+		if block.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// isSafeURL resolves the target host and rejects private/loopback addresses (SSRF mitigation).
+func isSafeURL(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	host := u.Hostname()
+	addrs, err := net.LookupHost(host)
+	if err != nil {
+		return fmt.Errorf("DNS lookup failed for %q: %w", host, err)
+	}
+	for _, addr := range addrs {
+		ip := net.ParseIP(addr)
+		if ip == nil {
+			continue
+		}
+		if isPrivateIP(ip) {
+			return fmt.Errorf("requests to private/loopback addresses are not allowed")
+		}
+	}
+	return nil
+}
+
 type UseCase struct {
-	repo        domdataset.Repository
-	projectRepo domproj.Repository
-	httpClient  *http.Client
-	regexCache  sync.Map // map[string]*regexp.Regexp — caches compiled extractor regexes
+	repo         domdataset.Repository
+	projectRepo  domproj.Repository
+	httpClient   *http.Client
+	regexCache   sync.Map     // map[string]*regexp.Regexp — caches compiled extractor regexes
+	executionSem chan struct{} // limits concurrent dataset executions
 }
 
 func NewUseCase(repo domdataset.Repository, projectRepo domproj.Repository) *UseCase {
 	return &UseCase{
-		repo:        repo,
-		projectRepo: projectRepo,
-		httpClient:  &http.Client{Timeout: 30 * time.Second},
+		repo:         repo,
+		projectRepo:  projectRepo,
+		httpClient:   &http.Client{Timeout: 30 * time.Second},
+		executionSem: make(chan struct{}, maxConcurrentExecutions),
 	}
 }
 
@@ -73,16 +123,22 @@ func (uc *UseCase) CreateDataset(ctx context.Context, req *CreateDatasetRequest)
 	if req.TargetURL != "" && !isValidTargetURL(req.TargetURL) {
 		return nil, domdataset.ErrInvalidTargetURL
 	}
-	if req.RepeatCount < 1 || req.RepeatCount > 1000 {
-		return nil, domdataset.ErrRepeatCountOutOfRange
+	if req.CollectMode == "" {
+		req.CollectMode = "repeat"
+	}
+	if req.CollectMode == "batch" {
+		if req.BatchArrayPath == "" {
+			return nil, domdataset.ErrInvalidBatchArrayPath
+		}
+	} else {
+		if req.RepeatCount < 1 || req.RepeatCount > 1000 {
+			return nil, domdataset.ErrRepeatCountOutOfRange
+		}
 	}
 	if err := validateExtractors(req.Extractors); err != nil {
 		return nil, err
 	}
 
-	if req.CollectMode == "" {
-		req.CollectMode = "repeat"
-	}
 	if req.Scope == "" {
 		req.Scope = "global"
 	}
@@ -229,8 +285,23 @@ func (uc *UseCase) UpdateDataset(ctx context.Context, datasetID string, req *Upd
 	if req.TargetURL != "" && !isValidTargetURL(req.TargetURL) {
 		return nil, domdataset.ErrInvalidTargetURL
 	}
-	if req.RepeatCount < 1 || req.RepeatCount > 1000 {
-		return nil, domdataset.ErrRepeatCountOutOfRange
+	if req.CollectMode == "" {
+		req.CollectMode = "repeat"
+	}
+	if req.CollectMode == "batch" {
+		if req.BatchArrayPath == "" {
+			return nil, domdataset.ErrInvalidBatchArrayPath
+		}
+	} else {
+		if req.RepeatCount < 1 || req.RepeatCount > 1000 {
+			return nil, domdataset.ErrRepeatCountOutOfRange
+		}
+	}
+	if req.Scope == "" {
+		req.Scope = "global"
+	}
+	if req.Visibility == "" {
+		req.Visibility = "owner"
 	}
 	if err := validateExtractors(req.Extractors); err != nil {
 		return nil, err
@@ -288,6 +359,19 @@ func (uc *UseCase) DeleteDataset(ctx context.Context, datasetID string) error {
 // runExecution executes a dataset's routes and persists the result.
 // incrementVersion=true is used by Regenerate; false by first Execute.
 func (uc *UseCase) runExecution(ctx context.Context, ds *domdataset.Dataset, incrementVersion bool) (*DatasetResponse, error) {
+	// Acquire execution slot; reject immediately if at capacity.
+	select {
+	case uc.executionSem <- struct{}{}:
+		defer func() { <-uc.executionSem }()
+	default:
+		return nil, fmt.Errorf("too many concurrent executions — try again shortly")
+	}
+
+	mainRoutes, preRoutes, postRoutes, extractors, err := uc.unmarshalRoutes(ds)
+	if err != nil {
+		return nil, err
+	}
+
 	ds.Status = "running"
 	if err := uc.repo.Update(ctx, ds); err != nil {
 		log.Printf("dataset %s: failed to set status=running: %v", ds.DatasetID, err)
@@ -295,8 +379,6 @@ func (uc *UseCase) runExecution(ctx context.Context, ds *domdataset.Dataset, inc
 
 	execCtx, cancel := context.WithTimeout(ctx, maxExecutionDuration)
 	defer cancel()
-
-	mainRoutes, preRoutes, postRoutes, extractors := uc.unmarshalRoutes(ds)
 
 	var rows []map[string]any
 	var execErr error
@@ -361,15 +443,22 @@ func (uc *UseCase) PreviewDataset(ctx context.Context, datasetID string) (*Previ
 		return nil, err
 	}
 
-	mainRoutes, preRoutes, postRoutes, extractors := uc.unmarshalRoutes(ds)
+	mainRoutes, preRoutes, postRoutes, extractors, err := uc.unmarshalRoutes(ds)
+	if err != nil {
+		return nil, err
+	}
+
+	// Preview is one iteration; cap at 2 minutes to prevent hanging.
+	previewCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 
 	var rows []map[string]any
 	var previewErr error
 
 	if ds.CollectMode == "batch" {
-		rows, previewErr = uc.executeBatchMode(ctx, ds.TargetURL, preRoutes, mainRoutes, postRoutes, extractors, ds.BatchArrayPath)
+		rows, previewErr = uc.executeBatchMode(previewCtx, ds.TargetURL, preRoutes, mainRoutes, postRoutes, extractors, ds.BatchArrayPath)
 	} else {
-		rows, previewErr = uc.executeRepeatMode(ctx, ds.TargetURL, preRoutes, mainRoutes, postRoutes, extractors, 1)
+		rows, previewErr = uc.executeRepeatMode(previewCtx, ds.TargetURL, preRoutes, mainRoutes, postRoutes, extractors, 1)
 	}
 
 	if previewErr != nil {
@@ -478,14 +567,9 @@ func (uc *UseCase) GetRows(ctx context.Context, datasetID string, req *RowsReque
 		end = total
 	}
 
-	pageRows := rows[start:end]
-	if pageRows == nil {
-		pageRows = []map[string]any{}
-	}
-
 	return &RowsResponse{
 		DatasetID: ds.DatasetID,
-		Rows:      pageRows,
+		Rows:      rows[start:end],
 		Total:     total,
 		Page:      page,
 		PageSize:  pageSize,
@@ -493,21 +577,24 @@ func (uc *UseCase) GetRows(ctx context.Context, datasetID string, req *RowsReque
 }
 
 // unmarshalRoutes returns mainRoutes, preRoutes, postRoutes, extractors from a dataset entity.
-func (uc *UseCase) unmarshalRoutes(ds *domdataset.Dataset) (main, pre, post []map[string]interface{}, extractors []DatasetExtractorRequest) {
-	if err := json.Unmarshal([]byte(ds.RoutesJSON), &main); err != nil {
-		log.Printf("dataset %s: failed to unmarshal routes: %v", ds.DatasetID, err)
+// Returns ErrCorruptData if the mandatory routes or extractors JSON cannot be parsed.
+func (uc *UseCase) unmarshalRoutes(ds *domdataset.Dataset) (main, pre, post []map[string]interface{}, extractors []DatasetExtractorRequest, err error) {
+	if err = json.Unmarshal([]byte(ds.RoutesJSON), &main); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("%w: routes: %v", domdataset.ErrCorruptData, err)
 	}
-	if err := json.Unmarshal([]byte(ds.ExtractorsJSON), &extractors); err != nil {
-		log.Printf("dataset %s: failed to unmarshal extractors: %v", ds.DatasetID, err)
+	if err = json.Unmarshal([]byte(ds.ExtractorsJSON), &extractors); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("%w: extractors: %v", domdataset.ErrCorruptData, err)
 	}
 	if ds.PreRoutesJSON != "" && ds.PreRoutesJSON != "null" {
-		if err := json.Unmarshal([]byte(ds.PreRoutesJSON), &pre); err != nil {
-			log.Printf("dataset %s: failed to unmarshal pre-routes: %v", ds.DatasetID, err)
+		if err = json.Unmarshal([]byte(ds.PreRoutesJSON), &pre); err != nil {
+			log.Printf("dataset %s: failed to unmarshal pre-routes (non-fatal): %v", ds.DatasetID, err)
+			pre = nil
 		}
 	}
 	if ds.PostRoutesJSON != "" && ds.PostRoutesJSON != "null" {
-		if err := json.Unmarshal([]byte(ds.PostRoutesJSON), &post); err != nil {
-			log.Printf("dataset %s: failed to unmarshal post-routes: %v", ds.DatasetID, err)
+		if err = json.Unmarshal([]byte(ds.PostRoutesJSON), &post); err != nil {
+			log.Printf("dataset %s: failed to unmarshal post-routes (non-fatal): %v", ds.DatasetID, err)
+			post = nil
 		}
 	}
 	if main == nil {
@@ -519,7 +606,7 @@ func (uc *UseCase) unmarshalRoutes(ds *domdataset.Dataset) (main, pre, post []ma
 	if post == nil {
 		post = []map[string]interface{}{}
 	}
-	return
+	return main, pre, post, extractors, nil
 }
 
 // runPreRoutes executes pre-routes once, accumulating extracted values into a session vars map.
@@ -651,6 +738,11 @@ func (uc *UseCase) makeHTTPRequest(ctx context.Context, client *http.Client, tar
 	}
 
 	fullURL = uc.resolveTemplates(fullURL, vars)
+
+	// SSRF guard: reject requests that resolve to private/loopback addresses.
+	if err := isSafeURL(fullURL); err != nil {
+		return "", fmt.Errorf("blocked request to %s: %w", fullURL, err)
+	}
 
 	// Build request body
 	var bodyReader io.Reader
@@ -811,6 +903,7 @@ func (uc *UseCase) getCompiledRegex(pattern string) (*regexp.Regexp, error) {
 // resolveTemplates replaces {{variable}} placeholders with RNG values or user-defined vars.
 // Supported: {{uuid}}, {{timestamp}}, {{iso_date}}, {{random_int:min:max}}, {{random_string:n}},
 // {{random_email}}, {{varname}} (user var lookup).
+// NOTE: math/rand is used intentionally — values are synthetic test data, not security tokens.
 func (uc *UseCase) resolveTemplates(s string, vars map[string]string) string {
 	return templateRegex.ReplaceAllStringFunc(s, func(match string) string {
 		inner := strings.TrimSpace(templateRegex.FindStringSubmatch(match)[1])

@@ -9,11 +9,11 @@ from copy import deepcopy
 
 import reflex as rx
 
-from openload_front.openload.shared.utils.validation import parse_positive_int
 from pydantic import BaseModel, Field
 
 from ...core.api import PrepareDataAPIClient
 from ...shared.utils import parse_query_params
+from ...shared.utils.validation import parse_positive_int
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ class PrepareDataState(rx.State):
     current_dataset: DatasetModel = DatasetModel()
     current_rows: list[dict] = []
     rows_page: int = 1
-    rows_page_size: int = 50
+    rows_page_size: int = 10
     rows_total: int = 0
     is_executing: bool = False
     is_loading_rows: bool = False
@@ -239,8 +239,7 @@ class PrepareDataState(rx.State):
             data = api_client.get_dataset(dataset_id)
             if data:
                 self.current_dataset = DatasetModel(**data)
-                if self.current_dataset.status == "completed":
-                    self.load_rows()
+                self.load_rows()
             else:
                 self.error_message = "Dataset not found"
         except Exception as e:
@@ -334,7 +333,6 @@ class PrepareDataState(rx.State):
                 self.rows_total = result.get("total", 0)
         except Exception as e:
             logger.error(f"Error loading rows: {e}")
-            yield rx.toast.error("Failed to load rows.")
         finally:
             self.is_loading_rows = False
 
@@ -369,7 +367,7 @@ class PrepareDataState(rx.State):
     def wizard_next(self):
         if self.wizard_step == 2:
             for i, route in enumerate(self.wizard_main_routes):
-                tms = route.get("timeout_ms", "0") or "0"
+                tms = route.timeout_ms or "0"
                 err = parse_positive_int(tms, f"Route {i + 1}: Request Timeout", 0)
                 if err:
                     yield rx.toast.error(err, duration=4000)
@@ -893,7 +891,15 @@ class PrepareDataState(rx.State):
         if self.wizard_step == 1:
             return bool(self.wizard_name)
         if self.wizard_step == 2:
-            return len(self.wizard_main_routes) > 0
+            if not self.wizard_main_routes:
+                return False
+            for route in self.wizard_main_routes:
+                try:
+                    if int(route.timeout_ms or "0") < 0:
+                        return False
+                except (ValueError, TypeError):
+                    return False
+            return True
         if self.wizard_step == 3:
             return len(self.wizard_extractors) > 0
         if self.wizard_step == 4:
@@ -906,7 +912,17 @@ class PrepareDataState(rx.State):
     def rows_total_pages(self) -> int:
         if self.rows_page_size <= 0:
             return 1
-        return (self.rows_total + self.rows_page_size - 1) // self.rows_page_size
+        return max(1, (self.rows_total + self.rows_page_size - 1) // self.rows_page_size)
+
+    @rx.var
+    def rows_page_start(self) -> int:
+        if self.rows_total == 0:
+            return 0
+        return (self.rows_page - 1) * self.rows_page_size + 1
+
+    @rx.var
+    def rows_page_end(self) -> int:
+        return min(self.rows_page * self.rows_page_size, self.rows_total)
 
     @rx.var
     def wizard_run_label(self) -> str:

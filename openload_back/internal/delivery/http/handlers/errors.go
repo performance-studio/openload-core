@@ -45,8 +45,13 @@ func WriteError(c fiber.Ctx, err error) error {
 		errors.Is(err, domdataset.ErrInvalidExtractors) ||
 		errors.Is(err, domdataset.ErrInvalidTargetURL) ||
 		errors.Is(err, domdataset.ErrInvalidRegex) ||
-		errors.Is(err, domdataset.ErrRepeatCountOutOfRange) {
+		errors.Is(err, domdataset.ErrRepeatCountOutOfRange) ||
+		errors.Is(err, domdataset.ErrInvalidBatchArrayPath) {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	if errors.Is(err, domdataset.ErrCorruptData) {
+		return c.Status(http.StatusUnprocessableEntity).JSON(fiber.Map{"detail": err.Error()})
 	}
 
 	if errors.Is(err, domdataset.ErrDatasetNotReady) {

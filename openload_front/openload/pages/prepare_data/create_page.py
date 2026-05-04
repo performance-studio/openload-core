@@ -212,23 +212,23 @@ def step_3_extractors() -> rx.Component:
         return rx.hstack(
             rx.input(
                 placeholder="Column name (e.g., user_id)",
-                value=ext["column"],
+                value=ext.column,
                 on_change=lambda v: PrepareDataState.update_extractor_field(idx, "column", v),  # type: ignore[reportCallIssue]
                 flex="1",
             ),
             rx.select(
                 ["jsonpath", "regex"],
-                value=ext["extractor_type"],
+                value=ext.extractor_type,
                 on_change=lambda v: PrepareDataState.update_extractor_field(idx, "extractor_type", v),  # type: ignore[reportCallIssue]
                 width="120px",
             ),
             rx.input(
                 placeholder=rx.cond(
-                    ext["extractor_type"] == "jsonpath",
+                    ext.extractor_type == "jsonpath",
                     "e.g., $.id",
                     "e.g., token=([^&]+)",
                 ),
-                value=ext["path"],
+                value=ext.path,
                 on_change=lambda v: PrepareDataState.update_extractor_field(idx, "path", v),  # type: ignore[reportCallIssue]
                 flex="2",
             ),

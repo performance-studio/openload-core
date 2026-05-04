@@ -301,10 +301,23 @@ def prepare_data_detail_page() -> rx.Component:
                                 rx.hstack(
                                     rx.vstack(
                                         rx.heading("Rows", size="4", weight="bold"),
-                                        rx.text(
-                                            PrepareDataState.rows_total.to_string() + " total",
-                                            size="2",
-                                            color=rx.color("gray", 11),
+                                        rx.cond(
+                                            PrepareDataState.rows_total > 0,
+                                            rx.text(
+                                                "Showing "
+                                                + PrepareDataState.rows_page_start.to_string()
+                                                + "-"
+                                                + PrepareDataState.rows_page_end.to_string()
+                                                + " of "
+                                                + PrepareDataState.rows_total.to_string(),
+                                                size="2",
+                                                color=rx.color("gray", 11),
+                                            ),
+                                            rx.text(
+                                                "0 rows",
+                                                size="2",
+                                                color=rx.color("gray", 11),
+                                            ),
                                         ),
                                         spacing="0",
                                     ),
@@ -316,17 +329,6 @@ def prepare_data_detail_page() -> rx.Component:
                                         variant="soft",
                                         color_scheme="green",
                                         is_disabled=PrepareDataState.current_rows.length() == 0,
-                                    ),
-                                    rx.button(
-                                        rx.cond(
-                                            PrepareDataState.is_loading_rows,
-                                            rx.hstack(rx.spinner(size="1"), rx.text("Loading..."), spacing="2"),
-                                            rx.text("Load Rows"),
-                                        ),
-                                        on_click=PrepareDataState.load_rows,  # type: ignore[reportCallIssue]
-                                        size="2",
-                                        variant="soft",
-                                        is_disabled=PrepareDataState.is_loading_rows,
                                     ),
                                     width="100%",
                                     align="center",
@@ -363,8 +365,9 @@ def prepare_data_detail_page() -> rx.Component:
                                         color=rx.color("gray", 10),
                                     ),
                                 ),
+                                # Pagination bar — always visible when rows are loaded
                                 rx.cond(
-                                    PrepareDataState.rows_total_pages > 1,
+                                    PrepareDataState.rows_total > 0,
                                     rx.hstack(
                                         rx.button(
                                             "← Prev",
@@ -374,8 +377,9 @@ def prepare_data_detail_page() -> rx.Component:
                                             is_disabled=PrepareDataState.rows_page <= 1,
                                         ),
                                         rx.text(
-                                            PrepareDataState.rows_page.to_string()
-                                            + " / "
+                                            "Page "
+                                            + PrepareDataState.rows_page.to_string()
+                                            + " of "
                                             + PrepareDataState.rows_total_pages.to_string(),
                                             size="2",
                                             color=rx.color("gray", 11),

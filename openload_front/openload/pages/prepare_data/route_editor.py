@@ -376,7 +376,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                     "Target URL *",
                     "Base URL for this route (e.g., https://api.example.com).",
                     rx.input(
-                        value=route["target_url"],
+                        value=route.target_url,
                         placeholder="https://api.example.com",
                         size="3",
                         on_change=lambda v: PrepareDataState.update_route_field(index, "target_url", v),  # type: ignore[reportCallIssue]
@@ -386,7 +386,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                     "Path",
                     "Relative path below the target URL.",
                     rx.input(
-                        value=route["path"],
+                        value=route.path,
                         placeholder="/api/users/{id}",
                         size="3",
                         on_change=lambda v: PrepareDataState.update_route_field(index, "path", v),  # type: ignore[reportCallIssue]
@@ -397,7 +397,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                     "HTTP verb for this route.",
                     rx.select(
                         ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
-                        value=route["method"],
+                        value=route.method,
                         on_change=lambda v: PrepareDataState.update_route_field(index, "method", v),  # type: ignore[reportCallIssue]
                     ),
                 ),
@@ -406,7 +406,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                     "Select the format for the request body.",
                     rx.select(
                         BODY_CONTENT_TYPE_OPTIONS,
-                        value=route["body_payload"]["content_type"],
+                        value=route.body_payload["content_type"],
                         on_change=lambda val: PrepareDataState.set_route_body_content_type(index, val),  # type: ignore[reportCallIssue]
                     ),
                 ),
@@ -420,7 +420,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                     "Override the main URL scheme if needed.",
                     rx.select(
                         ["inherit", "http", "https"],
-                        value=route["scheme"],
+                        value=route.scheme,
                         on_change=lambda v: PrepareDataState.update_route_field(index, "scheme", v),  # type: ignore[reportCallIssue]
                     ),
                 ),
@@ -429,7 +429,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                     "Keep inherit unless the endpoint requires a version.",
                     rx.select(
                         ["inherit", "1.1", "2"],
-                        value=route["http_version"],
+                        value=route.http_version,
                         on_change=lambda v: PrepareDataState.update_route_field(index, "http_version", v),  # type: ignore[reportCallIssue]
                     ),
                 ),
@@ -437,7 +437,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                     "Expected Status",
                     "HTTP status code to expect.",
                     rx.input(
-                        value=route["expected_status_code"],
+                        value=route.expected_status_code,
                         type="number",
                         min="100",
                         max="599",
@@ -448,7 +448,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                     "Timeout (ms)",
                     "Per-request timeout override (0 = global 30s timeout).",
                     rx.input(
-                        value=route["timeout_ms"],
+                        value=route.timeout_ms,
                         type="number",
                         min="0",
                         placeholder="0",
@@ -464,7 +464,7 @@ def route_row(route: Any, index: int) -> rx.Component:
                 "path_params",
                 "Path Parameters",
                 "Test values for path parameters like {id}.",
-                route["path_params"],
+                route.path_params,
             ),
             rx.grid(
                 key_value_editor(
@@ -472,20 +472,20 @@ def route_row(route: Any, index: int) -> rx.Component:
                     "query_params",
                     "Query Params",
                     "Optional query params to append to the route.",
-                    route["query_params"],
+                    route.query_params,
                 ),
                 key_value_editor(
                     index,
                     "headers",
                     "Headers",
                     "Optional request headers for this route.",
-                    route["headers"],
+                    route.headers,
                 ),
                 columns="2",
                 spacing="4",
                 width="100%",
             ),
-            body_payload_editor(index, route["body_payload"], route["body_params"]),
+            body_payload_editor(index, route.body_payload, route.body_params),
             import_dialog(index),
             spacing="4",
             width="100%",
