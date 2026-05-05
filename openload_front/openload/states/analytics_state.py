@@ -7,8 +7,8 @@ from urllib.parse import quote
 import reflex as rx
 
 from ..core.api import ProjectAPIClient
+from ..core.services.analytics_service import get_runs
 from ..core.services.project_service import get_projects
-from ..features.analytics import api
 from ..shared.constants.filters import FilterValue, SortField
 from ..shared.utils import parse_query_param
 from .compare_selection_state import CompareSelectionState
@@ -50,7 +50,7 @@ class AnalyticsState(rx.State):
         self.is_loading = True
         self.error_message = ""
         try:
-            result = api.get_runs(
+            result = get_runs(
                 page=self.current_page,
                 page_size=self.page_size,
                 search=(self.search_query if self.search_query else ""),
@@ -247,7 +247,7 @@ class AnalyticsState(rx.State):
     def get_all_filtered_runs(self) -> list[dict]:
         """Fetch all runs matching current filters (across all pages)."""
         try:
-            result = api.get_runs(
+            result = get_runs(
                 page=1,
                 page_size=max(self.total_count, 1),
                 search=(self.search_query if self.search_query else ""),

@@ -116,6 +116,7 @@ class HistoryData:
 
 
 @dataclass
+@dataclass
 class ErrorEvent:
     """Failed request event with error details."""
 

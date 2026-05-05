@@ -2,7 +2,7 @@
 
 import reflex as rx
 
-from ...features.load_test.protocols import get_protocol
+from ...core.protocols import get_protocol
 from ...states import LoadTestState
 from .common import top_field
 from .http_tab import (

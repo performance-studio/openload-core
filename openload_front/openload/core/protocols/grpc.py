@@ -2,7 +2,7 @@
 
 import reflex as rx
 
-from ....states.load_test_state import LoadTestState
+from ...states.load_test_state import LoadTestState
 from .base import ProtocolPlugin
 
 

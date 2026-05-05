@@ -2,10 +2,10 @@
 
 import reflex as rx
 
-from ...features.compare.components.compare_table import compare_table
-from ...features.compare.components.degradation_graph import degradation_graph
 from ...shared.components.base_page import base_page
 from ...states import CompareState
+from .compare_table import compare_table
+from .degradation_graph import degradation_graph
 
 
 @rx.page(route="/compare", title="Compare")

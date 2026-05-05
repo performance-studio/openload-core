@@ -2,7 +2,7 @@
 
 import reflex as rx
 
-from ....states import CompareState
+from ...states import CompareState
 
 
 def degradation_graph() -> rx.Component:

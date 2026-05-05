@@ -1,4 +1,4 @@
-"""Load test state (re-exported from features for backward compatibility)."""
+"""Load test state - manages all load test creation flow state."""
 
 import json
 import logging
@@ -16,7 +16,8 @@ from ..core.api.client import (
     create_run_safe,
 )
 from ..core.services.project_service import get_projects
-from ..features.load_test.state import (
+from ..shared.constants.filters import Protocol
+from ..shared.models.load_test_config import (
     HTTP_METHOD_OPTIONS,
     HTTP_VERSION_OPTIONS,
     LOAD_PROFILE_DEFAULTS,
@@ -37,18 +38,8 @@ from ..features.load_test.state import (
     default_route,
     default_ws_route,
 )
-from ..shared.constants.filters import Protocol
 from ..shared.utils.url import parse_query_params
 from ..shared.utils.validation import parse_positive_int
-
-__all__ = [
-    "HTTP_METHOD_OPTIONS",
-    "HTTP_VERSION_OPTIONS",
-    "LOAD_PROFILE_DEFAULTS",
-    "LOAD_PROFILE_OPTIONS",
-    "PROTOCOL_OPTIONS",
-    "LoadTestState",
-]
 
 logger = logging.getLogger(__name__)
 

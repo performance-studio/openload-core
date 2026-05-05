@@ -87,7 +87,22 @@ func newRunAccumulator(routes []domexec.RouteDefinition, workers, rampUpSec, dur
 	return result
 }
 
-func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, requestBody, actualURL string) {
+func marshalHeaders(h http.Header) string {
+	if len(h) == 0 {
+		return ""
+	}
+	flat := make(map[string]string, len(h))
+	for key := range h {
+		flat[key] = h.Get(key)
+	}
+	b, err := json.Marshal(flat)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, requestBody, actualURL, actualHeaders string) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	ts := math.Floor(elapsed) + 1
 	maxTS := float64(a.durationSec)
@@ -135,8 +150,9 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 			Path:           resolvedPath,
 			StatusCode:     statusCode,
 			ResponseTimeMS: responseTimeMS,
-			RequestBody:    requestBody,
+			RequestHeaders: actualHeaders,
 			QueryParams:    queryStr,
+			RequestBody:    requestBody,
 		})
 	}
 
@@ -368,9 +384,9 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 				}
 			}
 		}
-		acc.record(route, elapsed, true, resp.StatusCode, len(body), int(activeUsers.Load()), "", targetURL)
+		acc.record(route, elapsed, true, resp.StatusCode, len(body), int(activeUsers.Load()), "", targetURL, marshalHeaders(req.Header))
 	} else {
-		acc.record(route, elapsed, false, 0, 0, int(activeUsers.Load()), "", targetURL)
+		acc.record(route, elapsed, false, 0, 0, int(activeUsers.Load()), "", targetURL, "")
 	}
 }
 
@@ -386,12 +402,26 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 		HandshakeTimeout: dialTimeout,
 	}
 
+	// Build request headers from route configuration
+	requestHeaders := make(http.Header)
+	for key, val := range route.Headers {
+		if strVal, ok := val.(string); ok {
+			requestHeaders.Set(key, strVal)
+		}
+	}
+
 	start := time.Now()
-	conn, _, err := dialer.DialContext(dialCtx, targetURL, nil)
+	conn, httpResp, err := dialer.DialContext(dialCtx, targetURL, requestHeaders)
 	dialLatency := float64(time.Since(start).Milliseconds())
 
+	// Capture response headers for error reporting
+	respHeaders := ""
+	if httpResp != nil && httpResp.Header != nil {
+		respHeaders = marshalHeaders(httpResp.Header)
+	}
+
 	if err != nil {
-		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()), "", targetURL)
+		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()), "", targetURL, respHeaders)
 		return
 	}
 	defer conn.Close()
@@ -403,7 +433,7 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 	sendLatency := float64(time.Since(start).Milliseconds())
 
 	if err != nil {
-		acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()), msg, targetURL)
+		acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()), msg, targetURL, respHeaders)
 		return
 	}
 
@@ -427,9 +457,9 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 				}
 			}
 		}
-		acc.record(route, recvLatency, true, 200, len(data), int(activeUsers.Load()), msg, targetURL)
+		acc.record(route, recvLatency, true, 200, len(data), int(activeUsers.Load()), msg, targetURL, respHeaders)
 	} else {
-		acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL)
+		acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
 	}
 }
 
@@ -471,16 +501,30 @@ func (r *Runner) executeWebSocketRoute(ctx context.Context, route domexec.RouteD
 		HandshakeTimeout: dialTimeout,
 	}
 
+	// Build request headers from route configuration
+	requestHeaders := make(http.Header)
+	for key, val := range route.Headers {
+		if strVal, ok := val.(string); ok {
+			requestHeaders.Set(key, strVal)
+		}
+	}
+
 	start := time.Now()
-	conn, _, err := dialer.DialContext(dialCtx, targetURL, nil)
+	conn, httpResp, err := dialer.DialContext(dialCtx, targetURL, requestHeaders)
 	dialLatency := float64(time.Since(start).Milliseconds())
 
+	// Capture response headers for error reporting
+	respHeaders := ""
+	if httpResp != nil && httpResp.Header != nil {
+		respHeaders = marshalHeaders(httpResp.Header)
+	}
+
 	if err != nil {
-		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()), "", targetURL)
+		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()), "", targetURL, respHeaders)
 		return
 	}
 	defer conn.Close()
-	acc.record(route, dialLatency, true, 200, 0, int(activeUsers.Load()), "", targetURL)
+	acc.record(route, dialLatency, true, 200, 0, int(activeUsers.Load()), "", targetURL, respHeaders)
 
 	r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, durationSec, targetURL)
 }
@@ -511,7 +555,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 		sendLatency := float64(time.Since(sendStart).Milliseconds())
 
 		if err != nil {
-			acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()), msg, targetURL)
+			acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()), msg, targetURL, "")
 			return
 		}
 
@@ -523,19 +567,19 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL)
+				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL, "")
 				return
 			}
 			if strings.Contains(err.Error(), "i/o timeout") {
-				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL)
+				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL, "")
 			} else {
-				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL)
+				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL, "")
 				return
 			}
 		} else {
 			// Validate response and record result
 			valid := infraexec.ValidateResponse(route, data)
-			acc.record(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()), msg, targetURL)
+			acc.record(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()), msg, targetURL, "")
 
 			// Extract variables from response
 			for _, ext := range route.Extractors {

@@ -4,7 +4,7 @@ from typing import Any
 
 import reflex as rx
 
-from ....states import LoadTestState
+from ...states import LoadTestState
 from .base import ProtocolPlugin
 
 EXTRACTOR_SOURCE_OPTIONS = ["body", "header", "status"]

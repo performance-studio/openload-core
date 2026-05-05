@@ -1,14 +1,10 @@
-"""State for the load-test creation flow."""
+"""Load test configuration models and constants."""
 
 from __future__ import annotations
 
-import logging
-
 from pydantic import BaseModel, Field
 
-from ...shared.constants.filters import HTTPMethod, LoadProfile
-
-logger = logging.getLogger(__name__)
+from ..constants.filters import HTTPMethod, LoadProfile
 
 LOAD_PROFILE_DEFAULTS = {
     "smoke": {

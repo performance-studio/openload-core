@@ -1,4 +1,4 @@
-"""State for scheduled runs management."""
+"""Scheduled run data models and serialization utilities."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def serialize_http_routes(http_routes) -> list[dict]:
                 "headers": _kv_list_to_dict(route.headers),
                 "query_params": _kv_list_to_dict(route.query_params),
                 "path_params": _kv_list_to_dict(route.path_params),
-                "body_payload": {},  # Simplified for now
+                "body_payload": {},
                 "weight": int(getattr(route, "weight", "100") or "100"),
                 "success_criteria": {
                     "expected_status_code": int(getattr(route, "expected_status_code", "200") or "200"),

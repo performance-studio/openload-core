@@ -1,4 +1,4 @@
-"""Scheduled runs state (re-exported from features for backward compatibility)."""
+"""Scheduled runs state - manages scheduled load test runs."""
 
 import logging
 
@@ -6,7 +6,7 @@ import reflex as rx
 
 from ..core.api import ProjectAPIClient, ScheduledAPIClient
 from ..core.services.project_service import get_projects
-from ..features.scheduled.state import ScheduledRunData
+from ..shared.models.scheduled_run import ScheduledRunData
 from ..shared.utils import parse_query_param
 from .compare_selection_state import CompareSelectionState
 

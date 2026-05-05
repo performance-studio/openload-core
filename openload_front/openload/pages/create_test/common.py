@@ -2,7 +2,7 @@ from typing import Any
 
 import reflex as rx
 
-from ...features.load_test.state import BODY_CONTENT_TYPE_OPTIONS
+from ...shared.models.load_test_config import BODY_CONTENT_TYPE_OPTIONS
 from ...states import LoadTestState
 
 
