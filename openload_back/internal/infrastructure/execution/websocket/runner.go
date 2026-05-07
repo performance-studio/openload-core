@@ -124,6 +124,8 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 	defer a.mu.Unlock()
 
 	routeMetrics := a.routes[key]
+	// Dynamic routes (e.g., from variable injections or scenarios) may not exist in initial accumulator.
+	// Lazily create accumulator on first record() call to support routes discovered at runtime.
 	if routeMetrics == nil {
 		routeMetrics = &routeAccumulator{
 			Method: route.Method,
@@ -318,6 +320,11 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 	}
 
 	// Safety net: never let a run stay in running state forever if a worker is blocked.
+	// Timeout = durationSec + 15s buffer. The 15s buffer allows for:
+	// - Workers to gracefully exit after test duration
+	// - Context cancellation to propagate
+	// - Final metrics recording
+	// If workers don't exit within this window, force context cancellation.
 	hardStop := time.NewTimer(time.Duration(durationSec+15) * time.Second)
 	defer hardStop.Stop()
 
@@ -329,8 +336,11 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 
 	select {
 	case <-done:
+		// Workers completed cleanly
 	case <-hardStop.C:
+		// Hard timeout: force all workers to exit
 		cancel()
+		// Grace period: 3s for workers to acknowledge context cancellation
 		waitWithHardStop(ctx, &wg, 3*time.Second)
 	}
 
@@ -471,6 +481,10 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 }
 
 func buildScenarioHTTPBody(route domexec.RouteDefinition, iterationCount int) ([]byte, string, error) {
+	// Precedence: BodyTemplate (if set) > BodyPayload (fallback)
+	// Use cases:
+	//   - BodyTemplate: dynamic content with variable substitution ($param per iteration)
+	//   - BodyPayload: static JSON body sent for all iterations
 	if strings.TrimSpace(route.BodyTemplate) != "" {
 		renderedBody, err := renderBodyTemplate(route.BodyTemplate, route.BodyParams, iterationCount)
 		if err != nil {
@@ -490,6 +504,11 @@ func buildScenarioHTTPBody(route domexec.RouteDefinition, iterationCount int) ([
 }
 
 func renderBodyTemplate(template string, params []domexec.BodyParam, iterationCount int) (string, error) {
+	// Substitute $paramName placeholders with values from params using round-robin.
+	// Example: template="{"user":"$name"}", params=[{name:"name", values:["alice","bob"]}]
+	// At iteration 0: "{"user":"alice"}"
+	// At iteration 1: "{"user":"bob"}"
+	// At iteration 2: "{"user":"alice"}" (wraps around)
 	body := template
 	if len(params) > 0 {
 		pairs := make([]string, 0, len(params)*2)
@@ -506,7 +525,7 @@ func renderBodyTemplate(template string, params []domexec.BodyParam, iterationCo
 	}
 
 	if !json.Valid([]byte(body)) {
-		return "", fmt.Errorf("rendered body_template is not valid json")
+		return "", fmt.Errorf("rendered body_template is not valid JSON (WebSocket scenarios require JSON payloads)")
 	}
 
 	return body, nil
