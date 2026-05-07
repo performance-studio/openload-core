@@ -43,7 +43,7 @@ LOAD_PROFILE_OPTIONS = [*LOAD_PROFILE_DEFAULTS.keys(), LoadProfile.CUSTOM]
 HTTP_METHOD_OPTIONS = HTTPMethod.all()
 PROTOCOL_OPTIONS = ["inherit", "http", "https"]
 HTTP_VERSION_OPTIONS = ["inherit", "1.1", "2"]
-BODY_CONTENT_TYPE_OPTIONS = ["none", "json", "text", "form-data", "urlencoded", "raw"]
+BODY_CONTENT_TYPE_OPTIONS = ["none", "json", "text", "form-data", "urlencoded", "raw", "binary"]
 
 
 class KeyValueItem(BaseModel):
@@ -104,9 +104,14 @@ class HTTPRouteConfig(BaseModel):
 class WebSocketRouteConfig(BaseModel):
     path: str = "/ws"
     headers: list[KeyValueItem] = Field(default_factory=list)
+    query_params: list[KeyValueItem] = Field(default_factory=list)
+    body_payload: BodyPayloadConfig = Field(default_factory=lambda: BodyPayloadConfig(content_type="text"))
     message_payload: str = ""
     message_interval_ms: str = "0"
     read_timeout_ms: str = "5000"
+    weight: str = "100"
+    p99_latency_ms: str = "5000"
+    timeout_ms: str = "0"
     extractors: list[ExtractorConfig] = Field(default_factory=list)
     injections: list[InjectionConfig] = Field(default_factory=list)
     dataset_injections: list[InjectionConfig] = Field(default_factory=list)

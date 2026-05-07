@@ -208,6 +208,48 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
             align="center",
         )
 
+    body_params_section = rx.fragment()
+    if body_params is not None:
+        body_params_section = rx.cond(
+            body_params.length() > 0,
+            rx.vstack(
+                rx.hstack(
+                    rx.text("Body Params", size="2", weight="bold", color=rx.color("violet", 11)),
+                    rx.spacer(),
+                    rx.button(
+                        rx.icon("plus", size=13),
+                        "Add / Edit",
+                        size="1",
+                        variant="soft",
+                        color_scheme="violet",
+                        on_click=LoadTestState.open_import_dialog(route_index, "body_params"),  # type: ignore[reportCallIssue]
+                    ),
+                    width="100%",
+                    align="center",
+                ),
+                rx.hstack(
+                    rx.foreach(body_params, body_param_chip),
+                    wrap="wrap",
+                    spacing="2",
+                ),
+                spacing="2",
+                width="100%",
+            ),
+            rx.hstack(
+                rx.text("No body params.", size="2", color=rx.color("gray", 10)),
+                rx.button(
+                    rx.icon("plus", size=13),
+                    "Add Body Params",
+                    size="1",
+                    variant="soft",
+                    color_scheme="violet",
+                    on_click=LoadTestState.open_import_dialog(route_index, "body_params"),  # type: ignore[reportCallIssue]
+                ),
+                spacing="3",
+                align="center",
+            ),
+        )
+
     return rx.vstack(
         top_field(
             "Body Content-Type",
@@ -221,7 +263,8 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
         rx.cond(
             (body_payload.content_type == "json")
             | (body_payload.content_type == "text")
-            | (body_payload.content_type == "raw"),
+            | (body_payload.content_type == "raw")
+            | (body_payload.content_type == "binary"),
             rx.vstack(
                 top_field(
                     f"{body_payload.content_type.to_string().upper()} Body",
@@ -233,45 +276,7 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
                         placeholder='{"id": $id, "status": $status}',
                     ),
                 ),
-                rx.cond(
-                    body_params.length() > 0,
-                    rx.vstack(
-                        rx.hstack(
-                            rx.text("Body Params", size="2", weight="bold", color=rx.color("violet", 11)),
-                            rx.spacer(),
-                            rx.button(
-                                rx.icon("plus", size=13),
-                                "Add / Edit",
-                                size="1",
-                                variant="soft",
-                                color_scheme="violet",
-                                on_click=LoadTestState.open_import_dialog(route_index, "body_params"),  # type: ignore[reportCallIssue]
-                            ),
-                            width="100%",
-                            align="center",
-                        ),
-                        rx.hstack(
-                            rx.foreach(body_params, body_param_chip),
-                            wrap="wrap",
-                            spacing="2",
-                        ),
-                        spacing="2",
-                        width="100%",
-                    ),
-                    rx.hstack(
-                        rx.text("No body params.", size="2", color=rx.color("gray", 10)),
-                        rx.button(
-                            rx.icon("plus", size=13),
-                            "Add Body Params",
-                            size="1",
-                            variant="soft",
-                            color_scheme="violet",
-                            on_click=LoadTestState.open_import_dialog(route_index, "body_params"),  # type: ignore[reportCallIssue]
-                        ),
-                        spacing="3",
-                        align="center",
-                    ),
-                ),
+                body_params_section,
                 spacing="3",
                 width="100%",
             ),

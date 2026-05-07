@@ -4,11 +4,12 @@ from typing import Any
 
 import reflex as rx
 
+from ...pages.create_test.common import body_payload_editor, import_dialog, key_value_editor, top_field
 from ...states import LoadTestState
 from .base import ProtocolPlugin
 
 EXTRACTOR_SOURCE_OPTIONS = ["body", "header", "status"]
-INJECTION_INTO_OPTIONS = ["path", "header", "body"]
+INJECTION_INTO_OPTIONS = ["path", "query", "header", "body"]
 VALIDATOR_TYPE_OPTIONS = ["exact", "regex", "jsonpath"]
 
 
@@ -70,7 +71,6 @@ class WebSocketProtocol(ProtocolPlugin):
     def _render_route_card(self, route: Any, index: int) -> rx.Component:
         return rx.card(
             rx.vstack(
-                # Header row
                 rx.hstack(
                     rx.badge(f"Route {index + 1}", size="2", color_scheme="blue"),
                     rx.spacer(),
@@ -84,9 +84,9 @@ class WebSocketProtocol(ProtocolPlugin):
                     width="100%",
                     align="center",
                 ),
-                # Path
-                rx.vstack(
-                    rx.text("WebSocket Path", size="3", weight="bold"),
+                top_field(
+                    "WebSocket Path",
+                    "Relative path below the main WebSocket URL.",
                     rx.input(
                         placeholder="/ws/chat",
                         value=route.path,
@@ -94,46 +94,89 @@ class WebSocketProtocol(ProtocolPlugin):
                         size="3",
                         width="100%",
                     ),
-                    rx.text(
-                        "Relative path below the main WebSocket URL.",
-                        size="2",
-                        color=rx.color("gray", 11),
-                    ),
-                    spacing="2",
-                    align="start",
-                    width="100%",
                 ),
-                # Headers (for upgrade request)
-                self._render_headers_section(route, index),
-                # Message payload
-                rx.vstack(
-                    rx.text("Message Payload", size="3", weight="bold"),
-                    rx.text_area(
-                        placeholder='{"type": "hello", "user_id": "$user_id"}',
-                        value=route.message_payload,
-                        on_change=_update_ws_route(index, "message_payload"),
-                        min_height="120px",
-                        width="100%",
-                    ),
+                rx.grid(
                     rx.vstack(
+                        rx.text("Weight", size="3", weight="bold"),
+                        rx.input(
+                            placeholder="100",
+                            value=route.weight,
+                            on_change=_update_ws_route(index, "weight"),
+                            type="number",
+                            min="1",
+                            width="100%",
+                        ),
                         rx.text(
-                            "Message sent on each iteration. Use $varname to inject extracted variables.",
+                            "Relative execution weight for this route.",
                             size="2",
                             color=rx.color("gray", 11),
                         ),
-                        rx.text(
-                            "WebSocket messages are always sent as plain text.",
-                            size="2",
-                            color=rx.color("gray", 10),
-                            font_style="italic",
-                        ),
-                        spacing="1",
+                        spacing="2",
+                        align="start",
+                        width="100%",
                     ),
-                    spacing="2",
-                    align="start",
+                    rx.vstack(
+                        rx.text("P99 Max RT (ms)", size="3", weight="bold"),
+                        rx.input(
+                            placeholder="5000",
+                            value=route.p99_latency_ms,
+                            on_change=_update_ws_route(index, "p99_latency_ms"),
+                            type="number",
+                            min="1",
+                            width="100%",
+                        ),
+                        rx.text(
+                            "Route-level SLA threshold for p99 latency.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="2",
+                        align="start",
+                        width="100%",
+                    ),
+                    rx.vstack(
+                        rx.text("Request Timeout (ms)", size="3", weight="bold"),
+                        rx.input(
+                            placeholder="0",
+                            value=route.timeout_ms,
+                            on_change=_update_ws_route(index, "timeout_ms"),
+                            type="number",
+                            min="0",
+                            width="100%",
+                        ),
+                        rx.text(
+                            "0 = backend default timeout.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="2",
+                        align="start",
+                        width="100%",
+                    ),
+                    columns="3",
+                    spacing="4",
                     width="100%",
                 ),
-                # Timing
+                rx.grid(
+                    key_value_editor(
+                        index,
+                        "headers",
+                        "Upgrade Headers",
+                        "Headers sent with the WebSocket upgrade request.",
+                        route.headers,
+                    ),
+                    key_value_editor(
+                        index,
+                        "query_params",
+                        "Query Params",
+                        "Optional query params appended to WebSocket URL.",
+                        route.query_params,
+                    ),
+                    columns="2",
+                    spacing="4",
+                    width="100%",
+                ),
+                body_payload_editor(index, route.body_payload),
                 rx.grid(
                     rx.vstack(
                         rx.text("Message Interval (ms)", size="3", weight="bold"),
@@ -178,11 +221,11 @@ class WebSocketProtocol(ProtocolPlugin):
                     width="100%",
                 ),
                 rx.divider(),
-                # Extractors / Injections / Dataset Injections / Validators
                 self._render_extractors_section(route, index),
                 self._render_injections_section(route, index),
                 self._render_dataset_injections_section(route, index),
                 self._render_validators_section(route, index),
+                import_dialog(index),
                 spacing="4",
                 width="100%",
             ),

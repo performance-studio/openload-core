@@ -1,22 +1,27 @@
 package websocket
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
+	"math/rand"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/websocket"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
+
+	"github.com/gorilla/websocket"
 )
 
 // Runner implements domain/execution.Runner for WebSocket load tests.
@@ -119,6 +124,14 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 	defer a.mu.Unlock()
 
 	routeMetrics := a.routes[key]
+	if routeMetrics == nil {
+		routeMetrics = &routeAccumulator{
+			Method: route.Method,
+			Path:   route.Path,
+			SLA:    route.SLA,
+		}
+		a.routes[key] = routeMetrics
+	}
 	routeMetrics.Requests++
 	routeMetrics.ResponseTimesMS = append(routeMetrics.ResponseTimesMS, responseTimeMS)
 	routeMetrics.ContentSizeTotal += int64(contentLength)
@@ -287,7 +300,7 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 	for i := 0; i < numWorkers; i++ {
 		select {
 		case <-ctx.Done():
-			wg.Wait()
+			waitWithHardStop(ctx, &wg, 3*time.Second)
 			result := accumulator.toResult()
 			r.applyWebSocketStatus(&result, plan.WebSocketFailurePercentage)
 			return result, nil
@@ -300,20 +313,52 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 			activeUsers.Add(1)
 			defer activeUsers.Add(-1)
 
-			r.executeVU(ctx, plan, accumulator, &activeUsers)
+			r.executeVU(ctx, plan, accumulator, &activeUsers, durationSec)
 		}(i)
 	}
 
-	wg.Wait()
+	// Safety net: never let a run stay in running state forever if a worker is blocked.
+	hardStop := time.NewTimer(time.Duration(durationSec+15) * time.Second)
+	defer hardStop.Stop()
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-hardStop.C:
+		cancel()
+		waitWithHardStop(ctx, &wg, 3*time.Second)
+	}
+
 	result := accumulator.toResult()
 	r.applyWebSocketStatus(&result, plan.WebSocketFailurePercentage)
 	return result, nil
 }
 
-func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccumulator, activeUsers *atomic.Int32) {
+func waitWithHardStop(ctx context.Context, wg *sync.WaitGroup, grace time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		select {
+		case <-done:
+		case <-time.After(grace):
+		}
+	case <-time.After(grace):
+	}
+}
+
+func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccumulator, activeUsers *atomic.Int32, durationSec int) {
 	vars := make(map[string]string)
-	connPool := make(map[string]*websocket.Conn) // Target URL → persistent connection
-	defer closeAllConnections(connPool)
 
 	// Execute pre-scenarios (setup/auth)
 	for _, scenario := range plan.Scenarios {
@@ -328,10 +373,23 @@ func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccum
 		}
 	}
 
-	// Execute main WebSocket routes (reuse connections across routes)
+	// Execute main WebSocket routes until the run context expires.
+	hasWSRoutes := false
 	for _, route := range plan.Routes {
 		if strings.ToUpper(route.Method) == "WS" {
-			r.executeWebSocketRouteWithPool(ctx, route, vars, acc, activeUsers, plan.TargetURL, plan.DurationSeconds, connPool)
+			hasWSRoutes = true
+			break
+		}
+	}
+	if hasWSRoutes {
+		for ctx.Err() == nil {
+			connPool := make(map[string]*websocket.Conn) // Target URL -> persistent connection per cycle
+			for _, route := range plan.Routes {
+				if strings.ToUpper(route.Method) == "WS" {
+					r.executeWebSocketRouteWithPool(ctx, route, vars, acc, activeUsers, plan.TargetURL, durationSec, connPool)
+				}
+			}
+			closeAllConnections(connPool)
 		}
 	}
 
@@ -360,39 +418,123 @@ func (r *Runner) executeScenarioRoute(ctx context.Context, route domexec.RouteDe
 
 func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
-	client := &http.Client{
-		Timeout: 10 * time.Second,
+	client := &http.Client{}
+	route = domexec.ApplyInjections(route, vars)
+	targetURL, err := buildRouteURL(baseURL, route)
+	if err != nil {
+		acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+		return
 	}
+	bodyBytes, requestBody, err := buildScenarioHTTPBody(route, 0)
+	if err != nil {
+		acc.record(route, 0, false, http.StatusBadRequest, 0, int(activeUsers.Load()), "", targetURL, "")
+		return
+	}
+	reqCtx := context.WithoutCancel(ctx)
+	reqCtx, cancel := context.WithTimeout(reqCtx, infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS))
+	defer cancel()
 
-	targetURL := baseURL + route.Path
 	start := time.Now()
-	req, _ := http.NewRequest("GET", targetURL, nil)
+	req, err := http.NewRequestWithContext(reqCtx, route.Method, targetURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), requestBody, targetURL, "")
+		return
+	}
+	for key, value := range route.Headers {
+		req.Header.Set(key, fmt.Sprint(value))
+	}
+	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	actualHeaders := marshalHeaders(req.Header)
+
 	resp, err := client.Do(req)
 	elapsed := float64(time.Since(start).Milliseconds())
+	if err != nil || resp == nil {
+		acc.record(route, elapsed, false, httpStatusCode(err, resp), 0, int(activeUsers.Load()), requestBody, targetURL, actualHeaders)
+		return
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
 
-	success := err == nil && resp != nil
-	if success {
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(resp.Body)
-
-		for _, ext := range route.Extractors {
-			if ext.Rule != "" && ext.VarName != "" {
-				seqExt := seqpkg.Extractor{Source: ext.Source, Rule: ext.Rule, VarName: ext.VarName}
-				val, _ := seqExt.Extract(resp.StatusCode, resp.Header, body)
-				if val != "" {
-					vars[ext.VarName] = val
-				}
+	for _, ext := range route.Extractors {
+		if ext.Rule != "" && ext.VarName != "" {
+			seqExt := seqpkg.Extractor{Source: ext.Source, Rule: ext.Rule, VarName: ext.VarName}
+			val, _ := seqExt.Extract(resp.StatusCode, resp.Header, body)
+			if val != "" {
+				vars[ext.VarName] = val
 			}
 		}
-		acc.record(route, elapsed, true, resp.StatusCode, len(body), int(activeUsers.Load()), "", targetURL, marshalHeaders(req.Header))
-	} else {
-		acc.record(route, elapsed, false, 0, 0, int(activeUsers.Load()), "", targetURL, "")
 	}
+	success := resp.StatusCode == route.SLA.ExpectedStatusCode
+	acc.record(route, elapsed, success, resp.StatusCode, len(body), int(activeUsers.Load()), requestBody, targetURL, actualHeaders)
+}
+
+func buildScenarioHTTPBody(route domexec.RouteDefinition, iterationCount int) ([]byte, string, error) {
+	if strings.TrimSpace(route.BodyTemplate) != "" {
+		renderedBody, err := renderBodyTemplate(route.BodyTemplate, route.BodyParams, iterationCount)
+		if err != nil {
+			return nil, "", err
+		}
+		return []byte(renderedBody), renderedBody, nil
+	}
+
+	bodyBytes, err := buildRequestBody(route)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(bodyBytes) == 0 {
+		return nil, "", nil
+	}
+	return bodyBytes, string(bodyBytes), nil
+}
+
+func renderBodyTemplate(template string, params []domexec.BodyParam, iterationCount int) (string, error) {
+	body := template
+	if len(params) > 0 {
+		pairs := make([]string, 0, len(params)*2)
+		for _, param := range params {
+			if len(param.Values) == 0 {
+				continue
+			}
+			value := param.Values[iterationCount%len(param.Values)]
+			pairs = append(pairs, "$"+param.Name, jsonEncodeValue(value))
+		}
+		if len(pairs) > 0 {
+			body = strings.NewReplacer(pairs...).Replace(template)
+		}
+	}
+
+	if !json.Valid([]byte(body)) {
+		return "", fmt.Errorf("rendered body_template is not valid json")
+	}
+
+	return body, nil
+}
+
+func httpStatusCode(err error, resp *http.Response) int {
+	if resp != nil && resp.StatusCode > 0 {
+		return resp.StatusCode
+	}
+	if err == nil {
+		return 200
+	}
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "i/o timeout") {
+		return http.StatusGatewayTimeout
+	}
+	if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "no such host") {
+		return http.StatusBadGateway
+	}
+	return http.StatusBadGateway
 }
 
 func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
-	targetURL := wsURL(baseURL, route.Path)
+	targetURL, err := buildWebSocketRouteURL(baseURL, route)
+	if err != nil {
+		acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+		return
+	}
 	dialTimeout := infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS)
 	dialCtx := context.WithoutCancel(ctx)
 	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
@@ -421,20 +563,26 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 	}
 
 	if err != nil {
-		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+		acc.record(route, dialLatency, false, websocketStatusCode(err, httpResp), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
 		return
 	}
 	defer conn.Close()
 
 	msg := extractMessageText(route.BodyPayload)
 	msg = applyInjections(msg, vars)
-	start = time.Now()
-	err = conn.WriteMessage(websocket.TextMessage, []byte(msg))
-	sendLatency := float64(time.Since(start).Milliseconds())
+	if msg != "" {
+		if err := setWriteDeadlineFromContext(conn, ctx, route.TimeoutMS); err != nil {
+			acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
+			return
+		}
+		start = time.Now()
+		err = conn.WriteMessage(websocket.TextMessage, []byte(msg))
+		sendLatency := float64(time.Since(start).Milliseconds())
 
-	if err != nil {
-		acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()), msg, targetURL, respHeaders)
-		return
+		if err != nil {
+			acc.record(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), msg, targetURL, respHeaders)
+			return
+		}
 	}
 
 	readTimeout := time.Duration(route.ReadTimeoutMS) * time.Millisecond
@@ -442,7 +590,10 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 		readTimeout = 5 * time.Second
 	}
 
-	conn.SetReadDeadline(time.Now().Add(readTimeout))
+	if err := setReadDeadlineFromContext(conn, ctx, readTimeout); err != nil {
+		acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
+		return
+	}
 	start = time.Now()
 	_, data, err := conn.ReadMessage()
 	recvLatency := float64(time.Since(start).Milliseconds())
@@ -459,87 +610,21 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 		}
 		acc.record(route, recvLatency, true, 200, len(data), int(activeUsers.Load()), msg, targetURL, respHeaders)
 	} else {
-		acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
+		acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
 	}
 }
 
 func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string, durationSec int,
 	connPool map[string]*websocket.Conn) {
-
-	targetURL := wsURL(baseURL, route.Path)
-
-	// Get or create connection from pool
-	conn, exists := connPool[targetURL]
-	if !exists || conn == nil {
-		// First route for this target: dial and add to pool
-		var err error
-		conn, err = dialWebSocket(ctx, targetURL)
-		if err != nil {
-			// Don't record dial failure - connection pool couldn't establish
-			return
-		}
-		connPool[targetURL] = conn
-		// Don't record dial success - only message metrics count
-	}
-
-	// Send/receive on shared connection
-	r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, durationSec, targetURL)
-}
-
-func (r *Runner) executeWebSocketRoute(ctx context.Context, route domexec.RouteDefinition,
-	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string, durationSec int) {
-
-	// Persistent WebSocket connection for test duration (independent connection, not pooled)
-	targetURL := wsURL(baseURL, route.Path)
-	dialTimeout := infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS)
-	dialCtx := context.WithoutCancel(ctx)
-	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
-	defer cancel()
-
-	dialer := websocket.Dialer{
-		HandshakeTimeout: dialTimeout,
-	}
-
-	// Build request headers from route configuration
-	requestHeaders := make(http.Header)
-	for key, val := range route.Headers {
-		if strVal, ok := val.(string); ok {
-			requestHeaders.Set(key, strVal)
-		}
-	}
-
-	start := time.Now()
-	conn, httpResp, err := dialer.DialContext(dialCtx, targetURL, requestHeaders)
-	dialLatency := float64(time.Since(start).Milliseconds())
-
-	// Capture response headers for error reporting
-	respHeaders := ""
-	if httpResp != nil && httpResp.Header != nil {
-		respHeaders = marshalHeaders(httpResp.Header)
-	}
-
+	targetURL, err := buildWebSocketRouteURL(baseURL, route)
 	if err != nil {
-		acc.record(route, dialLatency, false, 0, 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+		acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
 		return
-	}
-	defer conn.Close()
-	acc.record(route, dialLatency, true, 200, 0, int(activeUsers.Load()), "", targetURL, respHeaders)
-
-	r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, durationSec, targetURL)
-}
-
-func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefinition,
-	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32,
-	conn *websocket.Conn, durationSec int, targetURL string) {
-
-	messageInterval := time.Duration(route.MessageIntervalMS) * time.Millisecond
-	readTimeout := time.Duration(route.ReadTimeoutMS) * time.Millisecond
-	if readTimeout == 0 {
-		readTimeout = 5 * time.Second
 	}
 
 	endTime := time.Now().Add(time.Duration(durationSec) * time.Second)
+
 	for time.Now().Before(endTime) {
 		select {
 		case <-ctx.Done():
@@ -547,39 +632,120 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 		default:
 		}
 
+		// Get or create connection from pool.
+		conn, exists := connPool[targetURL]
+		if !exists || conn == nil {
+			var respHeaders string
+			conn, respHeaders, err = dialWebSocket(ctx, targetURL, route.Headers)
+			if err != nil {
+				acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+				// Brief backoff before retrying to avoid tight reconnect loops.
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+				continue
+			}
+			connPool[targetURL] = conn
+		}
+
+		switch r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, endTime, targetURL) {
+		case wsLoopDone:
+			return
+		case wsLoopReconnect:
+			if connPool[targetURL] != nil {
+				_ = connPool[targetURL].Close()
+				connPool[targetURL] = nil
+			}
+			continue
+		default:
+			return
+		}
+	}
+}
+
+type wsLoopResult int
+
+const (
+	wsLoopDone wsLoopResult = iota
+	wsLoopReconnect
+)
+
+func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefinition,
+	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32,
+	conn *websocket.Conn, endTime time.Time, targetURL string) wsLoopResult {
+
+	messageInterval := time.Duration(route.MessageIntervalMS) * time.Millisecond
+	readTimeout := time.Duration(route.ReadTimeoutMS) * time.Millisecond
+	if readTimeout == 0 {
+		readTimeout = 5 * time.Second
+	}
+	receivedCount := 0
+
+	for time.Now().Before(endTime) {
+		select {
+		case <-ctx.Done():
+			return wsLoopDone
+		default:
+		}
+
 		// Send message with injections
 		msg := extractMessageText(route.BodyPayload)
 		msg = applyInjections(msg, vars)
-		sendStart := time.Now()
-		err := conn.WriteMessage(websocket.TextMessage, []byte(msg))
-		sendLatency := float64(time.Since(sendStart).Milliseconds())
+		if msg != "" {
+			if err := setWriteDeadlineFromContext(conn, ctx, route.TimeoutMS); err != nil {
+				acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
+				return wsLoopReconnect
+			}
+			sendStart := time.Now()
+			err := conn.WriteMessage(websocket.TextMessage, []byte(msg))
+			sendLatency := float64(time.Since(sendStart).Milliseconds())
 
-		if err != nil {
-			acc.record(route, sendLatency, false, 0, len(msg), int(activeUsers.Load()), msg, targetURL, "")
-			return
+			if err != nil {
+				acc.record(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), msg, targetURL, "")
+				return wsLoopReconnect
+			}
 		}
 
 		// Receive response with timeout
-		conn.SetReadDeadline(time.Now().Add(readTimeout))
+		if err := setReadDeadlineFromContext(conn, ctx, readTimeout); err != nil {
+			acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
+			return wsLoopReconnect
+		}
 		recvStart := time.Now()
 		_, data, err := conn.ReadMessage()
 		recvLatency := float64(time.Since(recvStart).Milliseconds())
 
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL, "")
-				return
+				if msg == "" && receivedCount >= 2 {
+					return wsLoopReconnect
+				}
+				acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
+				return wsLoopReconnect
 			}
 			if strings.Contains(err.Error(), "i/o timeout") {
-				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL, "")
+				if msg == "" && ctx.Err() != nil {
+					return wsLoopDone
+				}
+				if msg == "" {
+					// Listen-only routes can be idle between server pushes; timeout is not a failure.
+					continue
+				}
+				acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
 			} else {
-				acc.record(route, recvLatency, false, 0, 0, int(activeUsers.Load()), msg, targetURL, "")
-				return
+				if msg == "" && receivedCount >= 2 {
+					return wsLoopReconnect
+				}
+				acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
+				return wsLoopReconnect
 			}
 		} else {
 			// Validate response and record result
 			valid := infraexec.ValidateResponse(route, data)
 			acc.record(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()), msg, targetURL, "")
+			receivedCount++
 
 			// Extract variables from response
 			for _, ext := range route.Extractors {
@@ -597,11 +763,13 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 		if messageInterval > 0 {
 			select {
 			case <-ctx.Done():
-				return
+				return wsLoopDone
 			case <-time.After(messageInterval):
 			}
 		}
 	}
+
+	return wsLoopDone
 }
 
 // Helpers
@@ -610,25 +778,7 @@ func routeKey(route domexec.RouteDefinition) string {
 	return route.Method + " " + route.Path
 }
 
-func wsURL(baseURL, path string) string {
-	u, err := url.Parse(baseURL)
-	if err != nil {
-		return baseURL
-	}
-	if u.Scheme == "http" {
-		u.Scheme = "ws"
-	} else if u.Scheme == "https" {
-		u.Scheme = "wss"
-	} else if u.Scheme == "" {
-		u.Scheme = "ws"
-	}
-	if path != "" {
-		u.Path = path
-	}
-	return u.String()
-}
-
-func dialWebSocket(ctx context.Context, targetURL string) (*websocket.Conn, error) {
+func dialWebSocket(ctx context.Context, targetURL string, routeHeaders map[string]any) (*websocket.Conn, string, error) {
 	dialTimeout := infraexec.CalculateRequestTimeout(ctx, 0)
 	dialCtx := context.WithoutCancel(ctx)
 	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
@@ -637,8 +787,16 @@ func dialWebSocket(ctx context.Context, targetURL string) (*websocket.Conn, erro
 	dialer := websocket.Dialer{
 		HandshakeTimeout: dialTimeout,
 	}
-	conn, _, err := dialer.DialContext(dialCtx, targetURL, nil)
-	return conn, err
+	requestHeaders := make(http.Header)
+	for key, val := range routeHeaders {
+		requestHeaders.Set(key, fmt.Sprint(val))
+	}
+	conn, httpResp, err := dialer.DialContext(dialCtx, targetURL, requestHeaders)
+	respHeaders := ""
+	if httpResp != nil && httpResp.Header != nil {
+		respHeaders = marshalHeaders(httpResp.Header)
+	}
+	return conn, respHeaders, err
 }
 
 func closeAllConnections(connPool map[string]*websocket.Conn) {
@@ -647,6 +805,50 @@ func closeAllConnections(connPool map[string]*websocket.Conn) {
 			conn.Close()
 		}
 	}
+}
+
+func setReadDeadlineFromContext(conn *websocket.Conn, ctx context.Context, readTimeout time.Duration) error {
+	deadline := time.Now().Add(readTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	return conn.SetReadDeadline(deadline)
+}
+
+func setWriteDeadlineFromContext(conn *websocket.Conn, ctx context.Context, timeoutMS int) error {
+	writeTimeout := infraexec.CalculateRequestTimeout(ctx, timeoutMS)
+	deadline := time.Now().Add(writeTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	return conn.SetWriteDeadline(deadline)
+}
+
+func websocketStatusCode(err error, httpResp *http.Response) int {
+	if err == nil {
+		if httpResp != nil {
+			return httpResp.StatusCode
+		}
+		return websocket.CloseNormalClosure
+	}
+
+	var closeErr *websocket.CloseError
+	if errors.As(err, &closeErr) {
+		return closeErr.Code
+	}
+
+	if httpResp != nil && httpResp.StatusCode > 0 {
+		return httpResp.StatusCode
+	}
+
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "i/o timeout") {
+		return websocket.CloseAbnormalClosure
+	}
+	if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "unexpected EOF") {
+		return websocket.CloseAbnormalClosure
+	}
+
+	return websocket.CloseProtocolError
 }
 
 func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPercent int) {
@@ -703,5 +905,189 @@ func applyInjections(msg string, vars map[string]string) string {
 		msg = strings.ReplaceAll(msg, "$"+key, val)
 	}
 	return msg
+}
+
+func marshalOrEmpty(data interface{}) string {
+	if data == nil {
+		return ""
+	}
+	jsonBytes, err := json.Marshal(data)
+	if err != nil {
+		return ""
+	}
+	return string(jsonBytes)
+}
+
+func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition) (string, error) {
+	resolvedURL, err := buildRouteURL(baseURL, route)
+	if err != nil {
+		return "", err
+	}
+	parsedURL, err := url.Parse(resolvedURL)
+	if err != nil {
+		return "", err
+	}
+	switch parsedURL.Scheme {
+	case "http":
+		parsedURL.Scheme = "ws"
+	case "https":
+		parsedURL.Scheme = "wss"
+	case "":
+		parsedURL.Scheme = "ws"
+	}
+	return parsedURL.String(), nil
+}
+
+func buildRouteURL(targetURL string, route domexec.RouteDefinition) (string, error) {
+	parsedURL, err := url.Parse(strings.TrimSpace(targetURL))
+	if err != nil {
+		return "", err
+	}
+
+	resolvedPath := route.Path
+	for key, val := range route.PathParams {
+		placeholder := key
+		if !strings.HasPrefix(placeholder, "{") {
+			placeholder = "{" + placeholder + "}"
+		}
+		stableKey := route.Method + " " + route.Path + "|path|" + key
+		resolvedPath = strings.ReplaceAll(resolvedPath, placeholder, resolveParamValue(val, stableKey))
+	}
+
+	parsedURL.Path = strings.TrimRight(parsedURL.Path, "/") + resolvedPath
+	if route.Scheme != nil && strings.TrimSpace(*route.Scheme) != "" {
+		parsedURL.Scheme = strings.TrimSpace(*route.Scheme)
+	}
+
+	queryValues := parsedURL.Query()
+	for key, value := range route.QueryParams {
+		stableKey := route.Method + " " + route.Path + "|query|" + key
+		queryValues.Set(key, resolveParamValue(value, stableKey))
+	}
+	parsedURL.RawQuery = queryValues.Encode()
+	return parsedURL.String(), nil
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	start := 0
+	if s[0] == '-' {
+		start = 1
+		if len(s) == 1 {
+			return false
+		}
+	}
+	for i := start; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func jsonEncodeValue(raw string) string {
+	if isAllDigits(raw) {
+		return raw
+	}
+	if raw == "true" || raw == "false" || raw == "null" {
+		return raw
+	}
+	b, _ := json.Marshal(raw)
+	return string(b)
+}
+
+func applyBodyParams(route domexec.RouteDefinition, iterationCount int) domexec.RouteDefinition {
+	if len(route.BodyParams) == 0 || route.BodyTemplate == "" {
+		return route
+	}
+
+	pairs := make([]string, 0, len(route.BodyParams)*2)
+	for _, param := range route.BodyParams {
+		if len(param.Values) == 0 {
+			continue
+		}
+		value := param.Values[iterationCount%len(param.Values)]
+		pairs = append(pairs, "$"+param.Name, jsonEncodeValue(value))
+	}
+
+	body := strings.NewReplacer(pairs...).Replace(route.BodyTemplate)
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.UseNumber()
+	var parsed map[string]any
+	if err := dec.Decode(&parsed); err == nil {
+		route.BodyPayload = parsed
+	}
+	return route
+}
+
+func buildRequestBody(route domexec.RouteDefinition) ([]byte, error) {
+	if len(route.BodyPayload) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(route.BodyPayload)
+}
+
+func autoDetectType(s string) any {
+	t := strings.TrimSpace(s)
+	switch strings.ToLower(t) {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	if !strings.ContainsAny(t, ".eE") {
+		if n, err := strconv.ParseInt(t, 10, 64); err == nil {
+			return n
+		}
+	}
+	if f, err := strconv.ParseFloat(t, 64); err == nil {
+		return f
+	}
+	return s
+}
+
+var roundRobinCounters sync.Map
+
+func resolveParamValue(val any, stableKey string) string {
+	m, ok := val.(map[string]any)
+	if !ok {
+		return fmt.Sprint(autoDetectType(fmt.Sprint(val)))
+	}
+
+	rawValues, hasValues := m["values"]
+	if !hasValues {
+		return fmt.Sprint(val)
+	}
+
+	var values []string
+	switch v := rawValues.(type) {
+	case []any:
+		for _, item := range v {
+			values = append(values, fmt.Sprint(item))
+		}
+	case []string:
+		values = v
+	}
+	if len(values) == 0 {
+		return ""
+	}
+	if len(values) == 1 {
+		return values[0]
+	}
+
+	strategy, _ := m["strategy"].(string)
+	switch strategy {
+	case "random":
+		return values[rand.Intn(len(values))]
+	case "round-robin":
+		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
+		counter := actual.(*atomic.Int64)
+		idx := int(counter.Add(1)-1) % len(values)
+		return values[idx]
+	default:
+		return values[0]
+	}
 }
 

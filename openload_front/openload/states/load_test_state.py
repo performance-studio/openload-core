@@ -836,7 +836,12 @@ class LoadTestState(rx.State):
             self._set_active_routes(routes)
 
     def add_active_route_item(self, route_index: int, collection: str) -> None:
-        if self.active_scenario_id == "main":
+        if self.active_scenario_kind == "websocket":
+            routes = self._get_active_ws_routes()
+            if collection in ("headers", "query_params"):
+                getattr(routes[route_index], collection).append(default_kv_item())
+            self._set_active_ws_routes(routes)
+        elif self.active_scenario_id == "main":
             self.add_http_route_item(route_index, collection)
         else:
             routes = self._get_active_routes()
@@ -844,7 +849,14 @@ class LoadTestState(rx.State):
             self._set_active_routes(routes)
 
     def remove_active_route_item(self, route_index: int, collection: str, item_index: int) -> None:
-        if self.active_scenario_id == "main":
+        if self.active_scenario_kind == "websocket":
+            routes = self._get_active_ws_routes()
+            if collection in ("headers", "query_params"):
+                items = getattr(routes[route_index], collection)
+                if 0 <= item_index < len(items):
+                    items.pop(item_index)
+            self._set_active_ws_routes(routes)
+        elif self.active_scenario_id == "main":
             self.remove_http_route_item(route_index, collection, item_index)
         else:
             routes = self._get_active_routes()
@@ -854,7 +866,12 @@ class LoadTestState(rx.State):
     def update_active_route_item(
         self, route_index: int, collection: str, item_index: int, field: str, value: str
     ) -> None:
-        if self.active_scenario_id == "main":
+        if self.active_scenario_kind == "websocket":
+            routes = self._get_active_ws_routes()
+            if collection in ("headers", "query_params"):
+                setattr(getattr(routes[route_index], collection)[item_index], field, value)
+            self._set_active_ws_routes(routes)
+        elif self.active_scenario_id == "main":
             self.update_http_route_item(route_index, collection, item_index, field, value)
         else:
             routes = self._get_active_routes()
@@ -862,7 +879,11 @@ class LoadTestState(rx.State):
             self._set_active_routes(routes)
 
     def set_active_body_content_type(self, route_index: int, value: str) -> None:
-        if self.active_scenario_id == "main":
+        if self.active_scenario_kind == "websocket":
+            routes = self._get_active_ws_routes()
+            routes[route_index].body_payload.content_type = value
+            self._set_active_ws_routes(routes)
+        elif self.active_scenario_id == "main":
             self.set_body_content_type(route_index, value)
         else:
             routes = self._get_active_routes()
@@ -870,7 +891,12 @@ class LoadTestState(rx.State):
             self._set_active_routes(routes)
 
     def set_active_body_text(self, route_index: int, value: str) -> None:
-        if self.active_scenario_id == "main":
+        if self.active_scenario_kind == "websocket":
+            routes = self._get_active_ws_routes()
+            routes[route_index].body_payload.text_body = value
+            routes[route_index].message_payload = value
+            self._set_active_ws_routes(routes)
+        elif self.active_scenario_id == "main":
             self.set_body_text(route_index, value)
         else:
             routes = self._get_active_routes()
@@ -878,7 +904,11 @@ class LoadTestState(rx.State):
             self._set_active_routes(routes)
 
     def add_active_body_field(self, route_index: int) -> None:
-        if self.active_scenario_id == "main":
+        if self.active_scenario_kind == "websocket":
+            routes = self._get_active_ws_routes()
+            routes[route_index].body_payload.fields.append(default_kv_item())
+            self._set_active_ws_routes(routes)
+        elif self.active_scenario_id == "main":
             self.add_body_field(route_index)
         else:
             routes = self._get_active_routes()
@@ -886,7 +916,12 @@ class LoadTestState(rx.State):
             self._set_active_routes(routes)
 
     def remove_active_body_field(self, route_index: int, field_index: int) -> None:
-        if self.active_scenario_id == "main":
+        if self.active_scenario_kind == "websocket":
+            routes = self._get_active_ws_routes()
+            if routes[route_index].body_payload.fields:
+                routes[route_index].body_payload.fields.pop(field_index)
+            self._set_active_ws_routes(routes)
+        elif self.active_scenario_id == "main":
             self.remove_body_field(route_index, field_index)
         else:
             routes = self._get_active_routes()
@@ -895,7 +930,11 @@ class LoadTestState(rx.State):
             self._set_active_routes(routes)
 
     def update_active_body_field(self, route_index: int, field_index: int, field_name: str, value: str) -> None:
-        if self.active_scenario_id == "main":
+        if self.active_scenario_kind == "websocket":
+            routes = self._get_active_ws_routes()
+            setattr(routes[route_index].body_payload.fields[field_index], field_name, value)
+            self._set_active_ws_routes(routes)
+        elif self.active_scenario_id == "main":
             self.update_body_field(route_index, field_index, field_name, value)
         else:
             routes = self._get_active_routes()
@@ -1035,18 +1074,28 @@ class LoadTestState(rx.State):
         if not self.import_collection or self.import_route_index < 0:
             return
 
-        # Get routes for the scenario that was active when dialog opened
+        # Get routes for the scenario that was active when dialog opened.
+        use_ws_routes = False
         if self.import_scenario_id == "main":
-            if self.import_route_index >= len(self.http_routes):
+            use_ws_routes = self.active_tab == "websocket"
+            source_routes = self.ws_routes if use_ws_routes else self.http_routes
+            if self.import_route_index >= len(source_routes):
                 return
-            routes = deepcopy(self.http_routes)
+            routes = deepcopy(source_routes)
         else:
             target_sc = next((s for s in self.scenarios if s.scenario_id == self.import_scenario_id), None)
-            if not target_sc or self.import_route_index >= len(target_sc.http_routes):
+            if not target_sc:
                 return
-            routes = deepcopy(target_sc.http_routes)
+            use_ws_routes = target_sc.kind == "websocket"
+            source_routes = target_sc.ws_routes if use_ws_routes else target_sc.http_routes
+            if self.import_route_index >= len(source_routes):
+                return
+            routes = deepcopy(source_routes)
 
-        if self.import_collection == "body_params":
+        if use_ws_routes and self.import_collection not in ("headers", "query_params", "body_fields"):
+            return
+
+        if self.import_collection == "body_params" and not use_ws_routes:
             body_params = routes[self.import_route_index].body_params
             if self.import_mode == "multi":
                 for line in self.import_text.splitlines():
@@ -1113,12 +1162,18 @@ class LoadTestState(rx.State):
                     items.append(new_item)
 
         if self.import_scenario_id == "main":
-            self.http_routes = routes
+            if use_ws_routes:
+                self.ws_routes = routes
+            else:
+                self.http_routes = routes
         else:
             scenarios = deepcopy(self.scenarios)
             for sc in scenarios:
                 if sc.scenario_id == self.import_scenario_id:
-                    sc.http_routes = routes
+                    if use_ws_routes:
+                        sc.ws_routes = routes
+                    else:
+                        sc.http_routes = routes
                     break
             self.scenarios = scenarios
 
@@ -1318,6 +1373,17 @@ class LoadTestState(rx.State):
     def _build_route_dicts(self, routes: list[HTTPRouteConfig]) -> list[dict]:
         result = []
         for route in routes:
+            body_payload = self._build_body_payload_for_request(route.body_payload, route.body_params)
+            body_template = ""
+            if not route.body_params and route.body_payload.content_type == "json" and route.body_payload.text_body:
+                try:
+                    parsed_json = json.loads(route.body_payload.text_body)
+                    if not isinstance(parsed_json, dict):
+                        body_payload = {}
+                        body_template = route.body_payload.text_body
+                except (json.JSONDecodeError, ValueError):
+                    pass
+
             rd: dict = {
                 "method": route.method,
                 "path": route.path,
@@ -1326,7 +1392,7 @@ class LoadTestState(rx.State):
                 "headers": self._items_to_dict(route.headers),
                 "query_params": self._items_to_dict(route.query_params),
                 "path_params": self._items_to_dict(route.path_params),
-                "body_payload": self._build_body_payload_for_request(route.body_payload, route.body_params),
+                "body_payload": body_payload,
                 "weight": int(route.weight or "0"),
                 "timeout_ms": int(route.timeout_ms or "0"),
                 "success_criteria": {
@@ -1341,6 +1407,8 @@ class LoadTestState(rx.State):
                     for p in route.body_params
                     if p.name
                 ]
+            elif body_template:
+                rd["body_template"] = body_template
             if route.extractors:
                 rd["extractors"] = [
                     {"source": e.source, "rule": e.rule, "var_name": e.var_name} for e in route.extractors
@@ -1420,15 +1488,20 @@ class LoadTestState(rx.State):
     def _build_ws_route_dicts(self, routes: list[WebSocketRouteConfig]) -> list[dict]:
         result = []
         for route in routes:
+            body_payload = self._build_body_payload_for_request(route.body_payload)
+            if not body_payload and route.message_payload:
+                body_payload = {"content_type": "text", "text_body": route.message_payload}
             rd: dict = {
                 "method": "WS",
                 "path": route.path,
                 "headers": self._items_to_dict(route.headers),
-                "body_payload": {"content_type": "text", "text_body": route.message_payload},
+                "query_params": self._items_to_dict(route.query_params),
+                "body_payload": body_payload,
                 "message_interval_ms": int(route.message_interval_ms or "0"),
                 "read_timeout_ms": int(route.read_timeout_ms or "5000"),
-                "weight": 100,
-                "success_criteria": {"expected_status_code": 200, "p99_latency_ms": 5000},
+                "timeout_ms": int(route.timeout_ms or "0"),
+                "weight": int(route.weight or "100"),
+                "success_criteria": {"expected_status_code": 200, "p99_latency_ms": int(route.p99_latency_ms or "5000")},
             }
             if route.extractors:
                 rd["extractors"] = [
@@ -1854,12 +1927,32 @@ class LoadTestState(rx.State):
 
     def _load_ws_route_config(self, route_config: dict) -> WebSocketRouteConfig:
         """Deserialize a route config dict into WebSocketRouteConfig."""
+        body_payload = route_config.get("body_payload", {})
         route = WebSocketRouteConfig(
             path=route_config.get("path", "/ws"),
-            message_payload=route_config.get("body_payload", {}).get("text_body", ""),
+            message_payload=body_payload.get("text_body", ""),
             message_interval_ms=str(route_config.get("message_interval_ms", "0")),
             read_timeout_ms=str(route_config.get("read_timeout_ms", "5000")),
+            timeout_ms=str(route_config.get("timeout_ms", "0")),
+            weight=str(route_config.get("weight", "100")),
+            p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "5000")),
         )
+        if body_payload:
+            route.body_payload.content_type = body_payload.get("content_type", "text")
+            route.body_payload.text_body = body_payload.get("text_body", "")
+            fields = body_payload.get("fields", {})
+            if isinstance(fields, dict):
+                for key, value in fields.items():
+                    route.body_payload.fields.append(
+                        KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value)
+                    )
+        for key, value in route_config.get("query_params", {}).items():
+            if isinstance(value, dict) and "values" in value:
+                route.query_params.append(
+                    KeyValueItem(key=key, values=value.get("values", []), strategy=value.get("strategy", "single"))
+                )
+            else:
+                route.query_params.append(KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value))
         for key, value in route_config.get("headers", {}).items():
             route.headers.append(KeyValueItem(key=key, value=value))
         for ext_config in route_config.get("extractors", []):
@@ -2057,6 +2150,42 @@ class LoadTestState(rx.State):
         elif self.active_tab == "websocket":
             routes = config.get("routes", [])
             self.ws_routes = [self._load_ws_route_config(r) for r in routes] if routes else []
+            self.scenarios = []
+            scenarios_data = config.get("scenarios", [])
+            if scenarios_data:
+                loaded_scenarios = []
+                for sc in scenarios_data:
+                    scenario_routes = sc.get("routes", [])
+                    is_ws_scenario = any(str(r.get("method", "")).upper() == "WS" for r in scenario_routes)
+                    if is_ws_scenario:
+                        loaded_scenarios.append(
+                            ScenarioConfig(
+                                scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                label=sc.get("label", ""),
+                                role=sc.get("role", "pre"),
+                                order=sc.get("order", 0),
+                                kind="websocket",
+                                target_url=sc.get("target_url", ""),
+                                test_name="",
+                                ws_routes=[self._load_ws_route_config(r) for r in scenario_routes],
+                                http_routes=[],
+                            )
+                        )
+                    else:
+                        loaded_scenarios.append(
+                            ScenarioConfig(
+                                scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                label=sc.get("label", ""),
+                                role=sc.get("role", "pre"),
+                                order=sc.get("order", 0),
+                                kind="http",
+                                target_url=sc.get("target_url", ""),
+                                test_name="",
+                                http_routes=[self._load_route_config(r) for r in scenario_routes],
+                                ws_routes=[],
+                            )
+                        )
+                self.scenarios = loaded_scenarios
             ws_failure = config.get("ws_failure_percentage", 5)
             self.ws_failure_percentage = str(ws_failure)
         elif self.active_tab == "grpc":
@@ -2212,7 +2341,7 @@ class LoadTestState(rx.State):
     def _build_body_payload_for_request(self, body_config: BodyPayloadConfig, body_params: list | None = None) -> dict:
         if body_config.content_type == "none":
             return {}
-        if body_config.content_type in ("json", "text", "raw"):
+        if body_config.content_type in ("json", "text", "raw", "binary"):
             # When body_params are set, backend handles template substitution — skip JSON parsing here
             if body_params:
                 return {}
