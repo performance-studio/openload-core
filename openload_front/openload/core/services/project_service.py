@@ -1,6 +1,7 @@
 """Project and Service service layer."""
 
-from ..api.client import ProjectAPIClient
+from ...shared.models.response import MutationResponse, ProjectsResponse
+from ..api import ProjectAPIClient
 
 # Simple in-memory cache for projects
 _projects_cache: dict = {"data": None, "loaded": False}
@@ -27,22 +28,27 @@ def invalidate_projects_cache():
     _projects_cache["loaded"] = False
 
 
-def get_project(iid: str) -> dict | None:
+def list_projects_paginated(page: int = 1, page_size: int = 20) -> ProjectsResponse:
+    """Get paginated projects list with typed response."""
+    return ProjectAPIClient.list_projects_paginated(page=page, page_size=page_size)
+
+
+def get_project(iid: str):
     """Get a specific project."""
     return ProjectAPIClient.get_project(iid)
 
 
-def get_services(project_iid: str) -> list[dict]:
+def get_services(project_iid: str):
     """Get services for a project."""
     return ProjectAPIClient.list_services(project_iid)
 
 
-def get_service(project_iid: str, service_iid: str) -> dict | None:
+def get_service(project_iid: str, service_iid: str):
     """Get a specific service."""
     return ProjectAPIClient.get_service(project_iid, service_iid)
 
 
-def create_project(iid: str, name: str, description: str = "") -> dict:
+def create_project(iid: str, name: str, description: str = "") -> MutationResponse:
     """Create a new project."""
     result = ProjectAPIClient.create_project({"iid": iid, "name": name, "description": description})
     invalidate_projects_cache()
@@ -59,7 +65,7 @@ def create_service(
     grpc_base_url: str,
     http_urls: list[dict],
     grpc_methods: list[dict],
-) -> dict:
+) -> MutationResponse:
     """Create a new service."""
     payload: dict = {
         "iid": iid,
@@ -80,7 +86,7 @@ def create_service(
     return result
 
 
-def update_project(iid: str, name: str, description: str = "", new_iid: str = "") -> dict:
+def update_project(iid: str, name: str, description: str = "", new_iid: str = "") -> MutationResponse:
     """Update an existing project."""
     payload: dict = {"name": name, "description": description}
     if new_iid and new_iid != iid:
@@ -90,7 +96,7 @@ def update_project(iid: str, name: str, description: str = "", new_iid: str = ""
     return result
 
 
-def delete_project(iid: str) -> dict:
+def delete_project(iid: str) -> MutationResponse:
     """Delete a project."""
     result = ProjectAPIClient.delete_project(iid)
     invalidate_projects_cache()
@@ -108,7 +114,7 @@ def update_service(
     http_urls: list[dict],
     grpc_methods: list[dict],
     new_iid: str = "",
-) -> dict:
+) -> MutationResponse:
     """Update an existing service."""
     payload: dict = {
         "name": name,
@@ -130,7 +136,7 @@ def update_service(
     return result
 
 
-def delete_service(project_iid: str, service_iid: str) -> dict:
+def delete_service(project_iid: str, service_iid: str) -> MutationResponse:
     """Delete a service."""
     result = ProjectAPIClient.delete_service(project_iid, service_iid)
     invalidate_projects_cache()

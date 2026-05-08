@@ -4,8 +4,15 @@ import logging
 
 import reflex as rx
 
-from ..core.api import ProjectAPIClient, ScheduledAPIClient
+from ..core.api import ProjectAPIClient
 from ..core.services.project_service import get_projects
+from ..core.services.scheduled_service import (
+    delete_scheduled_run,
+    get_scheduled_run,
+    get_scheduled_run_executions,
+    list_scheduled_runs,
+    toggle_scheduled_run,
+)
 from ..shared.models.scheduled_run import ScheduledRunData
 from ..shared.utils import parse_query_param
 from .compare_selection_state import CompareSelectionState
@@ -85,7 +92,7 @@ class ScheduledRunsState(rx.State):
             if self.filter_active != "all":
                 params["is_active"] = self.filter_active == "active"
 
-            runs = ScheduledAPIClient.list_scheduled_runs(**params)
+            runs = list_scheduled_runs(**params)
             self.scheduled_runs = [ScheduledRunData(**r) for r in runs]
         except Exception as e:
             self.error_message = str(e)
@@ -99,7 +106,7 @@ class ScheduledRunsState(rx.State):
         self.error_message = ""
 
         try:
-            run_data = ScheduledAPIClient.get_scheduled_run(scheduled_run_id)
+            run_data = get_scheduled_run(scheduled_run_id)
             if not run_data:
                 self.error_message = f"Failed to load scheduled run {scheduled_run_id} - empty response"
                 self.current_scheduled_run = ScheduledRunData()
@@ -118,37 +125,36 @@ class ScheduledRunsState(rx.State):
     def load_scheduled_run_executions(self, scheduled_run_id: str) -> None:
         """Load execution history for a scheduled run."""
         try:
-            runs = ScheduledAPIClient.get_scheduled_run_executions(scheduled_run_id)
-            # Convert run dicts to proper format
-            self.related_runs = runs if isinstance(runs, list) else []
+            result = get_scheduled_run_executions(scheduled_run_id)
+            self.related_runs = [r.model_dump() for r in result.runs]
         except Exception as e:
             self.error_message = str(e)
             self.related_runs = []
 
-    def toggle_scheduled_run(self, scheduled_run_id: str, is_active: bool) -> None:
+    def toggle_scheduled_run_action(self, scheduled_run_id: str, is_active: bool) -> None:
         """Toggle active status of a scheduled run."""
         try:
-            response = ScheduledAPIClient.toggle_scheduled_run(scheduled_run_id, is_active)
+            response = toggle_scheduled_run(scheduled_run_id, is_active)
             # Only update local state if API call succeeded
-            if response.get("ok"):
+            if response.ok:
                 for run in self.scheduled_runs:
                     if run.scheduled_run_id == scheduled_run_id:
                         run.is_active = is_active
                         break
             else:
-                self.error_message = response.get("error", "Failed to toggle scheduled run")
+                self.error_message = response.error
         except Exception as e:
             self.error_message = str(e)
 
-    def delete_scheduled_run(self, scheduled_run_id: str) -> None:
+    def delete_scheduled_run_action(self, scheduled_run_id: str) -> None:
         """Delete a scheduled run."""
         try:
-            response = ScheduledAPIClient.delete_scheduled_run(scheduled_run_id)
+            response = delete_scheduled_run(scheduled_run_id)
             # Only update local state if API call succeeded
-            if response.get("ok"):
+            if response.ok:
                 self.scheduled_runs = [r for r in self.scheduled_runs if r.scheduled_run_id != scheduled_run_id]
             else:
-                self.error_message = response.get("error", "Failed to delete scheduled run")
+                self.error_message = response.error
         except Exception as e:
             self.error_message = str(e)
 
@@ -157,15 +163,13 @@ class ScheduledRunsState(rx.State):
         if self.current_scheduled_run.scheduled_run_id:
             new_state = not self.current_scheduled_run.is_active
             try:
-                response = ScheduledAPIClient.toggle_scheduled_run(
-                    self.current_scheduled_run.scheduled_run_id, new_state
-                )
+                response = toggle_scheduled_run(self.current_scheduled_run.scheduled_run_id, new_state)
                 # Only update UI if API call succeeded
-                if response.get("ok"):
+                if response.ok:
                     # Reload full scheduled run detail to get updated next_run_at
                     self.load_scheduled_run_detail(self.current_scheduled_run.scheduled_run_id)
                 else:
-                    self.error_message = response.get("error", "Failed to toggle scheduled run")
+                    self.error_message = response.error
             except Exception as e:
                 self.error_message = str(e)
 
@@ -175,15 +179,15 @@ class ScheduledRunsState(rx.State):
             self.deletion_in_progress = True
             sched_id = self.current_scheduled_run.scheduled_run_id
             try:
-                response = ScheduledAPIClient.delete_scheduled_run(sched_id)
+                response = delete_scheduled_run(sched_id)
                 # Only trigger redirect and clear state if deletion succeeded
-                if response.get("ok"):
+                if response.ok:
                     # Remove from the list too
                     self.scheduled_runs = [r for r in self.scheduled_runs if r.scheduled_run_id != sched_id]
                     self.current_scheduled_run = ScheduledRunData()
                     self.is_deleted = True
                 else:
-                    self.error_message = response.get("error", "Failed to delete scheduled run")
+                    self.error_message = response.error
             except Exception as e:
                 self.error_message = str(e)
             finally:
@@ -203,7 +207,7 @@ class ScheduledRunsState(rx.State):
         """Load projects list for filter dropdown."""
         try:
             projects = get_projects()
-            self.projects_list = ["all"] + [p.get("iid", "") for p in projects if p.get("iid")]
+            self.projects_list = ["all"] + [p.iid for p in projects if p.iid]
         except Exception as e:
             logger.error(f"Failed to load projects for scheduled runs: {e}", exc_info=True)
             self.error_message = "Failed to load projects. Please refresh."
@@ -224,8 +228,8 @@ class ScheduledRunsState(rx.State):
             # Load services for the specific project
             try:
                 project = ProjectAPIClient.get_project(iid)
-                services = project.get("services", [])
-                self.services_list = ["all"] + [s.get("iid", "") for s in services if s.get("iid")]
+                if project:
+                    self.services_list = ["all"] + [s.iid for s in project.services if s.iid]
             except Exception:
                 self.services_list = ["all"]
 
@@ -297,7 +301,7 @@ class ScheduledRunsState(rx.State):
         self.error_message = ""
 
         try:
-            run_data = ScheduledAPIClient.get_scheduled_run(sched_id)
+            run_data = get_scheduled_run(sched_id)
             if not run_data:
                 self.error_message = f"Scheduled run not found: {sched_id}"
                 self.is_loading = False

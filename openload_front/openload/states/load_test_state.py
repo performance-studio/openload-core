@@ -8,14 +8,16 @@ from copy import deepcopy
 
 import reflex as rx
 
-from ..core.api.client import (
+from ..core.api import (
     AnalyticsAPIClient,
-    PrepareDataAPIClient,
     ProjectAPIClient,
-    ScheduledAPIClient,
     create_run_safe,
 )
 from ..core.services.project_service import get_projects
+from ..core.services.scheduled_service import (
+    create_scheduled_run,
+    update_scheduled_run,
+)
 from ..shared.constants.filters import Protocol
 from ..shared.models.load_test_config import (
     HTTP_METHOD_OPTIONS,
@@ -38,13 +40,15 @@ from ..shared.models.load_test_config import (
     default_route,
     default_ws_route,
 )
+from ..shared.models.response import MutationResponse
 from ..shared.utils.url import parse_query_params
 from ..shared.utils.validation import parse_positive_int
+from .dataset_state import DatasetSelectionState
 
 logger = logging.getLogger(__name__)
 
 
-class LoadTestState(rx.State):
+class LoadTestState(DatasetSelectionState):
     active_tab: str = "http"
     test_name: str = ""
     target_url: str = ""
@@ -70,12 +74,6 @@ class LoadTestState(rx.State):
     services_list: list[str] = []
     selected_service_iid: str = ""
     show_no_services_toast: bool = False
-
-    # Dataset selection
-    selected_dataset_id: str = ""
-    selected_dataset_name: str = ""
-    selected_dataset_columns: list[str] = []
-    datasets_list: list[dict] = []
 
     # Import dialog state
     import_dialog_for_route: int = -1
@@ -183,7 +181,7 @@ class LoadTestState(rx.State):
     def _load_projects(self) -> None:
         try:
             projects = get_projects()
-            self.projects_list = [p.get("iid", "") for p in projects]
+            self.projects_list = [p.iid for p in projects]
         except Exception as e:
             logger.error(f"Failed to load projects for load test: {e}", exc_info=True)
             self.projects_list = []
@@ -202,41 +200,15 @@ class LoadTestState(rx.State):
         if iid:
             try:
                 project = ProjectAPIClient.get_project(iid)
-                services = project.get("services", [])
-                self.services_list = [s.get("iid", "") for s in services]
-                if not self.services_list:
-                    self.show_no_services_toast = True
+                if project:
+                    self.services_list = [s.iid for s in project.services]
+                    if not self.services_list:
+                        self.show_no_services_toast = True
             except Exception:
                 self.services_list = []
 
     def on_select_service(self, iid: str) -> None:
         self.selected_service_iid = iid
-
-    def load_datasets(self) -> None:
-        try:
-            data = PrepareDataAPIClient().list_datasets(status="completed")
-            if isinstance(data, list):
-                self.datasets_list = [
-                    {"id": d.get("dataset_id", ""), "name": d.get("name", ""), "columns": d.get("columns", [])}
-                    for d in data
-                ]
-        except Exception as e:
-            logger.error(f"Failed to load datasets: {e}")
-            self.datasets_list = []
-
-    def on_select_dataset(self, dataset_id: str) -> None:
-        """Select a dataset by its ID (rx.select.root passes item value)."""
-        if not dataset_id:
-            self.selected_dataset_id = ""
-            self.selected_dataset_name = ""
-            self.selected_dataset_columns = []
-            return
-        for d in self.datasets_list:
-            if d["id"] == dataset_id:
-                self.selected_dataset_id = d["id"]
-                self.selected_dataset_name = d["name"]
-                self.selected_dataset_columns = d.get("columns", [])
-                return
 
     # ── Main-scenario route CRUD (unchanged, used by active-scenario dispatch) ─
 
@@ -1501,7 +1473,10 @@ class LoadTestState(rx.State):
                 "read_timeout_ms": int(route.read_timeout_ms or "5000"),
                 "timeout_ms": int(route.timeout_ms or "0"),
                 "weight": int(route.weight or "100"),
-                "success_criteria": {"expected_status_code": 200, "p99_latency_ms": int(route.p99_latency_ms or "5000")},
+                "success_criteria": {
+                    "expected_status_code": 200,
+                    "p99_latency_ms": int(route.p99_latency_ms or "5000"),
+                },
             }
             if route.extractors:
                 rd["extractors"] = [
@@ -1827,11 +1802,11 @@ class LoadTestState(rx.State):
 
         if self.run_type == "scheduled":
             response = self._create_scheduled_run(payload)
-            scheduled_run_id = response.get("data", {}).get("scheduled_run_id")
-            if response.get("ok") and scheduled_run_id:
+            scheduled_run_id = (response.data or {}).get("scheduled_run_id")
+            if response.ok and scheduled_run_id:
                 self.submission_message = f"Scheduled run created: {scheduled_run_id}"
             else:
-                error = response.get("error", "Unknown error")
+                error = response.error or "Unknown error"
                 if "already exists" in error:
                     self.submission_message = (
                         "A scheduled run already exists for this service with this cron expression."
@@ -1839,27 +1814,27 @@ class LoadTestState(rx.State):
                 else:
                     self.submission_message = f"Scheduled run creation failed: {error}"
         else:
-            response = create_run_safe(payload)
-            run_id = response.get("data", {}).get("run_id")
-            if response.get("ok") and run_id:
+            response = MutationResponse.model_validate(create_run_safe(payload))
+            run_id = (response.data or {}).get("run_id")
+            if response.ok and run_id:
                 self.submission_message = f"Run request created for {run_id}."
                 self.is_submitting = False
                 yield rx.redirect(f"/analytics/run?run_id={run_id}")
                 return
             else:
-                error = response.get("error", "Unknown error")
+                error = response.error or "Unknown error"
                 self.submission_message = f"Run request failed: {error}"
                 yield rx.toast.error(f"Run failed: {error}", duration=6000)
 
         self.is_submitting = False
-        self.submission_error = not response.get("ok")
-        self.last_response = json.dumps(response.get("data", {}), indent=2, ensure_ascii=True)
+        self.submission_error = not response.ok
+        self.last_response = json.dumps(response.data or {}, indent=2, ensure_ascii=True)
 
-    def _create_scheduled_run(self, payload: dict) -> dict:
+    def _create_scheduled_run(self, payload: dict) -> MutationResponse:
         try:
-            return ScheduledAPIClient.create_scheduled_run(payload)
+            return create_scheduled_run(payload)
         except Exception as e:
-            return {"ok": False, "error": str(e)}
+            return MutationResponse(ok=False, error=str(e))
 
     def submit_scheduled_run_edit(self) -> None:
         if not self.editing_sched_id:
@@ -1884,15 +1859,15 @@ class LoadTestState(rx.State):
         }
 
         try:
-            response = ScheduledAPIClient.update_scheduled_run(self.editing_sched_id, payload)
-            if response.get("ok"):
+            response = update_scheduled_run(self.editing_sched_id, payload)
+            if response.ok:
                 sched_id = self.editing_sched_id
                 self.is_editing_scheduled_run = False
                 self.editing_sched_id = ""
                 yield rx.redirect(f"/scheduled-runs/scheduled-run?sched_id={sched_id}")
             else:
                 self.submission_error = True
-                self.submission_message = response.get("error", "Failed to save changes")
+                self.submission_message = response.error or "Failed to save changes"
         except Exception as e:
             self.submission_error = True
             self.submission_message = f"Error saving changes: {e!s}"
@@ -1952,7 +1927,9 @@ class LoadTestState(rx.State):
                     KeyValueItem(key=key, values=value.get("values", []), strategy=value.get("strategy", "single"))
                 )
             else:
-                route.query_params.append(KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value))
+                route.query_params.append(
+                    KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value)
+                )
         for key, value in route_config.get("headers", {}).items():
             route.headers.append(KeyValueItem(key=key, value=value))
         for ext_config in route_config.get("extractors", []):
@@ -2207,15 +2184,9 @@ class LoadTestState(rx.State):
             run_data = AnalyticsAPIClient.get_run(run_id)
             if not run_data:
                 return warnings
-            config_json = (
-                run_data.get("config_json") if isinstance(run_data, dict) else getattr(run_data, "config_json", None)
-            )
-            project_iid = (
-                run_data.get("project_iid") if isinstance(run_data, dict) else getattr(run_data, "project_iid", None)
-            )
-            service_iid = (
-                run_data.get("service_iid") if isinstance(run_data, dict) else getattr(run_data, "service_iid", None)
-            )
+            config_json = run_data.config_json
+            project_iid = run_data.project_iid
+            service_iid = run_data.service_iid
             if not config_json:
                 return warnings
             config = json.loads(config_json)

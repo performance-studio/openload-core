@@ -1,7 +1,8 @@
 """Analytics service: fetch and transform data from API."""
 
-from ..api.client import AnalyticsAPIClient
-from ..entities import ErrorEvent, HistoryData, RequestStat, Run
+from ...shared.models.entities import HistoryDataEntity
+from ...shared.models.response import ErrorEventsResponse, RunsResponse
+from ..api import AnalyticsAPIClient
 
 
 def get_runs(
@@ -15,8 +16,8 @@ def get_runs(
     kind: str = "",
     sort_by: str = "created_at",
     sort_order: str = "desc",
-) -> dict:
-    """Get paginated runs. Returns {runs, total, page, page_size}."""
+) -> RunsResponse:
+    """Get paginated runs with typed response."""
     return AnalyticsAPIClient.get_runs(
         page=page,
         page_size=page_size,
@@ -31,25 +32,22 @@ def get_runs(
     )
 
 
-def get_run(run_id: str) -> Run | None:
-    """Get a single run by ID, transformed to Run entity."""
-    raw = AnalyticsAPIClient.get_run(run_id)
-    return Run.from_dict(raw) if raw else None
+def get_run(run_id: str):
+    """Get a single run by ID with type-safe response."""
+    return AnalyticsAPIClient.get_run(run_id)
 
 
-def get_request_stats(run_id: str, scenario_role: str = "") -> list[RequestStat]:
-    """Get request statistics for a run."""
-    raw_list = AnalyticsAPIClient.get_request_stats(run_id, scenario_role)
-    return [RequestStat.from_dict(item) for item in raw_list] if raw_list else []
+def get_request_stats(run_id: str, scenario_role: str = ""):
+    """Get request statistics for a run with type-safe response."""
+    return AnalyticsAPIClient.get_request_stats(run_id, scenario_role)
 
 
-def get_history_data(run_id: str) -> list[HistoryData]:
-    """Get history data for a run."""
-    raw_list = AnalyticsAPIClient.get_run_history(run_id)
-    return [HistoryData.from_dict(item) for item in raw_list] if raw_list else []
+def get_history_data(run_id: str):
+    """Get history data for a run with type-safe response."""
+    return AnalyticsAPIClient.get_run_history(run_id)
 
 
-def get_analytics_chart_data(history: list[HistoryData], max_points: int = 300) -> list[dict]:
+def get_analytics_chart_data(history: list[HistoryDataEntity], max_points: int = 300) -> list[dict]:
     """Transform history data into chart data format, downsampled to max_points.
 
     Note: Response time percentiles are kept in ms (not divided by 1000).
@@ -72,9 +70,11 @@ def get_analytics_chart_data(history: list[HistoryData], max_points: int = 300) 
     return points
 
 
-def get_error_events(run_id: str, offset: int = 0, limit: int = 100) -> tuple[list[ErrorEvent], int]:
-    """Get paginated error events for a run. Returns (events, total_count)."""
-    result = AnalyticsAPIClient.get_error_events(run_id, offset, limit)
-    events = result.get("events", []) if isinstance(result, dict) else result
-    total = result.get("total", 0) if isinstance(result, dict) else 0
-    return ([ErrorEvent.from_dict(item) for item in events] if events else [], total)
+def get_error_events(run_id: str, offset: int = 0, limit: int = 100) -> ErrorEventsResponse:
+    """Get paginated error events for a run with type-safe response."""
+    return AnalyticsAPIClient.get_error_events(run_id, offset, limit)
+
+
+def _parse_history_raw(raw: list) -> list[HistoryDataEntity]:
+    """Convert raw history data dicts to HistoryDataEntity entities (Pydantic-validated)."""
+    return [HistoryDataEntity.model_validate(h) for h in raw]

@@ -4,8 +4,8 @@ from typing import Any
 
 import reflex as rx
 
+from ...shared.models.prepare_data import BODY_CONTENT_TYPE_OPTIONS
 from ...states import PrepareDataState
-from ...states.prep_data_state import BODY_CONTENT_TYPE_OPTIONS
 
 
 def top_field(

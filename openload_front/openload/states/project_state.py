@@ -1,18 +1,10 @@
-import json
 import logging
-import re
 
 from copy import deepcopy
 
 import reflex as rx
 
-from ..core.api.client import ProjectAPIClient
-from ..core.entities.project_models import (
-    GRPCMethodItem,
-    HTTPURLItem,
-    ProjectModel,
-    ServiceModel,
-)
+from ..core.entities.project_models import ProjectModel, ServiceModel
 from ..core.services.project_service import (
     create_project,
     create_service,
@@ -20,78 +12,15 @@ from ..core.services.project_service import (
     delete_service,
     get_project,
     get_service,
+    list_projects_paginated,
     update_project,
     update_service,
 )
+from ..shared.utils.api import _to_dict_list
+from ..shared.utils.formatting import _iid_from_name
+from ..shared.utils.url import _url_path
 
 logger = logging.getLogger(__name__)
-
-
-def _parse_service(data: dict) -> ServiceModel:
-    return ServiceModel(
-        id=int(data.get("id") or 0),
-        project_id=int(data.get("project_id") or 0),
-        iid=data.get("iid", ""),
-        name=data.get("name", ""),
-        description=data.get("description", ""),
-        protocol=data.get("protocol", "http"),
-        http_base_url=data.get("http_base_url", ""),
-        grpc_base_url=data.get("grpc_base_url", ""),
-        http_urls=[HTTPURLItem(**u) for u in (data.get("http_urls") or [])],
-        grpc_methods=[GRPCMethodItem(**m) for m in (data.get("grpc_methods") or [])],
-        created_at=data.get("created_at", ""),
-        updated_at=data.get("updated_at", ""),
-    )
-
-
-def _parse_project(data: dict) -> ProjectModel:
-    return ProjectModel(
-        id=int(data.get("id") or 0),
-        iid=data.get("iid", ""),
-        name=data.get("name", ""),
-        description=data.get("description", ""),
-        meta=data.get("meta") or {},
-        services=[_parse_service(s) for s in (data.get("services") or [])],
-        created_at=data.get("created_at", ""),
-        updated_at=data.get("updated_at", ""),
-    )
-
-
-def _iid_from_name(name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower().strip())
-    return slug.strip("-")
-
-
-def _url_path(router) -> str:
-    """Extract the current URL path from the router, trying multiple attributes."""
-    try:
-        url = router.url
-        if hasattr(url, "path"):
-            return str(url.path)
-        url_str = str(url)
-        if url_str:
-            if "://" in url_str:
-                url_str = url_str.split("://", 1)[1]
-                url_str = url_str.split("/", 1)[1] if "/" in url_str else ""
-                return "/" + url_str
-            return url_str
-    except Exception:
-        pass
-    return ""
-
-
-def _extract_error(result: dict) -> str:
-    raw = result.get("error", "Unknown error")
-    try:
-        parsed = json.loads(raw)
-        return parsed.get("detail", raw)
-    except Exception:
-        return str(raw)
-
-
-def _to_dict_list(items) -> list[dict]:
-    """Convert a list of Pydantic models (or dicts) to a list of plain dicts."""
-    return [item.model_dump() if hasattr(item, "model_dump") else dict(item) for item in items]
 
 
 class ProjectState(rx.State):
@@ -206,13 +135,12 @@ class ProjectState(rx.State):
 
     def on_mount_list(self):
         """Load projects on page mount."""
-        result = ProjectAPIClient.list_projects_paginated(
+        result = list_projects_paginated(
             page=self.projects_page,
             page_size=self.projects_page_size,
         )
-        raw_projects = result.get("projects", [])
-        self.projects = [_parse_project(p) for p in raw_projects]
-        self.projects_total = result.get("total", 0)
+        self.projects = result.projects
+        self.projects_total = result.total
         self.error_message = ""
 
     # ---------- project detail page ----------
@@ -233,8 +161,8 @@ class ProjectState(rx.State):
             self.error_message = f"Project '{iid}' not found."
             return
 
-        self.current_project = _parse_project(data)
-        self.current_services = [_parse_service(s) for s in data.get("services") or []]
+        self.current_project = data
+        self.current_services = data.services
         self.services_page = 1
         self.error_message = ""
         # Reset edit/delete dialog state when loading a new project
@@ -255,7 +183,7 @@ class ProjectState(rx.State):
             return
 
         data = get_service(project_iid, service_iid)
-        self.current_service = _parse_service(data) if data else ServiceModel()
+        self.current_service = data if data else ServiceModel()
         self.s_project_iid = project_iid
         self.error_message = ""
         # Reset edit/delete dialog state when loading a new service
@@ -286,7 +214,7 @@ class ProjectState(rx.State):
 
         if self.s_project_iid:
             data = get_project(self.s_project_iid)
-            self.current_project = _parse_project(data) if data else ProjectModel()
+            self.current_project = data if data else ProjectModel()
 
     # ---------- create project form ----------
 
@@ -311,12 +239,12 @@ class ProjectState(rx.State):
         self.error_message = ""
         result = create_project(self.p_iid, self.p_name, self.p_description)
         self.is_submitting = False
-        if result.get("ok"):
+        if result.ok:
             self.p_name = ""
             self.p_iid = ""
             self.p_description = ""
-            return rx.redirect(f"/project/{result['data']['iid']}")
-        self.error_message = _extract_error(result)
+            return rx.redirect(f"/project/{result.data['iid']}")
+        self.error_message = result.error
 
     # ---------- create service form ----------
 
@@ -399,9 +327,9 @@ class ProjectState(rx.State):
             self.s_grpc_methods,
         )
         self.is_submitting = False
-        if result.get("ok"):
+        if result.ok:
             return rx.redirect(f"/project/{self.s_project_iid}")
-        self.error_message = _extract_error(result)
+        self.error_message = result.error
 
     # ---------- project edit/delete dialog ----------
 
@@ -433,12 +361,12 @@ class ProjectState(rx.State):
         self.error_message = ""
         result = update_project(self.current_project.iid, self.p_edit_name, self.p_edit_description, self.p_edit_iid)
         self.is_submitting = False
-        if result.get("ok"):
-            self.current_project = _parse_project(result["data"])
+        if result.ok and result.data:
+            self.current_project = ProjectModel.model_validate(result.data)
             self.show_edit_dialog = False
             self.error_message = ""
         else:
-            self.error_message = _extract_error(result)
+            self.error_message = result.error
 
     def start_edit_p_iid(self):
         """Start editing project IID."""
@@ -472,12 +400,12 @@ class ProjectState(rx.State):
         self.error_message = ""
         result = delete_project(self.current_project.iid)
         self.is_submitting = False
-        if result.get("ok"):
+        if result.ok:
             self.show_edit_dialog = False
             self.show_delete_dialog = False
             return rx.redirect("/projects")
         else:
-            self.error_message = _extract_error(result)
+            self.error_message = result.error
 
     # ---------- service edit/delete dialog ----------
 
@@ -535,12 +463,12 @@ class ProjectState(rx.State):
             self.se_edit_iid,
         )
         self.is_submitting = False
-        if result.get("ok"):
-            self.current_service = _parse_service(result["data"])
+        if result.ok and result.data:
+            self.current_service = ServiceModel.model_validate(result.data)
             self.show_service_edit_dialog = False
             self.error_message = ""
         else:
-            self.error_message = _extract_error(result)
+            self.error_message = result.error
 
     def start_edit_se_iid(self):
         """Start editing service IID."""
@@ -574,11 +502,11 @@ class ProjectState(rx.State):
         self.error_message = ""
         result = delete_service(self.s_project_iid, self.current_service.iid)
         self.is_submitting = False
-        if result.get("ok"):
+        if result.ok:
             self.show_service_delete_dialog = False
             return rx.redirect(f"/project/{self.s_project_iid}")
         else:
-            self.error_message = _extract_error(result)
+            self.error_message = result.error
 
     # ---------- routes/methods edit dialog ----------
 
@@ -660,8 +588,8 @@ class ProjectState(rx.State):
             self.re_grpc_methods,
         )
         self.is_submitting = False
-        if result.get("ok"):
-            self.current_service = _parse_service(result["data"])
+        if result.ok and result.data:
+            self.current_service = ServiceModel.model_validate(result.data)
             # Sync se_http_urls and se_grpc_methods so Edit Service dialog has the latest
 
             self.se_http_urls = deepcopy(_to_dict_list(self.current_service.http_urls))
@@ -669,7 +597,7 @@ class ProjectState(rx.State):
             self.show_routes_edit_dialog = False
             self.error_message = ""
         else:
-            self.error_message = _extract_error(result)
+            self.error_message = result.error
 
     # ---------- computed ----------
 

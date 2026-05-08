@@ -15,14 +15,11 @@ class ProtocolPlugin(ABC):
     @abstractmethod
     def render_config_form(self) -> rx.Component:
         """Render protocol-specific configuration form."""
-        pass
 
     @abstractmethod
     def render_routes_editor(self) -> rx.Component:
         """Render protocol-specific routes/endpoints editor."""
-        pass
 
     @abstractmethod
     def validate_routes(self, routes: list[dict]) -> bool:
         """Validate routes for this protocol."""
-        pass

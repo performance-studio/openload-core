@@ -1,6 +1,7 @@
+from typing import Any
+
 import reflex as rx
 
-from ...core.entities import ErrorEvent
 from ...shared.components.badges import protocol_badge
 from ...shared.components.charts import (
     analytics_chart,
@@ -341,7 +342,7 @@ def _error_detail_section(title: str, content: str) -> rx.Component:
     )
 
 
-def _error_item(evt: ErrorEvent) -> rx.Component:
+def _error_item(evt: dict[str, Any]) -> rx.Component:
     """One collapsible row per individual error event sample.
 
     Uses native <details>/<summary> so each row manages its own open/closed state
@@ -350,25 +351,20 @@ def _error_item(evt: ErrorEvent) -> rx.Component:
     return rx.el.details(
         rx.el.summary(
             rx.hstack(
-                rx.text(evt.timestamp.to_string() + "s", size="2", width="60px", color=rx.color("gray", 11)),
-                rx.text(evt.route_method, size="2", width="60px"),
+                rx.text(evt["timestamp"], size="2", width="150px", color=rx.color("gray", 11)),
+                rx.text(evt["route_method"], size="2", width="60px"),
                 rx.text(
-                    evt.route_path,
+                    evt["route_path"],
                     size="2",
                     flex="1",
                     max_width="200px",
                     overflow="hidden",
                     text_overflow="ellipsis",
                     white_space="nowrap",
-                    title=evt.route_path,
+                    title=evt["route_path"],
                 ),
-                rx.badge(evt.status_code.to_string(), width="60px", color_scheme="red"),
-                rx.text(
-                    evt.response_time_ms.to_string() + "ms",
-                    size="2",
-                    color=rx.color("gray", 11),
-                    width="80px",
-                ),
+                rx.badge(evt["status_code"], width="60px", color_scheme="red"),
+                rx.text(evt["response_time_ms"], size="2", width="80px"),
                 spacing="2",
                 width="100%",
                 align="center",
@@ -379,9 +375,9 @@ def _error_item(evt: ErrorEvent) -> rx.Component:
         ),
         rx.vstack(
             rx.divider(),
-            _error_detail_section("Request Headers", evt.request_headers),
-            _error_detail_section("Query Parameters", evt.query_params),
-            _error_detail_section("Request Body", evt.request_body),
+            _error_detail_section("Request Headers", evt["request_headers"]),
+            _error_detail_section("Query Params", evt["query_params"]),
+            _error_detail_section("Request Body", evt["request_body"]),
             spacing="2",
             width="100%",
             padding="0.5rem",

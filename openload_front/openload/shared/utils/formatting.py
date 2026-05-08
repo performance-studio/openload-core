@@ -1,5 +1,7 @@
 """Formatting utilities for common data types."""
 
+import re
+
 from datetime import datetime
 
 
@@ -60,3 +62,9 @@ def get_protocol_badge_info(kind: str) -> tuple[str, str, str]:
     }
 
     return protocols.get(kind_lower, ("info", kind or "HTTP", "gray"))
+
+
+def _iid_from_name(name: str) -> str:
+    """Convert a name to a slugified IID (lowercase, hyphen-separated)."""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower().strip())
+    return slug.strip("-")

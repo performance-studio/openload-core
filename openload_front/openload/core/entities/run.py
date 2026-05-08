@@ -1,20 +1,19 @@
-"""Run data entities (mirroring Go backend models)."""
+"""Run data entities (Pydantic models)."""
 
-from dataclasses import dataclass
+from pydantic import BaseModel, field_validator
 
 
-@dataclass
-class Run:
+class Run(BaseModel):
     """Run entity representing a single load test execution."""
 
     run_id: str
     name: str
-    total_requests: int
-    failures: int
-    median_time: float
-    avg_time: float
-    min_time: float
-    max_time: float
+    total_requests: int = 0
+    failures: int = 0
+    median_time: float = 0.0
+    avg_time: float = 0.0
+    min_time: float = 0.0
+    max_time: float = 0.0
     project_iid: str = ""
     service_iid: str = ""
     created_at: str = ""
@@ -23,137 +22,125 @@ class Run:
     config_json: str = ""
     started_at: str = ""
     ended_at: str = ""
-    kind: str = "http"  # Protocol type: http, websocket, grpc
+    kind: str = "http"
 
+    @field_validator("total_requests", "failures", mode="before")
     @classmethod
-    def from_dict(cls, data: dict) -> "Run":
-        """Create a Run from API response dictionary."""
-        return cls(
-            run_id=data.get("run_id", ""),
-            name=data.get("name", ""),
-            total_requests=int(data.get("total_requests", 0) or 0),
-            failures=int(data.get("failures", 0) or 0),
-            median_time=float(data.get("median_time", 0) or 0),
-            avg_time=float(data.get("avg_time", 0) or 0),
-            min_time=float(data.get("min_time", 0) or 0),
-            max_time=float(data.get("max_time", 0) or 0),
-            project_iid=data.get("project_iid", ""),
-            service_iid=data.get("service_iid", ""),
-            created_at=data.get("created_at", ""),
-            scheduled_run_id=data.get("scheduled_run_id", ""),
-            status=data.get("status", ""),
-            config_json=data.get("config_json", ""),
-            started_at=data.get("started_at", ""),
-            ended_at=data.get("ended_at", ""),
-            kind=data.get("kind", "http"),
-        )
+    def coerce_int(cls, v):
+        return int(v or 0)
+
+    @field_validator("median_time", "avg_time", "min_time", "max_time", mode="before")
+    @classmethod
+    def coerce_float(cls, v):
+        return float(v or 0)
 
 
-@dataclass
-class RequestStat:
+class RequestStat(BaseModel):
     """Per-route request statistics."""
 
-    type: str
-    name: str
-    requests: int
-    failures: int
-    median: float
-    avg: float
-    min: float
-    max: float
-    p50: float
-    p75: float
-    p95: float
-    p99: float
+    type: str = ""
+    name: str = ""
+    requests: int = 0
+    failures: int = 0
+    median: float = 0.0
+    avg: float = 0.0
+    min: float = 0.0
+    max: float = 0.0
+    p50: float = 0.0
+    p75: float = 0.0
+    p95: float = 0.0
+    p99: float = 0.0
 
+    @field_validator("requests", "failures", mode="before")
     @classmethod
-    def from_dict(cls, data: dict) -> "RequestStat":
-        """Create a RequestStat from API response dictionary."""
-        return cls(
-            type=data.get("type", ""),
-            name=data.get("name", ""),
-            requests=int(data.get("requests", 0) or 0),
-            failures=int(data.get("failures", 0) or 0),
-            median=float(data.get("median", 0) or 0),
-            avg=float(data.get("avg", 0) or 0),
-            min=float(data.get("min", 0) or 0),
-            max=float(data.get("max", 0) or 0),
-            p50=float(data.get("p50", 0) or 0),
-            p75=float(data.get("p75", 0) or 0),
-            p95=float(data.get("p95", 0) or 0),
-            p99=float(data.get("p99", 0) or 0),
-        )
+    def coerce_int(cls, v):
+        return int(v or 0)
+
+    @field_validator("median", "avg", "min", "max", "p50", "p75", "p95", "p99", mode="before")
+    @classmethod
+    def coerce_float(cls, v):
+        return float(v or 0)
 
 
-@dataclass
-class HistoryData:
+class HistoryData(BaseModel):
     """Per-1s historical data point."""
 
-    timestamp: int
-    req_per_sec: float
-    failures_per_sec: float
-    median: float
-    avg: float
-    p50: float
-    p75: float
-    p95: float
-    p99: float
+    timestamp: int = 0
+    req_per_sec: float = 0.0
+    failures_per_sec: float = 0.0
+    median: float = 0.0
+    avg: float = 0.0
+    p50: float = 0.0
+    p75: float = 0.0
+    p95: float = 0.0
+    p99: float = 0.0
 
+    @field_validator("timestamp", mode="before")
     @classmethod
-    def from_dict(cls, data: dict) -> "HistoryData":
-        """Create a HistoryData from API response dictionary."""
-        return cls(
-            timestamp=int(data.get("timestamp", 0) or 0),
-            req_per_sec=float(data.get("req_per_sec", 0) or 0),
-            failures_per_sec=float(data.get("failures_per_sec", 0) or 0),
-            median=float(data.get("median", 0) or 0),
-            avg=float(data.get("avg", 0) or 0),
-            p50=float(data.get("p50", 0) or 0),
-            p75=float(data.get("p75", 0) or 0),
-            p95=float(data.get("p95", 0) or 0),
-            p99=float(data.get("p99", 0) or 0),
-        )
+    def coerce_int(cls, v):
+        return int(v or 0)
+
+    @field_validator("req_per_sec", "failures_per_sec", "median", "avg", "p50", "p75", "p95", "p99", mode="before")
+    @classmethod
+    def coerce_float(cls, v):
+        return float(v or 0)
 
 
-@dataclass
-@dataclass
-class ErrorEvent:
+class ErrorEvent(BaseModel):
     """Failed request event with error details."""
 
-    timestamp: float
-    route_method: str
-    route_path: str
-    status_code: int
-    response_time_ms: float
+    timestamp: float = 0.0
+    route_method: str = ""
+    route_path: str = ""
+    status_code: int = 0
+    response_time_ms: float = 0.0
     request_headers: str = ""
     query_params: str = ""
     request_body: str = ""
 
+    @field_validator("timestamp", "response_time_ms", mode="before")
     @classmethod
-    def from_dict(cls, data: dict) -> "ErrorEvent":
-        """Create an ErrorEvent from API response dictionary."""
-        return cls(
-            timestamp=float(data.get("timestamp", 0) or 0),
-            route_method=data.get("route_method", ""),
-            route_path=data.get("route_path", ""),
-            status_code=int(data.get("status_code", 0) or 0),
-            response_time_ms=float(data.get("response_time_ms", 0) or 0),
-            request_headers=data.get("request_headers", "") or "",
-            query_params=data.get("query_params", "") or "",
-            request_body=data.get("request_body", "") or "",
-        )
+    def coerce_float(cls, v):
+        return float(v or 0)
+
+    @field_validator("status_code", mode="before")
+    @classmethod
+    def coerce_int(cls, v):
+        return int(v or 0)
 
 
-@dataclass
-class AggregatedErrorItem:
+class AggregatedErrorItem(BaseModel):
     """Aggregated error statistics for a unique error combination."""
 
-    timestamp: int
-    count: int
-    method: str
-    path: str
-    status_code: int
-    avg_response_time_ms: float
+    timestamp: int = 0
+    count: int = 0
+    method: str = ""
+    path: str = ""
+    status_code: int = 0
+    avg_response_time_ms: float = 0.0
     request_headers: str = ""
     query_params: str = ""
     request_body: str = ""
+
+    @field_validator("timestamp", "count", "status_code", mode="before")
+    @classmethod
+    def coerce_int(cls, v):
+        return int(v or 0)
+
+    @field_validator("avg_response_time_ms", mode="before")
+    @classmethod
+    def coerce_float(cls, v):
+        return float(v or 0)
+
+    @field_validator("request_headers", "query_params", "request_body", mode="before")
+    @classmethod
+    def coerce_string(cls, v):
+        if v is None:
+            return ""
+        if isinstance(v, str):
+            return v
+        if isinstance(v, dict):
+            import json
+
+            return json.dumps(v)
+        return str(v)

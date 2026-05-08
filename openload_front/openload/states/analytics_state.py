@@ -62,8 +62,8 @@ class AnalyticsState(rx.State):
                 sort_by=self.sort_by,
                 sort_order=self.sort_order,
             )
-            self.runs = result.get("runs", [])
-            self.total_count = result.get("total", 0)
+            self.runs = [r.model_dump() for r in result.runs]
+            self.total_count = result.total
         except Exception as e:
             logger.error(f"Failed to fetch runs: {e}", exc_info=True)
             self.error_message = "Failed to load runs"
@@ -77,7 +77,7 @@ class AnalyticsState(rx.State):
         # Load projects for select (cached)
         try:
             projects = get_projects()
-            project_iids = [p.get("iid", "") for p in projects]
+            project_iids = [p.iid for p in projects]
             self.projects_list = ["all", *project_iids]
         except Exception as e:
             logger.error(f"Failed to load projects: {e}", exc_info=True)
@@ -114,8 +114,7 @@ class AnalyticsState(rx.State):
             try:
                 project = ProjectAPIClient.get_project(iid)
                 if project:
-                    services = project.get("services", [])
-                    service_iids = [s.get("iid", "") for s in services]
+                    service_iids = [s.iid for s in project.services]
                     self.services_list = ["all", *service_iids]
                 else:
                     self.services_list = ["all"]
@@ -258,7 +257,7 @@ class AnalyticsState(rx.State):
                 sort_by=self.sort_by,
                 sort_order=self.sort_order,
             )
-            return result.get("runs", [])
+            return [r.model_dump() for r in result.runs]
         except Exception as e:
             logger.error(f"Failed to fetch all runs: {e}", exc_info=True)
             return []

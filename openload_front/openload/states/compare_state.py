@@ -5,7 +5,7 @@ import re
 
 import reflex as rx
 
-from ..core.api.client import AnalyticsAPIClient
+from ..core.api import AnalyticsAPIClient
 from ..shared.utils.url import parse_query_param
 from ..states.compare_selection_state import CompareSelectionState
 
@@ -340,8 +340,8 @@ class CompareState(rx.State):
         """Merge a batch_get_runs response into local state."""
         all_routes: set[str] = set(self.available_routes)
         for run_id, entry in batch.items():
-            run = entry.get("run") or {}
-            stats = entry.get("stats") or []
+            run = entry.run.model_dump() if entry.run else {}
+            stats = [s.model_dump() for s in entry.stats] if entry.stats else []
             if run:
                 self.runs_data[run_id] = run
             if stats:
@@ -438,9 +438,9 @@ class CompareState(rx.State):
         """Fetch available runs for modal, filtering by search."""
         try:
             result = AnalyticsAPIClient.get_runs(search=self.add_modal_search)
-            runs = result.get("runs", []) if result else []
+            runs = result.runs if result else []
             # Filter out runs already in comparison
-            self.available_runs_for_modal = [r for r in runs if r.get("run_id") not in self.run_order]
+            self.available_runs_for_modal = [r.model_dump() for r in runs if r.run_id not in self.run_order]
         except Exception as e:
             logger.error(f"Failed to load available runs: {e}", exc_info=True)
             self.available_runs_for_modal = []
