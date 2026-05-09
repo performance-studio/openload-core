@@ -3,6 +3,8 @@
 import logging
 import re
 
+from datetime import datetime
+
 import reflex as rx
 
 from ..core.api import AnalyticsAPIClient
@@ -81,6 +83,20 @@ class CompareState(rx.State):
         return self.runs_data.get(self.baseline_id, {})
 
     @staticmethod
+    def _elapsed_sec(run: dict) -> float:
+        """Return wall-clock seconds for a run (0 if started_at/ended_at missing)."""
+        try:
+            s = run.get("started_at", "")
+            e = run.get("ended_at", "")
+            if not s or not e:
+                return 0.0
+            dt_s = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            dt_e = datetime.fromisoformat(e.replace("Z", "+00:00"))
+            return max((dt_e - dt_s).total_seconds(), 0.0)
+        except Exception:
+            return 0.0
+
+    @staticmethod
     def _delta_color(delta: float | None, lower_is_better: bool) -> str:
         """Return pre-computed color string for a delta value."""
         if delta is None or delta == 0:
@@ -103,8 +119,9 @@ class CompareState(rx.State):
         baseline_error_pct = (baseline_failures / baseline_total * 100) if baseline_total > 0 else 0
 
         baseline_stats = self.runs_stats.get(self.baseline_id, [])
+        baseline_elapsed = CompareState._elapsed_sec(baseline)
         baseline_req_per_sec = (
-            sum(s.get("req_per_sec", 0) for s in baseline_stats) / len(baseline_stats) if baseline_stats else 0
+            baseline.get("total_requests", 0) / baseline_elapsed if baseline_elapsed > 0 else 0
         )
         baseline_p95 = max((s.get("p95", 0) for s in baseline_stats), default=0)
         baseline_p99 = max((s.get("p99", 0) for s in baseline_stats), default=0)
@@ -122,7 +139,8 @@ class CompareState(rx.State):
 
             # Aggregate stats for this run
             stats = self.runs_stats.get(run_id, [])
-            req_per_sec = sum(s.get("req_per_sec", 0) for s in stats) / len(stats) if stats else 0
+            elapsed_sec = CompareState._elapsed_sec(run)
+            req_per_sec = run.get("total_requests", 0) / elapsed_sec if elapsed_sec > 0 else 0
             p95 = max((s.get("p95", 0) for s in stats), default=0)
             p99 = max((s.get("p99", 0) for s in stats), default=0)
 
@@ -184,8 +202,6 @@ class CompareState(rx.State):
     @rx.var
     def graph_data(self) -> list[dict]:
         """Build degradation chart data: aggregated by date with average metrics."""
-        from datetime import datetime
-
         if not self.run_order:
             return []
 
@@ -218,7 +234,11 @@ class CompareState(rx.State):
             total_reqs = run.get("total_requests", 0)
             failures = run.get("failures", 0)
             error_pct_val = (failures / total_reqs * 100) if total_reqs > 0 else 0
-            req_per_sec_val = sum(s.get("req_per_sec", 0) for s in stats) / len(stats) if stats else 0
+            elapsed_sec = CompareState._elapsed_sec(run)
+            if self.graph_route != "all" and stats:
+                req_per_sec_val = sum(s.get("requests", 0) for s in stats) / elapsed_sec if elapsed_sec > 0 else 0
+            else:
+                req_per_sec_val = total_reqs / elapsed_sec if elapsed_sec > 0 else 0
 
             # Compute all metrics for multi-line charts
             p50 = max((s.get("p50", 0) for s in stats), default=0)

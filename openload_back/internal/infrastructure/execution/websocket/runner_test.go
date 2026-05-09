@@ -8,6 +8,7 @@ import (
 	"time"
 
 	domexec "openload-backend/internal/domain/execution"
+	"github.com/gorilla/websocket"
 )
 
 // TestRenderBodyTemplate validates template rendering with parameter substitution.
@@ -244,50 +245,21 @@ func TestWaitWithHardStop(t *testing.T) {
 	})
 }
 
-// TestConnectionPoolingPerCycle validates that connections are pooled per-cycle.
-func TestConnectionPoolingPerCycle(t *testing.T) {
-	// This is more of an integration test validating that:
-	// 1. Connection pool is created fresh per iteration
-	// 2. Connections are reused within a cycle (same key → same conn)
-	// 3. Connections are closed after each cycle
-
-	// See executeWebSocketRouteWithPool() implementation for reference:
-	// - connPool := make(map[string]*websocket.Conn) per cycle
-	// - closeAllConnections(connPool) after cycle
-	// - Pool is NOT carried to next cycle
-
-	// This validates no stale connections accumulate.
-	// Best tested via integration with actual WebSocket server mock.
-	t.Skip("requires WebSocket server mock - integration test")
+// TestCloseAllConnections_NilPool validates that closeAllConnections handles a nil/empty pool.
+func TestCloseAllConnections_NilPool(t *testing.T) {
+	// Should not panic on empty pool
+	closeAllConnections(map[string]*websocket.Conn{})
+	// Should not panic on nil map
+	closeAllConnections(nil)
 }
 
-// TestHardStopTimeoutPreventsHang validates hard-stop safety mechanism.
-func TestHardStopTimeoutPreventsHang(t *testing.T) {
-	// Hard-stop is set to: time.Duration(durationSec+15) * time.Second
-	// This ensures even if all workers hang, the test exits within durationSec+15
-
-	// Validate in executeWebSocketRun():
-	// hardStop := time.NewTimer(time.Duration(durationSec+15) * time.Second)
-	// defer hardStop.Stop()
-	// ...
-	// case <-hardStop.C:
-	//     cancel() // Force all goroutines to exit
-	//     waitWithHardStop(ctx, &wg, 3*time.Second)
-
-	// This is best validated via timeout test on full run; see integration tests.
-	t.Skip("requires full run integration - validate via integration tests")
-}
-
-// TestPreScenarioHTTPWithBodyTemplate validates scenario HTTP requests with body templates.
-func TestPreScenarioHTTPWithBodyTemplate(t *testing.T) {
-	// This validates executeScenarioHTTPRoute() properly:
-	// 1. Builds body from template or payload
-	// 2. Sets proper headers (Content-Type, custom headers)
-	// 3. Sends request with method/headers/body
-	// 4. Extracts variables from response
-
-	// Best tested via integration with httptest server.
-	t.Skip("requires httptest server mock - integration test")
+// TestCloseAllConnections_NilConnDoesNotPanic validates that nil entries in the pool are skipped.
+func TestCloseAllConnections_NilConnDoesNotPanic(t *testing.T) {
+	pool := map[string]*websocket.Conn{
+		"ws://example.com": nil,
+	}
+	// nil conn must be skipped without panicking
+	closeAllConnections(pool)
 }
 
 // Helper types for testing

@@ -61,6 +61,14 @@ def get_analytics_chart_data(history: list[HistoryDataEntity], max_points: int =
             "p75": h.p75,
             "p95": h.p95,
             "p99": h.p99,
+            "pass_p50": h.pass_p50,
+            "pass_p75": h.pass_p75,
+            "pass_p95": h.pass_p95,
+            "pass_p99": h.pass_p99,
+            "fail_p50": h.fail_p50,
+            "fail_p75": h.fail_p75,
+            "fail_p95": h.fail_p95,
+            "fail_p99": h.fail_p99,
         }
         for h in history
     ]
@@ -75,6 +83,6 @@ def get_error_events(run_id: str, offset: int = 0, limit: int = 100) -> ErrorEve
     return AnalyticsAPIClient.get_error_events(run_id, offset, limit)
 
 
-def _parse_history_raw(raw: list) -> list[HistoryDataEntity]:
+def parse_history_raw(raw: list) -> list[HistoryDataEntity]:
     """Convert raw history data dicts to HistoryDataEntity entities (Pydantic-validated)."""
     return [HistoryDataEntity.model_validate(h) for h in raw]

@@ -40,6 +40,14 @@ class RequestStatEntity(BaseModel):
     p75: float = 0.0
     p95: float = 0.0
     p99: float = 0.0
+    pass_p50: float = 0.0
+    pass_p75: float = 0.0
+    pass_p95: float = 0.0
+    pass_p99: float = 0.0
+    fail_p50: float = 0.0
+    fail_p75: float = 0.0
+    fail_p95: float = 0.0
+    fail_p99: float = 0.0
 
 
 class HistoryDataEntity(BaseModel):
@@ -54,6 +62,14 @@ class HistoryDataEntity(BaseModel):
     p75: float = 0.0
     p95: float = 0.0
     p99: float = 0.0
+    pass_p50: float = 0.0
+    pass_p75: float = 0.0
+    pass_p95: float = 0.0
+    pass_p99: float = 0.0
+    fail_p50: float = 0.0
+    fail_p75: float = 0.0
+    fail_p95: float = 0.0
+    fail_p99: float = 0.0
 
 
 class ErrorEventEntity(BaseModel):
@@ -87,32 +103,15 @@ class AggregatedErrorEntity(BaseModel):
     latest_timestamp: str = ""
 
 
-class RequestStatsListResponse(BaseModel):
-    """Response wrapper for request statistics list."""
-
-    items: list[RequestStatEntity] = Field(default_factory=list)
-
-
-class HistoryDataListResponse(BaseModel):
-    """Response wrapper for history data list."""
-
-    items: list[HistoryDataEntity] = Field(default_factory=list)
-
-
-class ErrorEventListResponse(BaseModel):
-    """Response wrapper for error events list."""
-
-    items: list[ErrorEventEntity] = Field(default_factory=list)
-
-
 class RunProgressEntity(BaseModel):
     """Live progress snapshot for a running test."""
 
     run_id: str = ""
     status: str = ""
-    elapsed_seconds: int = 0
+    elapsed_sec: int = 0
+    duration_sec: int = 0
     total_requests: int = 0
-    failures: int = 0
+    total_failures: int = 0
     req_per_sec: float = 0.0
     # None means the backend didn't include the field (triggers DB fallback in poll_progress).
     # An empty list means the backend explicitly reported zero error events.

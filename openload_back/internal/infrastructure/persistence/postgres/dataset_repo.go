@@ -75,7 +75,7 @@ func (r *DatasetRepository) List(ctx context.Context, filter *domdataset.ListFil
 		return nil, err
 	}
 
-	r.populateIIDsBatch(ctx, datasets)
+	datasets = r.populateIIDsBatch(ctx, datasets)
 	return datasets, nil
 }
 
@@ -106,17 +106,26 @@ func (r *DatasetRepository) populateIIDs(ctx context.Context, ds *domdataset.Dat
 	}
 }
 
-func (r *DatasetRepository) populateIIDsBatch(ctx context.Context, datasets []domdataset.Dataset) {
-	projectIDs := make([]uint, 0)
-	serviceIDs := make([]uint, 0)
+func (r *DatasetRepository) populateIIDsBatch(ctx context.Context, datasets []domdataset.Dataset) []domdataset.Dataset {
+	projIDSet := make(map[uint]struct{})
+	svcIDSet := make(map[uint]struct{})
 
 	for _, ds := range datasets {
 		if ds.ProjectID != nil {
-			projectIDs = append(projectIDs, *ds.ProjectID)
+			projIDSet[*ds.ProjectID] = struct{}{}
 		}
 		if ds.ServiceID != nil {
-			serviceIDs = append(serviceIDs, *ds.ServiceID)
+			svcIDSet[*ds.ServiceID] = struct{}{}
 		}
+	}
+
+	projectIDs := make([]uint, 0, len(projIDSet))
+	for id := range projIDSet {
+		projectIDs = append(projectIDs, id)
+	}
+	serviceIDs := make([]uint, 0, len(svcIDSet))
+	for id := range svcIDSet {
+		serviceIDs = append(serviceIDs, id)
 	}
 
 	var projects []domproj.Project
@@ -155,4 +164,5 @@ func (r *DatasetRepository) populateIIDsBatch(ctx context.Context, datasets []do
 			}
 		}
 	}
+	return datasets
 }

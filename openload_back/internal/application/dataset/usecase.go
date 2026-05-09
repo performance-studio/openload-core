@@ -21,6 +21,7 @@ const maxConcurrentExecutions = 5
 const maxRoutesPerDataset = 200
 const maxExtractorsPerDataset = 100
 const maxRegexCacheSize = 1000
+const safeHostCacheTTL = 30 * time.Second // re-validate DNS after 30s to limit DNS rebinding window
 
 // templateRegex compiled once; reused across all resolveTemplates calls.
 var templateRegex = regexp.MustCompile(`\{\{([^}]+)\}\}`)
@@ -141,7 +142,16 @@ func newSafeHTTPClient() *http.Client {
 					return nil, fmt.Errorf("blocked connection to private/loopback address %s", resolved)
 				}
 			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(addrs[0], port))
+			// Try each validated address so multi-A-record hosts fall back gracefully.
+			var lastErr error
+			for _, resolved := range addrs {
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(resolved, port))
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+			}
+			return nil, lastErr
 		},
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,
@@ -151,12 +161,19 @@ func newSafeHTTPClient() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second, Transport: transport}
 }
 
+// safeHostEntry caches a successful SSRF pre-flight check with a TTL so that
+// DNS rebinding attacks cannot exploit a stale "already-checked" entry indefinitely.
+type safeHostEntry struct {
+	expiresAt time.Time
+}
+
 type UseCase struct {
-	repo         domdataset.Repository
-	projectRepo  domproj.Repository
-	httpClient   *http.Client
-	regexCache   *boundedRegexCache
-	executionSem chan struct{} // limits concurrent dataset executions
+	repo          domdataset.Repository
+	projectRepo   domproj.Repository
+	httpClient    *http.Client
+	regexCache    *boundedRegexCache
+	executionSem  chan struct{} // limits concurrent dataset executions
+	safeHostCache sync.Map     // host → safeHostEntry (TTL-bounded)
 }
 
 func NewUseCase(repo domdataset.Repository, projectRepo domproj.Repository) *UseCase {
@@ -169,46 +186,81 @@ func NewUseCase(repo domdataset.Repository, projectRepo domproj.Repository) *Use
 	}
 }
 
-func (uc *UseCase) CreateDataset(ctx context.Context, req *CreateDatasetRequest) (*DatasetResponse, error) {
-	if req.Name == "" {
-		return nil, domdataset.ErrInvalidName
+// checkSafeHost wraps isSafeURL with a host-level TTL cache to avoid redundant DNS
+// lookups when the same hostname appears across many routes or repeat iterations.
+// Entries expire after safeHostCacheTTL so a DNS rebinding attack cannot exploit a
+// stale cache entry for more than 30s. DialContext still re-validates at connect time.
+func (uc *UseCase) checkSafeHost(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return isSafeURL(rawURL)
 	}
-	if len(req.Routes) == 0 {
-		return nil, domdataset.ErrInvalidRoutes
+	host := u.Hostname()
+	if v, cached := uc.safeHostCache.Load(host); cached {
+		if time.Now().Before(v.(safeHostEntry).expiresAt) {
+			return nil
+		}
+		// Entry expired — fall through to re-validate.
 	}
-	if len(req.Routes) > maxRoutesPerDataset {
-		return nil, domdataset.ErrTooManyRoutes
+	if err := isSafeURL(rawURL); err != nil {
+		return err
 	}
-	if len(req.Extractors) == 0 {
-		return nil, domdataset.ErrInvalidExtractors
+	uc.safeHostCache.Store(host, safeHostEntry{expiresAt: time.Now().Add(safeHostCacheTTL)})
+	return nil
+}
+
+// applyDatasetConfigDefaults fills in missing optional fields with their defaults
+// and returns an error if any required field is invalid. It mutates the config in
+// place so Create and Update share identical normalisation and validation paths.
+func applyDatasetConfigDefaults(cfg *DatasetConfig) error {
+	if cfg.Name == "" {
+		return domdataset.ErrInvalidName
 	}
-	if len(req.Extractors) > maxExtractorsPerDataset {
-		return nil, domdataset.ErrTooManyExtractors
+	if len(cfg.Routes) == 0 {
+		return domdataset.ErrInvalidRoutes
 	}
-	if req.TargetURL != "" && !isValidTargetURL(req.TargetURL) {
-		return nil, domdataset.ErrInvalidTargetURL
+	if len(cfg.Routes) > maxRoutesPerDataset {
+		return domdataset.ErrTooManyRoutes
 	}
-	if req.CollectMode == "" {
-		req.CollectMode = "repeat"
+	if len(cfg.Extractors) == 0 {
+		return domdataset.ErrInvalidExtractors
 	}
-	if req.CollectMode == "batch" {
-		if req.BatchArrayPath == "" {
-			return nil, domdataset.ErrInvalidBatchArrayPath
+	if len(cfg.Extractors) > maxExtractorsPerDataset {
+		return domdataset.ErrTooManyExtractors
+	}
+	if cfg.TargetURL != "" && !isValidTargetURL(cfg.TargetURL) {
+		return domdataset.ErrInvalidTargetURL
+	}
+	if cfg.CollectMode == "" {
+		cfg.CollectMode = "repeat"
+	}
+	if cfg.CollectMode == "batch" {
+		if cfg.BatchArrayPath == "" {
+			return domdataset.ErrInvalidBatchArrayPath
 		}
 	} else {
-		if req.RepeatCount < 1 || req.RepeatCount > 1000 {
-			return nil, domdataset.ErrRepeatCountOutOfRange
+		if cfg.RepeatCount < 1 || cfg.RepeatCount > 1000 {
+			return domdataset.ErrRepeatCountOutOfRange
 		}
 	}
-	if err := validateExtractors(req.Extractors); err != nil {
-		return nil, err
+	if err := validateExtractors(cfg.Extractors); err != nil {
+		return err
 	}
+	if cfg.RetentionDays < 0 {
+		return domdataset.ErrInvalidRetentionDays
+	}
+	if cfg.Scope == "" {
+		cfg.Scope = "global"
+	}
+	if cfg.Visibility == "" {
+		cfg.Visibility = "owner"
+	}
+	return nil
+}
 
-	if req.Scope == "" {
-		req.Scope = "global"
-	}
-	if req.Visibility == "" {
-		req.Visibility = "owner"
+func (uc *UseCase) CreateDataset(ctx context.Context, req *CreateDatasetRequest) (*DatasetResponse, error) {
+	if err := applyDatasetConfigDefaults(&req.DatasetConfig); err != nil {
+		return nil, err
 	}
 
 	routesJSON, err := json.Marshal(req.Routes)
@@ -338,43 +390,7 @@ func (uc *UseCase) UpdateDataset(ctx context.Context, datasetID string, req *Upd
 		return nil, err
 	}
 
-	if req.Name == "" {
-		return nil, domdataset.ErrInvalidName
-	}
-	if len(req.Routes) == 0 {
-		return nil, domdataset.ErrInvalidRoutes
-	}
-	if len(req.Routes) > maxRoutesPerDataset {
-		return nil, domdataset.ErrTooManyRoutes
-	}
-	if len(req.Extractors) == 0 {
-		return nil, domdataset.ErrInvalidExtractors
-	}
-	if len(req.Extractors) > maxExtractorsPerDataset {
-		return nil, domdataset.ErrTooManyExtractors
-	}
-	if req.TargetURL != "" && !isValidTargetURL(req.TargetURL) {
-		return nil, domdataset.ErrInvalidTargetURL
-	}
-	if req.CollectMode == "" {
-		req.CollectMode = "repeat"
-	}
-	if req.CollectMode == "batch" {
-		if req.BatchArrayPath == "" {
-			return nil, domdataset.ErrInvalidBatchArrayPath
-		}
-	} else {
-		if req.RepeatCount < 1 || req.RepeatCount > 1000 {
-			return nil, domdataset.ErrRepeatCountOutOfRange
-		}
-	}
-	if req.Scope == "" {
-		req.Scope = "global"
-	}
-	if req.Visibility == "" {
-		req.Visibility = "owner"
-	}
-	if err := validateExtractors(req.Extractors); err != nil {
+	if err := applyDatasetConfigDefaults(&req.DatasetConfig); err != nil {
 		return nil, err
 	}
 
@@ -387,9 +403,13 @@ func (uc *UseCase) UpdateDataset(ctx context.Context, datasetID string, req *Upd
 	ds.Scope = req.Scope
 	ds.Visibility = req.Visibility
 	ds.RetentionDays = req.RetentionDays
-	// Version is intentionally not incremented here — it tracks successful
-	// collection runs (Execute/Regenerate), not config edits.
+	// Config change resets to draft and clears rows — they no longer reflect
+	// the current config. Version tracks successful collection runs, not edits.
 	ds.Status = domdataset.StatusDraft
+	ds.ColumnsJSON = "[]"
+	ds.RowsJSON = "[]"
+	ds.RowCount = 0
+	ds.ErrorMessage = ""
 
 	routesJSON, err := json.Marshal(req.Routes)
 	if err != nil {

@@ -54,6 +54,12 @@ class RowsResponse(PagedResponse):
     """Paginated response for dataset rows endpoint."""
 
     rows: list[dict] = []
+
+
+class PreviewResponse(BaseModel):
+    """Response for the dataset preview endpoint (not paginated)."""
+
+    rows: list[dict] = []
     error: str = ""
 
 

@@ -201,17 +201,7 @@ class AnalyticsAPIClient(BaseAPIClient):
 
 def create_run_safe(payload: dict) -> MutationResponse:
     """Create a run request and return structured error details on failure."""
-    try:
-        data = AnalyticsAPIClient.create_run(payload)
-        if data is not None:
-            return MutationResponse(ok=True, data=data.model_dump())
-        return MutationResponse(ok=False, error="Unknown API error")
-    except httpx.HTTPStatusError as exc:
-        response = exc.response
-        return MutationResponse(
-            ok=False,
-            status_code=(response.status_code if response is not None else None),
-            error=response.text if response is not None else str(exc),
-        )
-    except httpx.HTTPError as exc:
-        return MutationResponse(ok=False, error=str(exc))
+    data = AnalyticsAPIClient.create_run(payload)
+    if data is not None:
+        return MutationResponse(ok=True, data=data.model_dump())
+    return MutationResponse(ok=False, error="Request failed — check backend logs")

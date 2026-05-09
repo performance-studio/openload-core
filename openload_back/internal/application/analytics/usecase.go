@@ -188,6 +188,14 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 			P75:            h.P75,
 			P95:            h.P95,
 			P99:            h.P99,
+			PassP50:        h.PassP50,
+			PassP75:        h.PassP75,
+			PassP95:        h.PassP95,
+			PassP99:        h.PassP99,
+			FailP50:        h.FailP50,
+			FailP75:        h.FailP75,
+			FailP95:        h.FailP95,
+			FailP99:        h.FailP99,
 		})
 	}
 
@@ -610,6 +618,14 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 			P999:         percData[99.9],
 			P9999:        percData[99.99],
 			P100:         percData[100],
+			PassP50:      percentile(route.PassResponseTimesMS, 50),
+			PassP75:      percentile(route.PassResponseTimesMS, 75),
+			PassP95:      percentile(route.PassResponseTimesMS, 95),
+			PassP99:      percentile(route.PassResponseTimesMS, 99),
+			FailP50:      percentile(route.FailResponseTimesMS, 50),
+			FailP75:      percentile(route.FailResponseTimesMS, 75),
+			FailP95:      percentile(route.FailResponseTimesMS, 95),
+			FailP99:      percentile(route.FailResponseTimesMS, 99),
 		})
 	}
 
@@ -634,6 +650,14 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 			P75:            percentile(point.ResponseTimesMS, 75),
 			P95:            percentile(point.ResponseTimesMS, 95),
 			P99:            percentile(point.ResponseTimesMS, 99),
+			PassP50:        percentile(point.PassResponseTimesMS, 50),
+			PassP75:        percentile(point.PassResponseTimesMS, 75),
+			PassP95:        percentile(point.PassResponseTimesMS, 95),
+			PassP99:        percentile(point.PassResponseTimesMS, 99),
+			FailP50:        percentile(point.FailResponseTimesMS, 50),
+			FailP75:        percentile(point.FailResponseTimesMS, 75),
+			FailP95:        percentile(point.FailResponseTimesMS, 95),
+			FailP99:        percentile(point.FailResponseTimesMS, 99),
 			ScheduledRunID: run.ScheduledRunID,
 		})
 	}

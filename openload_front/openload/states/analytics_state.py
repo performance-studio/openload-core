@@ -200,7 +200,7 @@ class AnalyticsState(rx.State):
         if self.sort_order and self.sort_order != "desc":
             params.append(f"sort_order={self.sort_order}")
         if self.search_query:
-            params.append(f"search={self.search_query}")
+            params.append(f"search={quote(self.search_query, safe='')}")
 
         url = "/analytics"
         if params:
@@ -248,7 +248,7 @@ class AnalyticsState(rx.State):
         try:
             result = get_runs(
                 page=1,
-                page_size=max(self.total_count, 1),
+                page_size=min(max(self.total_count, 1), 500),
                 search=(self.search_query if self.search_query else ""),
                 status=(self.filter_status if self.filter_status != "all" else ""),
                 project_iid=(self.filter_project_iid if self.filter_project_iid != "all" else ""),

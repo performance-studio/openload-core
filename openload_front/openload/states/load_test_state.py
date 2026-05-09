@@ -43,12 +43,12 @@ from ..shared.models.load_test_config import (
 from ..shared.models.response import MutationResponse
 from ..shared.utils.url import parse_query_params
 from ..shared.utils.validation import parse_positive_int
-from .dataset_state import DatasetSelectionState
+from .grpc_route_state import GrpcRouteState
 
 logger = logging.getLogger(__name__)
 
 
-class LoadTestState(DatasetSelectionState):
+class LoadTestState(GrpcRouteState):
     active_tab: str = "http"
     test_name: str = ""
     target_url: str = ""
@@ -57,10 +57,6 @@ class LoadTestState(DatasetSelectionState):
     load_value: str = LOAD_PROFILE_DEFAULTS["smoke"]["load_value"]
     ramp_up_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["ramp_up_seconds"]
     duration_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["duration_seconds"]
-    ws_failure_percentage: str = "5"
-    http_routes: list[HTTPRouteConfig] = [default_route()]
-    ws_routes: list[WebSocketRouteConfig] = [default_ws_route()]
-    grpc_routes: list[GRPCRouteConfig] = [default_grpc_route()]
     is_submitting: bool = False
     submission_error: bool = False
     submission_message: str = ""
@@ -124,9 +120,6 @@ class LoadTestState(DatasetSelectionState):
 
     def set_load_mode(self, value: str) -> None:
         self.load_mode = value
-
-    def set_ws_failure_percentage(self, value: str) -> None:
-        self.ws_failure_percentage = value
 
     def set_load_value(self, value: str) -> None:
         self.load_value = value
@@ -209,221 +202,6 @@ class LoadTestState(DatasetSelectionState):
 
     def on_select_service(self, iid: str) -> None:
         self.selected_service_iid = iid
-
-    # ── Main-scenario route CRUD (unchanged, used by active-scenario dispatch) ─
-
-    def add_http_route(self) -> None:
-        routes = deepcopy(self.http_routes)
-        routes.append(default_route())
-        self.http_routes = routes
-
-    def remove_http_route(self, index: int) -> None:
-        routes = deepcopy(self.http_routes)
-        if len(routes) == 1:
-            routes[0] = default_route()
-        else:
-            routes.pop(index)
-        self.http_routes = routes
-
-    def update_http_route(self, index: int, field: str, value: str) -> None:
-        routes = deepcopy(self.http_routes)
-        setattr(routes[index], field, value)
-        self.http_routes = routes
-
-    def add_http_route_item(self, route_index: int, collection: str) -> None:
-        routes = deepcopy(self.http_routes)
-        getattr(routes[route_index], collection).append(default_kv_item())
-        self.http_routes = routes
-
-    def remove_http_route_item(self, route_index: int, collection: str, item_index: int) -> None:
-        routes = deepcopy(self.http_routes)
-        getattr(routes[route_index], collection).pop(item_index)
-        self.http_routes = routes
-
-    def update_http_route_item(
-        self, route_index: int, collection: str, item_index: int, field: str, value: str
-    ) -> None:
-        routes = deepcopy(self.http_routes)
-        setattr(getattr(routes[route_index], collection)[item_index], field, value)
-        self.http_routes = routes
-
-    def set_body_content_type(self, route_index: int, value: str) -> None:
-        routes = deepcopy(self.http_routes)
-        routes[route_index].body_payload.content_type = value
-        self.http_routes = routes
-
-    def set_body_text(self, route_index: int, value: str) -> None:
-        routes = deepcopy(self.http_routes)
-        routes[route_index].body_payload.text_body = value
-        self.http_routes = routes
-
-    def add_body_field(self, route_index: int) -> None:
-        routes = deepcopy(self.http_routes)
-        routes[route_index].body_payload.fields.append(default_kv_item())
-        self.http_routes = routes
-
-    def remove_body_field(self, route_index: int, field_index: int) -> None:
-        routes = deepcopy(self.http_routes)
-        if routes[route_index].body_payload.fields:
-            routes[route_index].body_payload.fields.pop(field_index)
-        self.http_routes = routes
-
-    def update_body_field(self, route_index: int, field_index: int, field_name: str, value: str) -> None:
-        routes = deepcopy(self.http_routes)
-        setattr(routes[route_index].body_payload.fields[field_index], field_name, value)
-        self.http_routes = routes
-
-    def add_http_validator(self, route_index: int) -> None:
-        routes = deepcopy(self.http_routes)
-        routes[route_index].validators.append(ValidatorConfig())
-        self.http_routes = routes
-
-    def remove_http_validator(self, route_index: int, idx: int) -> None:
-        routes = deepcopy(self.http_routes)
-        if 0 <= idx < len(routes[route_index].validators):
-            routes[route_index].validators.pop(idx)
-        self.http_routes = routes
-
-    def update_http_validator(self, route_index: int, idx: int, field: str, value: str) -> None:
-        routes = deepcopy(self.http_routes)
-        setattr(routes[route_index].validators[idx], field, value)
-        self.http_routes = routes
-
-    # ── WebSocket route management ─────────────────────────────────────────────
-
-    def add_ws_route(self) -> None:
-        routes = deepcopy(self.ws_routes)
-        routes.append(WebSocketRouteConfig())
-        self.ws_routes = routes
-
-    def remove_ws_route(self, index: int) -> None:
-        routes = deepcopy(self.ws_routes)
-        if len(routes) == 1:
-            routes[0] = WebSocketRouteConfig()
-        else:
-            routes.pop(index)
-        self.ws_routes = routes
-
-    def update_ws_route(self, index: int, field: str, value: str) -> None:
-        routes = deepcopy(self.ws_routes)
-        setattr(routes[index], field, value)
-        self.ws_routes = routes
-
-    def add_ws_header(self, route_index: int) -> None:
-        routes = deepcopy(self.ws_routes)
-        routes[route_index].headers.append(default_kv_item())
-        self.ws_routes = routes
-
-    def remove_ws_header(self, route_index: int, header_index: int) -> None:
-        routes = deepcopy(self.ws_routes)
-        if 0 <= header_index < len(routes[route_index].headers):
-            routes[route_index].headers.pop(header_index)
-        self.ws_routes = routes
-
-    def update_ws_header(self, route_index: int, header_index: int, field: str, value: str) -> None:
-        routes = deepcopy(self.ws_routes)
-        setattr(routes[route_index].headers[header_index], field, value)
-        self.ws_routes = routes
-
-    def add_ws_extractor(self, route_index: int) -> None:
-        routes = deepcopy(self.ws_routes)
-        routes[route_index].extractors.append(ExtractorConfig())
-        self.ws_routes = routes
-
-    def remove_ws_extractor(self, route_index: int, extractor_index: int) -> None:
-        routes = deepcopy(self.ws_routes)
-        if 0 <= extractor_index < len(routes[route_index].extractors):
-            routes[route_index].extractors.pop(extractor_index)
-        self.ws_routes = routes
-
-    def update_ws_extractor(self, route_index: int, extractor_index: int, field: str, value: str) -> None:
-        routes = deepcopy(self.ws_routes)
-        setattr(routes[route_index].extractors[extractor_index], field, value)
-        self.ws_routes = routes
-
-    def add_ws_injection(self, route_index: int) -> None:
-        routes = deepcopy(self.ws_routes)
-        routes[route_index].injections.append(InjectionConfig())
-        self.ws_routes = routes
-
-    def remove_ws_injection(self, route_index: int, injection_index: int) -> None:
-        routes = deepcopy(self.ws_routes)
-        if 0 <= injection_index < len(routes[route_index].injections):
-            routes[route_index].injections.pop(injection_index)
-        self.ws_routes = routes
-
-    def update_ws_injection(self, route_index: int, injection_index: int, field: str, value: str) -> None:
-        routes = deepcopy(self.ws_routes)
-        setattr(routes[route_index].injections[injection_index], field, value)
-        self.ws_routes = routes
-
-    # ── gRPC route management ────────────────────────────────────────────────
-
-    def add_grpc_route(self) -> None:
-        routes = deepcopy(self.grpc_routes)
-        routes.append(default_grpc_route())
-        self.grpc_routes = routes
-
-    def remove_grpc_route(self, index: int) -> None:
-        routes = deepcopy(self.grpc_routes)
-        if len(routes) == 1:
-            routes[0] = default_grpc_route()
-        else:
-            routes.pop(index)
-        self.grpc_routes = routes
-
-    def update_grpc_route(self, index: int, field: str, value: str) -> None:
-        routes = deepcopy(self.grpc_routes)
-        setattr(routes[index], field, value)
-        self.grpc_routes = routes
-
-    def add_grpc_header(self, route_index: int) -> None:
-        routes = deepcopy(self.grpc_routes)
-        routes[route_index].headers.append(default_kv_item())
-        self.grpc_routes = routes
-
-    def remove_grpc_header(self, route_index: int, header_index: int) -> None:
-        routes = deepcopy(self.grpc_routes)
-        if 0 <= header_index < len(routes[route_index].headers):
-            routes[route_index].headers.pop(header_index)
-        self.grpc_routes = routes
-
-    def update_grpc_header(self, route_index: int, header_index: int, field: str, value: str) -> None:
-        routes = deepcopy(self.grpc_routes)
-        setattr(routes[route_index].headers[header_index], field, value)
-        self.grpc_routes = routes
-
-    def add_grpc_extractor(self, route_index: int) -> None:
-        routes = deepcopy(self.grpc_routes)
-        routes[route_index].extractors.append(ExtractorConfig())
-        self.grpc_routes = routes
-
-    def remove_grpc_extractor(self, route_index: int, extractor_index: int) -> None:
-        routes = deepcopy(self.grpc_routes)
-        if 0 <= extractor_index < len(routes[route_index].extractors):
-            routes[route_index].extractors.pop(extractor_index)
-        self.grpc_routes = routes
-
-    def update_grpc_extractor(self, route_index: int, extractor_index: int, field: str, value: str) -> None:
-        routes = deepcopy(self.grpc_routes)
-        setattr(routes[route_index].extractors[extractor_index], field, value)
-        self.grpc_routes = routes
-
-    def add_grpc_injection(self, route_index: int) -> None:
-        routes = deepcopy(self.grpc_routes)
-        routes[route_index].injections.append(InjectionConfig())
-        self.grpc_routes = routes
-
-    def remove_grpc_injection(self, route_index: int, injection_index: int) -> None:
-        routes = deepcopy(self.grpc_routes)
-        if 0 <= injection_index < len(routes[route_index].injections):
-            routes[route_index].injections.pop(injection_index)
-        self.grpc_routes = routes
-
-    def update_grpc_injection(self, route_index: int, injection_index: int, field: str, value: str) -> None:
-        routes = deepcopy(self.grpc_routes)
-        setattr(routes[route_index].injections[injection_index], field, value)
-        self.grpc_routes = routes
 
     # ── Active-scenario WS helpers ────────────────────────────────────────────
 

@@ -75,22 +75,26 @@ func reservoirSample(buf []float64, v float64, n, maxSize int) []float64 {
 }
 
 type routeAccumulator struct {
-	Method           string
-	Path             string
-	ScenarioRole     string // "" (main), "pre", or "post"
-	Requests         int
-	Failures         int
-	ResponseTimesMS  []float64
-	ContentSizeTotal int64
-	SLA              domexec.RouteSLA
+	Method              string
+	Path                string
+	ScenarioRole        string // "" (main), "pre", or "post"
+	Requests            int
+	Failures            int
+	ResponseTimesMS     []float64 // all requests
+	PassResponseTimesMS []float64 // successful requests only
+	FailResponseTimesMS []float64 // failed requests only
+	ContentSizeTotal    int64
+	SLA                 domexec.RouteSLA
 }
 
 type historyAccumulator struct {
-	Timestamp     int
-	UserCount     int
-	Requests      int
-	Failures      int
-	ResponseTimes []float64
+	Timestamp        int
+	UserCount        int
+	Requests         int
+	Failures         int
+	ResponseTimes    []float64
+	PassResponseTimes []float64
+	FailResponseTimes []float64
 }
 
 type runAccumulator struct {
@@ -191,11 +195,16 @@ func (a *runAccumulator) record(
 
 	routeMetrics := a.routes[key]
 	routeMetrics.Requests++
-	routeMetrics.ResponseTimesMS = reservoirSample(routeMetrics.ResponseTimesMS, responseTimeMS, routeMetrics.Requests, routeReservoirSize)
+	n := routeMetrics.Requests
+	routeMetrics.ResponseTimesMS = reservoirSample(routeMetrics.ResponseTimesMS, responseTimeMS, n, routeReservoirSize)
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
+		routeMetrics.FailResponseTimesMS = reservoirSample(routeMetrics.FailResponseTimesMS, responseTimeMS, routeMetrics.Failures, routeReservoirSize)
 		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders)
+	} else {
+		passN := n - routeMetrics.Failures
+		routeMetrics.PassResponseTimesMS = reservoirSample(routeMetrics.PassResponseTimesMS, responseTimeMS, passN, routeReservoirSize)
 	}
 
 	tsInt := int(ts)
@@ -208,6 +217,10 @@ func (a *runAccumulator) record(
 	bucket.ResponseTimes = reservoirSample(bucket.ResponseTimes, responseTimeMS, bucket.Requests, historyReservoirSize)
 	if !success {
 		bucket.Failures++
+		bucket.FailResponseTimes = reservoirSample(bucket.FailResponseTimes, responseTimeMS, bucket.Failures, historyReservoirSize)
+	} else {
+		passN := bucket.Requests - bucket.Failures
+		bucket.PassResponseTimes = reservoirSample(bucket.PassResponseTimes, responseTimeMS, passN, historyReservoirSize)
 	}
 	if activeUsers > bucket.UserCount {
 		bucket.UserCount = activeUsers
@@ -293,11 +306,16 @@ func (a *runAccumulator) recordWithRole(
 	}
 
 	routeMetrics.Requests++
-	routeMetrics.ResponseTimesMS = reservoirSample(routeMetrics.ResponseTimesMS, responseTimeMS, routeMetrics.Requests, routeReservoirSize)
+	n := routeMetrics.Requests
+	routeMetrics.ResponseTimesMS = reservoirSample(routeMetrics.ResponseTimesMS, responseTimeMS, n, routeReservoirSize)
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
+		routeMetrics.FailResponseTimesMS = reservoirSample(routeMetrics.FailResponseTimesMS, responseTimeMS, routeMetrics.Failures, routeReservoirSize)
 		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders)
+	} else {
+		passN := n - routeMetrics.Failures
+		routeMetrics.PassResponseTimesMS = reservoirSample(routeMetrics.PassResponseTimesMS, responseTimeMS, passN, routeReservoirSize)
 	}
 
 	tsInt := int(ts)
@@ -310,6 +328,10 @@ func (a *runAccumulator) recordWithRole(
 	bucket.ResponseTimes = reservoirSample(bucket.ResponseTimes, responseTimeMS, bucket.Requests, historyReservoirSize)
 	if !success {
 		bucket.Failures++
+		bucket.FailResponseTimes = reservoirSample(bucket.FailResponseTimes, responseTimeMS, bucket.Failures, historyReservoirSize)
+	} else {
+		passN := bucket.Requests - bucket.Failures
+		bucket.PassResponseTimes = reservoirSample(bucket.PassResponseTimes, responseTimeMS, passN, historyReservoirSize)
 	}
 	if activeUsers > bucket.UserCount {
 		bucket.UserCount = activeUsers
@@ -344,11 +366,15 @@ func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
 	historyBuckets := make(map[int]*infraexec.HistoryBucketInput, len(a.history))
 	for ts, b := range a.history {
 		times := append([]float64(nil), b.ResponseTimes...)
+		passTimes := append([]float64(nil), b.PassResponseTimes...)
+		failTimes := append([]float64(nil), b.FailResponseTimes...)
 		historyBuckets[ts] = &infraexec.HistoryBucketInput{
-			UserCount:       b.UserCount,
-			Requests:        b.Requests,
-			Failures:        b.Failures,
-			ResponseTimesMS: times,
+			UserCount:           b.UserCount,
+			Requests:            b.Requests,
+			Failures:            b.Failures,
+			ResponseTimesMS:     times,
+			PassResponseTimesMS: passTimes,
+			FailResponseTimesMS: failTimes,
 		}
 	}
 	var recentErrors []domexec.ErrorEvent
@@ -401,14 +427,16 @@ func (a *runAccumulator) finalize() domexec.Result {
 		p99 := infraexec.Percentile(metrics.ResponseTimesMS, 99)
 
 		routes = append(routes, domexec.RouteResult{
-			Method:           metrics.Method,
-			Path:             metrics.Path,
-			ScenarioRole:     metrics.ScenarioRole,
-			Requests:         metrics.Requests,
-			Failures:         metrics.Failures,
-			ResponseTimesMS:  metrics.ResponseTimesMS,
-			ContentSizeBytes: metrics.ContentSizeTotal,
-			SLA:              metrics.SLA,
+			Method:              metrics.Method,
+			Path:                metrics.Path,
+			ScenarioRole:        metrics.ScenarioRole,
+			Requests:            metrics.Requests,
+			Failures:            metrics.Failures,
+			ResponseTimesMS:     metrics.ResponseTimesMS,
+			PassResponseTimesMS: metrics.PassResponseTimesMS,
+			FailResponseTimesMS: metrics.FailResponseTimesMS,
+			ContentSizeBytes:    metrics.ContentSizeTotal,
+			SLA:                 metrics.SLA,
 		})
 
 		routeSLAPassed := metrics.Requests > 0 && metrics.Failures == 0 && p99 <= float64(metrics.SLA.P99LatencyMS)
@@ -435,11 +463,13 @@ func (a *runAccumulator) finalize() domexec.Result {
 		}
 
 		history = append(history, domexec.HistoryPoint{
-			Timestamp:       bucket.Timestamp,
-			UserCount:       bucket.UserCount,
-			Requests:        bucket.Requests,
-			Failures:        bucket.Failures,
-			ResponseTimesMS: bucket.ResponseTimes,
+			Timestamp:           bucket.Timestamp,
+			UserCount:           bucket.UserCount,
+			Requests:            bucket.Requests,
+			Failures:            bucket.Failures,
+			ResponseTimesMS:     bucket.ResponseTimes,
+			PassResponseTimesMS: bucket.PassResponseTimes,
+			FailResponseTimesMS: bucket.FailResponseTimes,
 		})
 	}
 

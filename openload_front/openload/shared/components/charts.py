@@ -59,6 +59,7 @@ def performance_chart() -> rx.Component:
             ),
         ),
         data=RunAnalyticsState.chart_display_data,
+        sync_id="run_analytics",
         width="100%",
         height=430,
     )
@@ -147,6 +148,24 @@ def response_time_chart() -> rx.Component:
                 is_animation_active=False,
             ),
         ),
+        rx.cond(
+            RunAnalyticsState.p99_threshold > 0,
+            rx.recharts.line(
+                data_key="sla_p99",
+                stroke=rx.color("orange", 9),
+                stroke_dasharray="6 3",
+                dot=False,
+                name=RunAnalyticsState.p99_label,
+                is_animation_active=False,
+            ),
+            rx.recharts.line(
+                data_key="sla_p99",
+                stroke="none",
+                dot=False,
+                name="SLA p99",
+                is_animation_active=False,
+            ),
+        ),
         rx.recharts.x_axis(data_key="name"),
         rx.recharts.y_axis(),
         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
@@ -162,6 +181,7 @@ def response_time_chart() -> rx.Component:
             ),
         ),
         data=RunAnalyticsState.chart_display_data,
+        sync_id="run_analytics",
         width="100%",
         height=430,
     )

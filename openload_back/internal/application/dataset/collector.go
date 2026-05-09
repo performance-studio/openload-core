@@ -9,12 +9,20 @@ import (
 	domdataset "openload-backend/internal/domain/dataset"
 )
 
+// maxRowsJSONBytes caps the size of the rows blob we will unmarshal into memory.
+// Rows are stored as a single JSON column; 100 MB is generous but prevents OOM on
+// corrupted or maliciously crafted payloads.
+const maxRowsJSONBytes = 100 * 1024 * 1024
+
 func (uc *UseCase) GetRows(ctx context.Context, datasetID string, req *RowsRequest) (*RowsResponse, error) {
 	ds, err := uc.repo.GetByDatasetID(ctx, datasetID)
 	if err != nil {
 		return nil, err
 	}
 
+	if len(ds.RowsJSON) > maxRowsJSONBytes {
+		return nil, fmt.Errorf("dataset rows blob exceeds maximum size (%d MB)", maxRowsJSONBytes/1024/1024)
+	}
 	var rows []map[string]any
 	if err := json.Unmarshal([]byte(ds.RowsJSON), &rows); err != nil {
 		return nil, fmt.Errorf("dataset rows data is corrupt: %w", err)
@@ -85,7 +93,8 @@ func (uc *UseCase) unmarshalRoutes(ds *domdataset.Dataset) (main, pre, post []ma
 // runPreRoutes executes pre-routes once, accumulating extracted values into a session vars map.
 func (uc *UseCase) runPreRoutes(ctx context.Context, targetURL string, preRoutes []map[string]interface{}) (map[string]string, error) {
 	sessionVars := map[string]string{}
-	for _, route := range preRoutes {
+	for _, raw := range preRoutes {
+		route := toDatasetRoute(raw)
 		body, err := uc.makeHTTPRequest(ctx, uc.httpClient, targetURL, route, sessionVars)
 		if err != nil {
 			return nil, fmt.Errorf("pre-route failed: %w", err)
@@ -111,7 +120,8 @@ func (uc *UseCase) executeRepeatMode(ctx context.Context, targetURL string, preR
 		}
 
 		row := map[string]any{}
-		for _, route := range mainRoutes {
+		for _, raw := range mainRoutes {
+			route := toDatasetRoute(raw)
 			body, err := uc.makeHTTPRequest(ctx, uc.httpClient, targetURL, route, iterVars)
 			if err != nil {
 				return nil, err
@@ -126,7 +136,8 @@ func (uc *UseCase) executeRepeatMode(ctx context.Context, targetURL string, preR
 		rows = append(rows, row)
 
 		// Post-routes run per iteration; errors are intentionally non-fatal.
-		for _, route := range postRoutes {
+		for _, raw := range postRoutes {
+			route := toDatasetRoute(raw)
 			if _, err := uc.makeHTTPRequest(ctx, uc.httpClient, targetURL, route, iterVars); err != nil {
 				log.Printf("post-route failed (non-fatal): %v", err)
 			}
@@ -148,7 +159,8 @@ func (uc *UseCase) executeBatchMode(ctx context.Context, targetURL string, preRo
 
 	// Execute all main routes sequentially; the last response is the array source.
 	var body string
-	for _, route := range mainRoutes {
+	for _, raw := range mainRoutes {
+		route := toDatasetRoute(raw)
 		body, err = uc.makeHTTPRequest(ctx, uc.httpClient, targetURL, route, sessionVars)
 		if err != nil {
 			return nil, err

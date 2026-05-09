@@ -139,6 +139,18 @@ def response_time_chart_controls() -> rx.Component:
                     value=RunAnalyticsState.response_time_chart_type,
                     on_change=RunAnalyticsState.set_response_time_chart_type,
                 ),
+                rx.divider(),
+                rx.text("Result Filter", size="2", weight="bold"),
+                rx.text(
+                    "Applies when a route is selected",
+                    size="1",
+                    color=rx.color("gray", 10),
+                ),
+                rx.radio_group(
+                    ["all", "passed", "failed"],
+                    value=RunAnalyticsState.response_time_result_filter,
+                    on_change=RunAnalyticsState.set_response_time_result_filter,
+                ),
                 spacing="3",
                 padding="1rem",
                 width="300px",

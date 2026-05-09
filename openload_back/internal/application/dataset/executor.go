@@ -48,7 +48,11 @@ func (uc *UseCase) runExecution(ctx context.Context, ds *domdataset.Dataset, inc
 	if execErr != nil {
 		ds.Status = domdataset.StatusFailed
 		ds.ErrorMessage = execErr.Error()
-		if updateErr := uc.repo.Update(ctx, ds); updateErr != nil {
+		// Use a detached context so a cancelled HTTP request doesn't prevent the
+		// status=failed write. Without this, client disconnect leaves the dataset
+		// permanently stuck in StatusRunning.
+		cleanupCtx := context.WithoutCancel(ctx)
+		if updateErr := uc.repo.Update(cleanupCtx, ds); updateErr != nil {
 			log.Printf("dataset %s: failed to set status=failed: %v", ds.DatasetID, updateErr)
 		}
 		return nil, execErr
@@ -75,7 +79,9 @@ func (uc *UseCase) runExecution(ctx context.Context, ds *domdataset.Dataset, inc
 		ds.Version++
 	}
 
-	if err := uc.repo.Update(ctx, ds); err != nil {
+	// Use a detached context so a cancelled HTTP request (client disconnect) doesn't
+	// prevent persisting the completed result. Mirrors the failure-path fix above.
+	if err := uc.repo.Update(context.WithoutCancel(ctx), ds); err != nil {
 		return nil, err
 	}
 
@@ -122,6 +128,11 @@ func (uc *UseCase) PreviewDataset(ctx context.Context, datasetID string) (*Previ
 			Rows:  []map[string]any{},
 			Error: previewErr.Error(),
 		}, nil
+	}
+
+	const maxPreviewRows = 10
+	if len(rows) > maxPreviewRows {
+		rows = rows[:maxPreviewRows]
 	}
 
 	return &PreviewResponse{

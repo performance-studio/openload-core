@@ -42,21 +42,25 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 }
 
 type routeAccumulator struct {
-	Method          string
-	Path            string
-	Requests        int
-	Failures        int
-	ResponseTimesMS []float64
-	ContentSizeTotal int64
-	SLA             domexec.RouteSLA
+	Method              string
+	Path                string
+	Requests            int
+	Failures            int
+	ResponseTimesMS     []float64 // all requests
+	PassResponseTimesMS []float64 // successful requests only
+	FailResponseTimesMS []float64 // failed requests only
+	ContentSizeTotal    int64
+	SLA                 domexec.RouteSLA
 }
 
 type historyAccumulator struct {
-	Timestamp       int
-	UserCount       int
-	Requests        int
-	Failures        int
-	ResponseTimesMS []float64
+	Timestamp           int
+	UserCount           int
+	Requests            int
+	Failures            int
+	ResponseTimesMS     []float64
+	PassResponseTimesMS []float64
+	FailResponseTimesMS []float64
 }
 
 type runAccumulator struct {
@@ -139,6 +143,8 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
+		routeMetrics.FailResponseTimesMS = append(routeMetrics.FailResponseTimesMS, responseTimeMS)
+
 		resolvedPath := route.Path
 		queryStr := ""
 		if actualURL != "" {
@@ -169,6 +175,8 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 			QueryParams:    queryStr,
 			RequestBody:    requestBody,
 		})
+	} else {
+		routeMetrics.PassResponseTimesMS = append(routeMetrics.PassResponseTimesMS, responseTimeMS)
 	}
 
 	tsInt := int(ts)
@@ -181,6 +189,9 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 	bucket.ResponseTimesMS = append(bucket.ResponseTimesMS, responseTimeMS)
 	if !success {
 		bucket.Failures++
+		bucket.FailResponseTimesMS = append(bucket.FailResponseTimesMS, responseTimeMS)
+	} else {
+		bucket.PassResponseTimesMS = append(bucket.PassResponseTimesMS, responseTimeMS)
 	}
 	if activeUsers > bucket.UserCount {
 		bucket.UserCount = activeUsers
@@ -206,11 +217,15 @@ func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
 	historyBuckets := make(map[int]*infraexec.HistoryBucketInput, len(a.history))
 	for ts, b := range a.history {
 		times := append([]float64(nil), b.ResponseTimesMS...)
+		passTimes := append([]float64(nil), b.PassResponseTimesMS...)
+		failTimes := append([]float64(nil), b.FailResponseTimesMS...)
 		historyBuckets[ts] = &infraexec.HistoryBucketInput{
-			UserCount:       b.UserCount,
-			Requests:        b.Requests,
-			Failures:        b.Failures,
-			ResponseTimesMS: times,
+			UserCount:           b.UserCount,
+			Requests:            b.Requests,
+			Failures:            b.Failures,
+			ResponseTimesMS:     times,
+			PassResponseTimesMS: passTimes,
+			FailResponseTimesMS: failTimes,
 		}
 	}
 	a.mu.Unlock()
@@ -233,13 +248,15 @@ func (a *runAccumulator) toResult() domexec.Result {
 
 	for _, routeMetrics := range a.routes {
 		result := domexec.RouteResult{
-			Method:           routeMetrics.Method,
-			Path:             routeMetrics.Path,
-			Requests:         routeMetrics.Requests,
-			Failures:         routeMetrics.Failures,
-			ResponseTimesMS:  routeMetrics.ResponseTimesMS,
-			ContentSizeBytes: routeMetrics.ContentSizeTotal,
-			SLA:              routeMetrics.SLA,
+			Method:              routeMetrics.Method,
+			Path:                routeMetrics.Path,
+			Requests:            routeMetrics.Requests,
+			Failures:            routeMetrics.Failures,
+			ResponseTimesMS:     routeMetrics.ResponseTimesMS,
+			PassResponseTimesMS: routeMetrics.PassResponseTimesMS,
+			FailResponseTimesMS: routeMetrics.FailResponseTimesMS,
+			ContentSizeBytes:    routeMetrics.ContentSizeTotal,
+			SLA:                 routeMetrics.SLA,
 		}
 		routes = append(routes, result)
 
@@ -259,11 +276,13 @@ func (a *runAccumulator) toResult() domexec.Result {
 	history := make([]domexec.HistoryPoint, 0, len(a.history))
 	for _, bucket := range a.history {
 		history = append(history, domexec.HistoryPoint{
-			Timestamp:       bucket.Timestamp,
-			UserCount:       bucket.UserCount,
-			Requests:        bucket.Requests,
-			Failures:        bucket.Failures,
-			ResponseTimesMS: bucket.ResponseTimesMS,
+			Timestamp:           bucket.Timestamp,
+			UserCount:           bucket.UserCount,
+			Requests:            bucket.Requests,
+			Failures:            bucket.Failures,
+			ResponseTimesMS:     bucket.ResponseTimesMS,
+			PassResponseTimesMS: bucket.PassResponseTimesMS,
+			FailResponseTimesMS: bucket.FailResponseTimesMS,
 		})
 	}
 
@@ -393,13 +412,17 @@ func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccum
 	}
 	if hasWSRoutes {
 		for ctx.Err() == nil {
-			connPool := make(map[string]*websocket.Conn) // Target URL -> persistent connection per cycle
-			for _, route := range plan.Routes {
-				if strings.ToUpper(route.Method) == "WS" {
-					r.executeWebSocketRouteWithPool(ctx, route, vars, acc, activeUsers, plan.TargetURL, durationSec, connPool)
+			// Wrap each cycle in a closure so defer runs even when the context is
+			// cancelled mid-route — guaranteeing all connections are closed.
+			func() {
+				connPool := make(map[string]*websocket.Conn)
+				defer closeAllConnections(connPool)
+				for _, route := range plan.Routes {
+					if strings.ToUpper(route.Method) == "WS" {
+						r.executeWebSocketRouteWithPool(ctx, route, vars, acc, activeUsers, plan.TargetURL, durationSec, connPool)
+					}
 				}
-			}
-			closeAllConnections(connPool)
+			}()
 		}
 	}
 

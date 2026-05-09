@@ -83,6 +83,15 @@ type RequestStat struct {
 	P999        float64 `json:"p999"`
 	P9999       float64 `json:"p9999"`
 	P100        float64 `json:"p100"`
+	// Separate pass (successful) and fail (failed) percentiles
+	PassP50     float64 `json:"pass_p50"`
+	PassP75     float64 `json:"pass_p75"`
+	PassP95     float64 `json:"pass_p95"`
+	PassP99     float64 `json:"pass_p99"`
+	FailP50     float64 `json:"fail_p50"`
+	FailP75     float64 `json:"fail_p75"`
+	FailP95     float64 `json:"fail_p95"`
+	FailP99     float64 `json:"fail_p99"`
 }
 
 func (RequestStat) TableName() string { return "request_stats" }
@@ -102,6 +111,14 @@ type HistoryData struct {
 	P75            float64 `json:"p75"`
 	P95            float64 `json:"p95"`
 	P99            float64 `json:"p99"`
+	PassP50        float64 `json:"pass_p50"`
+	PassP75        float64 `json:"pass_p75"`
+	PassP95        float64 `json:"pass_p95"`
+	PassP99        float64 `json:"pass_p99"`
+	FailP50        float64 `json:"fail_p50"`
+	FailP75        float64 `json:"fail_p75"`
+	FailP95        float64 `json:"fail_p95"`
+	FailP99        float64 `json:"fail_p99"`
 	ScheduledRunID *string `json:"scheduled_run_id,omitempty"`
 }
 

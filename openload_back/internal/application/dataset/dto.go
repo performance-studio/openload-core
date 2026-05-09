@@ -6,6 +6,39 @@ type DatasetExtractorRequest struct {
 	Path          string `json:"path"`
 }
 
+// DatasetRoute is the typed representation of a route used during dataset execution.
+// API requests and DB storage keep routes as []map[string]interface{} to preserve
+// round-trip fidelity for UI-only fields. This struct is used only on the execution
+// hot path for compile-time safety and to eliminate silent zero-values from map access.
+
+type DatasetRouteBodyPayload struct {
+	ContentType string `json:"content_type"`
+	TextBody    string `json:"text_body"`
+}
+
+type DatasetRouteKV struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+type DatasetRouteVar struct {
+	Name     string `json:"name"`
+	JSONPath string `json:"jsonpath,omitempty"`
+	Regex    string `json:"regex,omitempty"`
+}
+
+type DatasetRoute struct {
+	Method             string                   `json:"method"`
+	Path               string                   `json:"path"`
+	TargetURL          string                   `json:"target_url,omitempty"`
+	BodyPayload        *DatasetRouteBodyPayload `json:"body_payload,omitempty"`
+	Headers            []DatasetRouteKV         `json:"headers,omitempty"`
+	QueryParams        []DatasetRouteKV         `json:"query_params,omitempty"`
+	TimeoutMS          float64                  `json:"timeout_ms,omitempty"`
+	ExpectedStatusCode int                      `json:"expected_status_code,omitempty"`
+	Vars               []DatasetRouteVar        `json:"vars,omitempty"`
+}
+
 // DatasetConfig holds the shared config fields used by both create and update requests.
 type DatasetConfig struct {
 	Name           string                    `json:"name"`

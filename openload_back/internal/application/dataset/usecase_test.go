@@ -1,10 +1,16 @@
 package dataset
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"testing"
+	"time"
 
 	domdataset "openload-backend/internal/domain/dataset"
 )
@@ -196,6 +202,62 @@ func TestGetJSONPath_ArrayIndex(t *testing.T) {
 	}
 }
 
+// --- traverseJSONPart ---
+
+func TestTraverseJSONPart_PureArrayIndex(t *testing.T) {
+	uc := &UseCase{}
+	data := []interface{}{"a", "b", "c"}
+	got := uc.traverseJSONPart(data, "[1]")
+	if got != "b" {
+		t.Errorf("expected b, got %v", got)
+	}
+}
+
+func TestTraverseJSONPart_FieldThenArray(t *testing.T) {
+	uc := &UseCase{}
+	data := map[string]interface{}{"items": []interface{}{"x", "y"}}
+	got := uc.traverseJSONPart(data, "items[1]")
+	if got != "y" {
+		t.Errorf("expected y, got %v", got)
+	}
+}
+
+func TestTraverseJSONPart_NestedArrayIndex(t *testing.T) {
+	uc := &UseCase{}
+	data := []interface{}{[]interface{}{"p", "q"}}
+	got := uc.traverseJSONPart(data, "[0][1]")
+	if got != "q" {
+		t.Errorf("expected q, got %v", got)
+	}
+}
+
+func TestTraverseJSONPart_OutOfBounds(t *testing.T) {
+	uc := &UseCase{}
+	data := []interface{}{"only"}
+	got := uc.traverseJSONPart(data, "[5]")
+	if got != nil {
+		t.Errorf("expected nil for out-of-bounds index, got %v", got)
+	}
+}
+
+func TestTraverseJSONPart_NegativeIndex(t *testing.T) {
+	uc := &UseCase{}
+	data := []interface{}{"a", "b"}
+	got := uc.traverseJSONPart(data, "[-1]")
+	if got != nil {
+		t.Errorf("expected nil for negative index, got %v", got)
+	}
+}
+
+func TestTraverseJSONPart_PlainField(t *testing.T) {
+	uc := &UseCase{}
+	data := map[string]interface{}{"name": "alice"}
+	got := uc.traverseJSONPart(data, "name")
+	if got != "alice" {
+		t.Errorf("expected alice, got %v", got)
+	}
+}
+
 func TestGetJSONPath_MissingField(t *testing.T) {
 	uc := &UseCase{}
 	data := map[string]interface{}{"name": "alice"}
@@ -247,39 +309,50 @@ func TestRandomAlphaString_Length(t *testing.T) {
 
 // --- max-count guards ---
 
-func TestValidateMaxRoutes(t *testing.T) {
+func TestApplyDatasetConfigDefaults_TooManyRoutes(t *testing.T) {
 	routes := make([]map[string]interface{}, maxRoutesPerDataset+1)
 	for i := range routes {
 		routes[i] = map[string]interface{}{}
 	}
-	exts := []DatasetExtractorRequest{{Column: "x", ExtractorType: "jsonpath", Path: "$.x"}}
-	req := &CreateDatasetRequest{DatasetConfig: DatasetConfig{
+	cfg := &DatasetConfig{
 		Name:        "test",
 		Routes:      routes,
-		Extractors:  exts,
+		Extractors:  []DatasetExtractorRequest{{Column: "x", ExtractorType: "jsonpath", Path: "$.x"}},
 		CollectMode: "repeat",
 		RepeatCount: 1,
-	}}
-	uc := &UseCase{}
-	if err := func() error {
-		if len(req.Routes) > maxRoutesPerDataset {
-			return domdataset.ErrTooManyRoutes
-		}
-		return nil
-	}(); err == nil {
-		t.Error("expected ErrTooManyRoutes, got nil")
+	}
+	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrTooManyRoutes {
+		t.Errorf("expected ErrTooManyRoutes, got %v", err)
 	}
 }
 
-func TestValidateMaxExtractors(t *testing.T) {
+func TestApplyDatasetConfigDefaults_TooManyExtractors(t *testing.T) {
 	exts := make([]DatasetExtractorRequest, maxExtractorsPerDataset+1)
 	for i := range exts {
 		exts[i] = DatasetExtractorRequest{Column: "x", ExtractorType: "jsonpath", Path: "$.x"}
 	}
-	uc := &UseCase{}
-	_ = uc
-	if len(exts) <= maxExtractorsPerDataset {
-		t.Fatalf("test setup error: %d extractors should exceed %d", len(exts), maxExtractorsPerDataset)
+	cfg := &DatasetConfig{
+		Name:        "test",
+		Routes:      []map[string]interface{}{{}},
+		Extractors:  exts,
+		CollectMode: "repeat",
+		RepeatCount: 1,
+	}
+	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrTooManyExtractors {
+		t.Errorf("expected ErrTooManyExtractors, got %v", err)
+	}
+}
+
+func TestApplyDatasetConfigDefaults_NegativeRetentionDays(t *testing.T) {
+	cfg := &DatasetConfig{
+		Name:          "ds",
+		Routes:        []map[string]interface{}{{}},
+		Extractors:    []DatasetExtractorRequest{{Column: "x"}},
+		RepeatCount:   1,
+		RetentionDays: -1,
+	}
+	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrInvalidRetentionDays {
+		t.Errorf("expected ErrInvalidRetentionDays, got %v", err)
 	}
 }
 
@@ -373,6 +446,234 @@ func TestEntityToResponse_ValidData(t *testing.T) {
 	}
 	if len(resp.Routes) != 1 {
 		t.Errorf("Routes len = %d, want 1", len(resp.Routes))
+	}
+}
+
+// --- checkSafeHost caching ---
+
+func TestCheckSafeHost_InvalidURLReturnsError(t *testing.T) {
+	uc := &UseCase{}
+	if err := uc.checkSafeHost("://bad"); err == nil {
+		t.Error("expected error for invalid URL, got nil")
+	}
+}
+
+func TestCheckSafeHost_LocalhostBlocked(t *testing.T) {
+	uc := &UseCase{}
+	if err := uc.checkSafeHost("http://localhost/api"); err == nil {
+		t.Error("expected error for localhost, got nil")
+	}
+}
+
+func TestCheckSafeHost_NoCacheOnFailure(t *testing.T) {
+	uc := &UseCase{}
+	// Two calls to a blocked host should both return errors (no false-positive caching).
+	err1 := uc.checkSafeHost("http://127.0.0.1/api")
+	err2 := uc.checkSafeHost("http://127.0.0.1/api")
+	if err1 == nil || err2 == nil {
+		t.Error("expected both calls to block 127.0.0.1")
+	}
+}
+
+// --- applyDatasetConfigDefaults ---
+
+func TestApplyDatasetConfigDefaults_MissingName(t *testing.T) {
+	cfg := &DatasetConfig{Routes: []map[string]interface{}{{}}, Extractors: []DatasetExtractorRequest{{Column: "x"}}, RepeatCount: 1}
+	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrInvalidName {
+		t.Errorf("expected ErrInvalidName, got %v", err)
+	}
+}
+
+func TestApplyDatasetConfigDefaults_DefaultsApplied(t *testing.T) {
+	cfg := &DatasetConfig{
+		Name:        "ds",
+		Routes:      []map[string]interface{}{{}},
+		Extractors:  []DatasetExtractorRequest{{Column: "x"}},
+		RepeatCount: 1,
+	}
+	if err := applyDatasetConfigDefaults(cfg); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.CollectMode != "repeat" {
+		t.Errorf("CollectMode = %q, want repeat", cfg.CollectMode)
+	}
+	if cfg.Scope != "global" {
+		t.Errorf("Scope = %q, want global", cfg.Scope)
+	}
+	if cfg.Visibility != "owner" {
+		t.Errorf("Visibility = %q, want owner", cfg.Visibility)
+	}
+}
+
+func TestApplyDatasetConfigDefaults_BatchRequiresArrayPath(t *testing.T) {
+	cfg := &DatasetConfig{
+		Name:        "ds",
+		Routes:      []map[string]interface{}{{}},
+		Extractors:  []DatasetExtractorRequest{{Column: "x"}},
+		CollectMode: "batch",
+	}
+	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrInvalidBatchArrayPath {
+		t.Errorf("expected ErrInvalidBatchArrayPath, got %v", err)
+	}
+}
+
+// --- executeRepeatMode ---
+
+func newTestUC(srv *httptest.Server) *UseCase {
+	uc := &UseCase{
+		httpClient: srv.Client(),
+		regexCache: newBoundedRegexCache(),
+	}
+	// Pre-approve the test server's loopback address so checkSafeHost doesn't block it.
+	// SSRF blocking behaviour is covered by TestIsSafeURL_LocalhostBlocked and friends.
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		panic(fmt.Sprintf("newTestUC: bad srv.URL %q: %v", srv.URL, err))
+	}
+	uc.safeHostCache.Store(u.Hostname(), safeHostEntry{expiresAt: time.Now().Add(time.Hour)})
+	return uc
+}
+
+func TestExecuteRepeatMode_BasicExtraction(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"id": 42, "name": "alice"})
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+	routes := []map[string]interface{}{{"method": "GET", "path": "/"}}
+	extractors := []DatasetExtractorRequest{
+		{Column: "id", ExtractorType: "jsonpath", Path: "$.id"},
+		{Column: "name", ExtractorType: "jsonpath", Path: "$.name"},
+	}
+
+	rows, err := uc.executeRepeatMode(context.Background(), srv.URL, nil, routes, nil, extractors, 3)
+	if err != nil {
+		t.Fatalf("executeRepeatMode error: %v", err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 rows, got %d", len(rows))
+	}
+	for _, row := range rows {
+		if row["name"] != "alice" {
+			t.Errorf("row[name] = %v, want alice", row["name"])
+		}
+	}
+}
+
+func TestExecuteRepeatMode_NonSuccessStatusReturnsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+	routes := []map[string]interface{}{{"method": "GET", "path": "/"}}
+	extractors := []DatasetExtractorRequest{{Column: "x", ExtractorType: "jsonpath", Path: "$.x"}}
+
+	_, err := uc.executeRepeatMode(context.Background(), srv.URL, nil, routes, nil, extractors, 1)
+	if err == nil {
+		t.Error("expected error for non-200 status, got nil")
+	}
+}
+
+func TestExecuteRepeatMode_PreRouteVarInjection(t *testing.T) {
+	// Pre-route sets a session token; main route verifies it arrives in the header.
+	var capturedToken string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth" {
+			json.NewEncoder(w).Encode(map[string]any{"token": "tok123"})
+			return
+		}
+		capturedToken = r.Header.Get("X-Token")
+		json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+
+	preRoutes := []map[string]interface{}{{
+		"method": "GET",
+		"path":   "/auth",
+		"vars":   []interface{}{map[string]interface{}{"name": "token", "jsonpath": "$.token"}},
+	}}
+	mainRoutes := []map[string]interface{}{{
+		"method":  "GET",
+		"path":    "/data",
+		"headers": []interface{}{map[string]interface{}{"key": "X-Token", "value": "{{token}}"}},
+	}}
+	extractors := []DatasetExtractorRequest{{Column: "ok", ExtractorType: "jsonpath", Path: "$.ok"}}
+
+	_, err := uc.executeRepeatMode(context.Background(), srv.URL, preRoutes, mainRoutes, nil, extractors, 1)
+	if err != nil {
+		t.Fatalf("executeRepeatMode error: %v", err)
+	}
+	if capturedToken != "tok123" {
+		t.Errorf("X-Token header = %q, want tok123", capturedToken)
+	}
+}
+
+// --- executeBatchMode ---
+
+func TestExecuteBatchMode_BasicExtraction(t *testing.T) {
+	items := []map[string]any{
+		{"user": "alice", "score": 10},
+		{"user": "bob", "score": 20},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"results": items})
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+	routes := []map[string]interface{}{{"method": "GET", "path": "/"}}
+	extractors := []DatasetExtractorRequest{
+		{Column: "user", ExtractorType: "jsonpath", Path: "$.user"},
+		{Column: "score", ExtractorType: "jsonpath", Path: "$.score"},
+	}
+
+	rows, err := uc.executeBatchMode(context.Background(), srv.URL, nil, routes, nil, extractors, "$.results")
+	if err != nil {
+		t.Fatalf("executeBatchMode error: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 rows, got %d", len(rows))
+	}
+	if rows[0]["user"] != "alice" {
+		t.Errorf("rows[0][user] = %v, want alice", rows[0]["user"])
+	}
+	if rows[1]["user"] != "bob" {
+		t.Errorf("rows[1][user] = %v, want bob", rows[1]["user"])
+	}
+}
+
+func TestExecuteBatchMode_EmptyArrayLogsNoError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+	routes := []map[string]interface{}{{"method": "GET", "path": "/"}}
+	extractors := []DatasetExtractorRequest{{Column: "x", ExtractorType: "jsonpath", Path: "$.x"}}
+
+	rows, err := uc.executeBatchMode(context.Background(), srv.URL, nil, routes, nil, extractors, "$.items")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Errorf("expected 0 rows, got %d", len(rows))
+	}
+}
+
+func TestExecuteBatchMode_NoRoutes(t *testing.T) {
+	uc := &UseCase{regexCache: newBoundedRegexCache()}
+	_, err := uc.executeBatchMode(context.Background(), "http://example.com", nil, nil, nil, nil, "$.items")
+	if err == nil {
+		t.Error("expected error for empty routes, got nil")
 	}
 }
 

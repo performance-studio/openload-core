@@ -5,6 +5,7 @@ import httpx
 from ...shared.models import (
     DatasetEntity,
     MutationResponse,
+    PreviewResponse,
     RowsResponse,
 )
 from ...shared.models.prepare_data import DatasetModel
@@ -100,8 +101,10 @@ class PrepareDataAPIClient(BaseAPIClient):
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
+            # Backend maxExecutionDuration is 10 min; use 650s to allow full run + margin.
             response = client.post(
                 f"{base_url}/api/v1/datasets/{dataset_id}/execute",
+                timeout=650.0,
             )
             response.raise_for_status()
             return MutationResponse(ok=True, data=response.json())
@@ -116,18 +119,20 @@ class PrepareDataAPIClient(BaseAPIClient):
             return MutationResponse(ok=False, error=str(exc))
 
     @classmethod
-    def preview_dataset(cls, dataset_id: str) -> RowsResponse:
-        """Preview dataset execution (run once, don't save)."""
+    def preview_dataset(cls, dataset_id: str) -> PreviewResponse:
+        """Preview dataset execution (run once, don't save). Returns rows + optional error."""
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
+            # Backend preview timeout is 2 min; use 150s to allow full run + margin.
             response = client.post(
                 f"{base_url}/api/v1/datasets/{dataset_id}/preview",
+                timeout=150.0,
             )
             response.raise_for_status()
-            return RowsResponse.model_validate(response.json())
+            return PreviewResponse.model_validate(response.json())
         except httpx.HTTPError:
-            return RowsResponse(rows=[])
+            return PreviewResponse(rows=[])
 
     @classmethod
     def regenerate_dataset(cls, dataset_id: str) -> MutationResponse:
@@ -137,6 +142,7 @@ class PrepareDataAPIClient(BaseAPIClient):
             base_url = cls._get_base_url()
             response = client.post(
                 f"{base_url}/api/v1/datasets/{dataset_id}/regenerate",
+                timeout=650.0,
             )
             response.raise_for_status()
             return MutationResponse(ok=True, data=response.json())

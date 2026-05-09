@@ -29,6 +29,14 @@ type historyRow struct {
 	P75            float64 `gorm:"column:p75" json:"p75"`
 	P95            float64 `gorm:"column:p95" json:"p95"`
 	P99            float64 `gorm:"column:p99" json:"p99"`
+	PassP50        float64 `gorm:"column:pass_p50" json:"pass_p50"`
+	PassP75        float64 `gorm:"column:pass_p75" json:"pass_p75"`
+	PassP95        float64 `gorm:"column:pass_p95" json:"pass_p95"`
+	PassP99        float64 `gorm:"column:pass_p99" json:"pass_p99"`
+	FailP50        float64 `gorm:"column:fail_p50" json:"fail_p50"`
+	FailP75        float64 `gorm:"column:fail_p75" json:"fail_p75"`
+	FailP95        float64 `gorm:"column:fail_p95" json:"fail_p95"`
+	FailP99        float64 `gorm:"column:fail_p99" json:"fail_p99"`
 }
 
 // errorEventRow represents the ClickHouse error_events table schema
@@ -71,6 +79,14 @@ func (r *HistoryRepository) GetRunHistory(runID string) ([]domanalytics.HistoryD
 			P75:            row.P75,
 			P95:            row.P95,
 			P99:            row.P99,
+			PassP50:        row.PassP50,
+			PassP75:        row.PassP75,
+			PassP95:        row.PassP95,
+			PassP99:        row.PassP99,
+			FailP50:        row.FailP50,
+			FailP75:        row.FailP75,
+			FailP95:        row.FailP95,
+			FailP99:        row.FailP99,
 		}
 	}
 
@@ -134,6 +150,14 @@ func (r *HistoryRepository) CreateHistory(runID string, history []domanalytics.H
 			P75:            h.P75,
 			P95:            h.P95,
 			P99:            h.P99,
+			PassP50:        h.PassP50,
+			PassP75:        h.PassP75,
+			PassP95:        h.PassP95,
+			PassP99:        h.PassP99,
+			FailP50:        h.FailP50,
+			FailP75:        h.FailP75,
+			FailP95:        h.FailP95,
+			FailP99:        h.FailP99,
 		}
 	}
 
@@ -248,12 +272,30 @@ func Migrate(db *gorm.DB) error {
 		p50              Float64,
 		p75              Float64,
 		p95              Float64,
-		p99              Float64
+		p99              Float64,
+		pass_p50         Float64 DEFAULT 0,
+		pass_p75         Float64 DEFAULT 0,
+		pass_p95         Float64 DEFAULT 0,
+		pass_p99         Float64 DEFAULT 0,
+		fail_p50         Float64 DEFAULT 0,
+		fail_p75         Float64 DEFAULT 0,
+		fail_p95         Float64 DEFAULT 0,
+		fail_p99         Float64 DEFAULT 0
 	) ENGINE = MergeTree()
 	ORDER BY (run_id, timestamp);
 	`).Error; err != nil {
 		return err
 	}
+
+	// Add pass/fail percentile columns for existing installations.
+	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p50 Float64 DEFAULT 0`).Error
+	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p75 Float64 DEFAULT 0`).Error
+	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p95 Float64 DEFAULT 0`).Error
+	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p99 Float64 DEFAULT 0`).Error
+	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p50 Float64 DEFAULT 0`).Error
+	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p75 Float64 DEFAULT 0`).Error
+	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p95 Float64 DEFAULT 0`).Error
+	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p99 Float64 DEFAULT 0`).Error
 
 	// Add new columns to error_events if upgrading from older schema.
 	// Errors are ignored since these are idempotent ALTER operations.

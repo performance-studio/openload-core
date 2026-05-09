@@ -4,6 +4,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	appds "openload-backend/internal/application/dataset"
+	domdataset "openload-backend/internal/domain/dataset"
 )
 
 type DatasetHandler struct {
@@ -43,7 +44,13 @@ func (h *DatasetHandler) ListDatasets(c fiber.Ctx) error {
 	if req.Offset < 0 {
 		req.Offset = 0
 	}
-	if req.Status != "" && req.Status != "draft" && req.Status != "running" && req.Status != "completed" && req.Status != "failed" {
+	validStatuses := map[string]bool{
+		domdataset.StatusDraft:     true,
+		domdataset.StatusRunning:   true,
+		domdataset.StatusCompleted: true,
+		domdataset.StatusFailed:    true,
+	}
+	if req.Status != "" && !validStatuses[req.Status] {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "status must be one of: draft, running, completed, failed"})
 	}
 
@@ -174,8 +181,8 @@ func (h *DatasetHandler) GetRows(c fiber.Ctx) error {
 	if req.PageSize <= 0 {
 		req.PageSize = 100
 	}
-	if req.PageSize > 10000 {
-		req.PageSize = 10000
+	if req.PageSize > 1000 {
+		req.PageSize = 1000
 	}
 
 	resp, err := h.usecase.GetRows(c.Context(), datasetID, &req)

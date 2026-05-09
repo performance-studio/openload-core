@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time as _time
 
 from typing import Any
@@ -8,7 +9,6 @@ import reflex as rx
 from ..core.api import AnalyticsAPIClient
 from ..core.entities import AggregatedErrorItem
 from ..core.services.analytics_service import (
-    _parse_history_raw,
     get_analytics_chart_data,
     get_error_events,
     get_history_data,
@@ -46,6 +46,7 @@ class RunAnalyticsState(rx.State):
     scenario_role_filter: str = ""  # "" (all), "main", "pre", "post"
     live_updates_enabled: bool = True
     poll_interval_seconds: int = 5
+    response_time_result_filter: str = "all"  # "all", "passed", "failed"
     error_events_total: int = 0  # Total count of error events on backend
     error_page: int = 0  # Current page in the failure log (0-indexed, 25 per page)
     error_logs_page: int = 0  # Current page for aggregated error logs pagination
@@ -199,7 +200,7 @@ class RunAnalyticsState(rx.State):
 
                 if not skip_ui_update:
                     if raw:
-                        self.analytics_chart_data = get_analytics_chart_data(_parse_history_raw(raw))
+                        self.analytics_chart_data = get_analytics_chart_data(raw)
 
                     # Update error events and request stats only when freshly fetched.
                     # Don't reset error_page during live polling — user may be on a later page.
@@ -251,7 +252,7 @@ class RunAnalyticsState(rx.State):
 
                     async with self:
                         if final_raw:
-                            self.analytics_chart_data = get_analytics_chart_data(_parse_history_raw(final_raw))
+                            self.analytics_chart_data = get_analytics_chart_data(final_raw)
 
                         if final_request_stats is not None:
                             self.request_stats = final_request_stats
@@ -364,6 +365,10 @@ class RunAnalyticsState(rx.State):
             # Always fetch all stats from backend (role filtering not supported)
             # Store the full list, filtering happens in UI layer
             self.request_stats = get_request_stats(self._current_run_id, "")
+
+    def set_response_time_result_filter(self, value: str) -> None:
+        if value in ("all", "passed", "failed"):
+            self.response_time_result_filter = value
 
     @rx.var
     def is_run_live(self) -> bool:
@@ -645,7 +650,7 @@ class RunAnalyticsState(rx.State):
 
             raw_history = getattr(data, "history", [])
             if raw_history:
-                self.analytics_chart_data = get_analytics_chart_data(_parse_history_raw(raw_history))
+                self.analytics_chart_data = get_analytics_chart_data(raw_history)
 
             if self.run_data is not None:
                 new_total = getattr(data, "total_requests", self.run_data.total_requests)
@@ -673,9 +678,9 @@ class RunAnalyticsState(rx.State):
 
     def cancel_run(self):
         """Cancel the running test."""
-        self._is_polling = False
         result = AnalyticsAPIClient.cancel_run(self._current_run_id)
-        if result:
+        if result.ok:
+            self._is_polling = False
             self.load_run_data(self._current_run_id)
             yield rx.toast("Test stop requested", duration=3000)
         else:
@@ -684,7 +689,7 @@ class RunAnalyticsState(rx.State):
     def delete_run(self):
         """Delete the run."""
         result = AnalyticsAPIClient.delete_run(self._current_run_id)
-        if result:
+        if result.ok:
             yield rx.toast("Run deleted", duration=3000)
             yield rx.redirect("/analytics")
         else:
@@ -759,41 +764,107 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def chart_display_data(self) -> list[dict]:
-        """Return chart data filtered by selected route.
+        """Return chart data with optional route filter and result filter applied.
 
-        Global req/s time-series is scaled by the route's share of total traffic
-        to preserve chart shape while reflecting per-route throughput.
-        Percentiles use the route's aggregate stats (no per-route time-series in DB).
+        sla_p99: flat SLA threshold line embedded in chart data (adjusts per selected route).
+        No route + filter=all: raw time-series global data.
+        No route + filter=passed/failed: global weighted-average pass/fail percentiles (flat).
+        Route selected: time-series scaled by route traffic share; percentiles from route stats.
         """
-        if not self.selected_route or not self.analytics_chart_data:
-            return self.analytics_chart_data
+        if not self.analytics_chart_data:
+            return []
+
+        sla = float(self.p99_threshold)
+
+        # --- No route selected ---
+        if not self.selected_route:
+            if self.response_time_result_filter == "failed":
+                return [
+                    {**d, "p50": d.get("fail_p50", 0.0), "p75": d.get("fail_p75", 0.0), "p95": d.get("fail_p95", 0.0), "p99": d.get("fail_p99", 0.0), "sla_p99": sla}
+                    for d in self.analytics_chart_data
+                ]
+            if self.response_time_result_filter == "passed":
+                return [
+                    {**d, "p50": d.get("pass_p50", 0.0), "p75": d.get("pass_p75", 0.0), "p95": d.get("pass_p95", 0.0), "p99": d.get("pass_p99", 0.0), "sla_p99": sla}
+                    for d in self.analytics_chart_data
+                ]
+            return [{**d, "sla_p99": sla} for d in self.analytics_chart_data]
+
+        # --- Route selected ---
         stat = next(
             (s for s in self.request_stats if s.name == self.selected_route),
             None,
         )
         if not stat:
-            return self.analytics_chart_data
-        # Compute route's fraction of total traffic to scale the global time-series shape
+            return [{**d, "sla_p99": sla} for d in self.analytics_chart_data]
+
         total_reqs = total_fails = 0
         for s in self.request_stats:
             total_reqs += s.requests
             total_fails += s.failures
         total_reqs = total_reqs or 1
-        total_fails = total_fails or 1
         req_fraction = stat.requests / total_reqs
-        fail_fraction = stat.failures / total_fails if stat.failures > 0 else req_fraction
+        fail_fraction = (stat.failures / total_fails) if (total_fails > 0 and stat.failures > 0) else 0.0
+
+        if self.response_time_result_filter == "failed":
+            p50, p75, p95, p99 = stat.fail_p50, stat.fail_p75, stat.fail_p95, stat.fail_p99
+        elif self.response_time_result_filter == "passed":
+            p50, p75, p95, p99 = stat.pass_p50, stat.pass_p75, stat.pass_p95, stat.pass_p99
+        else:
+            p50, p75, p95, p99 = stat.p50, stat.p75, stat.p95, stat.p99
+
         return [
             {
                 "name": d["name"],
                 "requests": round(d.get("requests", 0) * req_fraction, 2),
                 "failures": round(d.get("failures", 0) * fail_fraction, 2),
-                "p50": round(stat.p50, 2),
-                "p75": round(stat.p75, 2),
-                "p95": round(stat.p95, 2),
-                "p99": round(stat.p99, 2),
+                "p50": round(p50, 2),
+                "p75": round(p75, 2),
+                "p95": round(p95, 2),
+                "p99": round(p99, 2),
+                "sla_p99": sla,
             }
             for d in self.analytics_chart_data
         ]
+
+    @rx.var
+    def p99_threshold(self) -> int:
+        """P99 SLA threshold (ms) from test settings, shown on the Response Time chart.
+
+        When a route is selected: that route's exact p99_latency_ms threshold.
+        When viewing all routes: the minimum threshold across all routes (strictest SLA).
+        Returns 0 when config is unavailable or no thresholds are set.
+        """
+        if self.run_data is None or not self.run_data.config_json:
+            return 0
+        try:
+            config = json.loads(self.run_data.config_json)
+            all_routes = list(config.get("routes", []))
+            for scenario in config.get("scenarios", []):
+                all_routes.extend(scenario.get("routes", []))
+            if not all_routes:
+                return 0
+            if self.selected_route:
+                for route in all_routes:
+                    if route.get("path", "") == self.selected_route:
+                        return int(route.get("success_criteria", {}).get("p99_latency_ms") or 0)
+                return 0
+            # No route selected: show the strictest (minimum) threshold across all routes
+            thresholds = [int(r.get("success_criteria", {}).get("p99_latency_ms") or 0) for r in all_routes]
+            valid = [t for t in thresholds if t > 0]
+            return min(valid) if valid else 0
+        except Exception:
+            return 0
+
+    @rx.var
+    def p99_label(self) -> str:
+        """Formatted label for the P99 reference line."""
+        t = self.p99_threshold
+        if t <= 0:
+            return ""
+        if self.selected_route:
+            return f"SLA p99: {t}ms"
+        return f"min SLA p99: {t}ms"
 
     def _extract_back_url(self) -> str:
         """Extract back_url from URL query params, default to /analytics."""
@@ -823,6 +894,7 @@ class RunAnalyticsState(rx.State):
         self.error_events = []
         self.selected_route = ""
         self.scenario_role_filter = ""
+        self.response_time_result_filter = "all"
 
         self.back_url = self._extract_back_url()
 

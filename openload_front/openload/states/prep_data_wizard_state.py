@@ -126,7 +126,7 @@ class PrepareDataWizardState(rx.State):
         """Full reset: delete orphaned draft (create flow only), then clear state."""
         if self.wizard_saved_dataset_id and not self.wizard_edit_mode:
             with contextlib.suppress(Exception):
-                PrepareDataAPIClient().delete_dataset(self.wizard_saved_dataset_id)
+                PrepareDataAPIClient.delete_dataset(self.wizard_saved_dataset_id)
         self._wizard_clear_state()
 
     def wizard_init(self) -> None:
@@ -144,7 +144,7 @@ class PrepareDataWizardState(rx.State):
             self._wizard_clear_state()
             dataset_id = edit_id or clone_id
             try:
-                data = PrepareDataAPIClient().get_dataset(dataset_id)
+                data = PrepareDataAPIClient.get_dataset(dataset_id)
                 if data:
                     self._prefill_from_dataset(data, is_clone=bool(clone_id))
                     if edit_id:
@@ -159,10 +159,10 @@ class PrepareDataWizardState(rx.State):
         """Populate wizard fields from a DatasetModel (full detail response)."""
         self.wizard_name = data.name + (" (copy)" if is_clone else "")
         self.wizard_description = data.description
-        self.wizard_main_routes = [RouteModel(**r) for r in data.routes]
-        self.wizard_pre_routes = [RouteModel(**r) for r in data.pre_routes]
-        self.wizard_post_routes = [RouteModel(**r) for r in data.post_routes]
-        self.wizard_extractors = [ExtractorModel(**e) for e in data.extractors]
+        self.wizard_main_routes = [RouteModel.model_validate(r) for r in data.routes]
+        self.wizard_pre_routes = [RouteModel.model_validate(r) for r in data.pre_routes]
+        self.wizard_post_routes = [RouteModel.model_validate(r) for r in data.post_routes]
+        self.wizard_extractors = [ExtractorModel.model_validate(e) for e in data.extractors]
         self.wizard_collect_mode = data.collect_mode
         self.wizard_repeat_count = data.repeat_count
         self.wizard_batch_array_path = data.batch_array_path
@@ -457,7 +457,6 @@ class PrepareDataWizardState(rx.State):
     # ------------------------------------------------------------------ wizard step 5 (preview)
 
     def generate_preview(self) -> None:
-        api_client = PrepareDataAPIClient()
         self.wizard_preview_loading = True
         self.wizard_preview_error = ""
         self.wizard_preview_rows = []
@@ -466,9 +465,9 @@ class PrepareDataWizardState(rx.State):
             payload = self._build_wizard_payload()
 
             if self.wizard_saved_dataset_id:
-                result = api_client.update_dataset(self.wizard_saved_dataset_id, payload)
+                result = PrepareDataAPIClient.update_dataset(self.wizard_saved_dataset_id, payload)
             else:
-                result = api_client.create_dataset(payload)
+                result = PrepareDataAPIClient.create_dataset(payload)
 
             if not result.ok:
                 self.wizard_preview_error = result.error or "Failed to save draft"
@@ -481,7 +480,7 @@ class PrepareDataWizardState(rx.State):
 
             self.wizard_saved_dataset_id = dataset_id
 
-            preview_result = api_client.preview_dataset(dataset_id)
+            preview_result = PrepareDataAPIClient.preview_dataset(dataset_id)
             if preview_result:
                 self.wizard_preview_rows = preview_result.rows
                 if preview_result.error:
@@ -495,7 +494,6 @@ class PrepareDataWizardState(rx.State):
     # ------------------------------------------------------------------ wizard step 6 (confirm)
 
     def save_and_execute(self) -> None:
-        api_client = PrepareDataAPIClient()
         self.wizard_save_loading = True
         self.wizard_error = ""
 
@@ -503,9 +501,9 @@ class PrepareDataWizardState(rx.State):
             payload = self._build_wizard_payload()
 
             if self.wizard_saved_dataset_id:
-                result = api_client.update_dataset(self.wizard_saved_dataset_id, payload)
+                result = PrepareDataAPIClient.update_dataset(self.wizard_saved_dataset_id, payload)
             else:
-                result = api_client.create_dataset(payload)
+                result = PrepareDataAPIClient.create_dataset(payload)
 
             if not result.ok:
                 self.wizard_error = result.error or "Failed to save dataset"
@@ -519,7 +517,7 @@ class PrepareDataWizardState(rx.State):
                 yield rx.redirect(f"/prepare-data/detail?dataset_id={dataset_id}")
                 return
 
-            exec_result = api_client.execute_dataset(dataset_id)
+            exec_result = PrepareDataAPIClient.execute_dataset(dataset_id)
             if not exec_result.ok:
                 self.wizard_error = exec_result.error or "Failed to execute dataset"
                 return

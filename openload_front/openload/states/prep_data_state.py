@@ -52,7 +52,6 @@ class PrepareDataState(PrepareDataWizardState):
         self.is_loading = True
         self.error_message = ""
 
-        api_client = PrepareDataAPIClient()
         filters = {}
         if self.search_query:
             filters["search"] = self.search_query
@@ -62,12 +61,8 @@ class PrepareDataState(PrepareDataWizardState):
             filters["scope"] = self.filter_scope
 
         try:
-            data = api_client.list_datasets(**filters)
-            if isinstance(data, list):
-                self.datasets = [DatasetModel(**item.model_dump()) for item in data]
-            else:
-                self.datasets = []
-                self.error_message = "Failed to load datasets"
+            data = PrepareDataAPIClient.list_datasets(**filters)
+            self.datasets = [DatasetModel(**item.model_dump()) for item in data]
         except Exception as e:
             logger.error(f"Error loading datasets: {e}")
             self.error_message = str(e)
@@ -76,9 +71,8 @@ class PrepareDataState(PrepareDataWizardState):
             self.is_loading = False
 
     def delete_dataset(self, dataset_id: str):
-        api_client = PrepareDataAPIClient()
         try:
-            result = api_client.delete_dataset(dataset_id)
+            result = PrepareDataAPIClient.delete_dataset(dataset_id)
             if result.ok:
                 yield rx.redirect("/prepare-data")
                 yield rx.toast.success("Dataset deleted.")
@@ -89,9 +83,8 @@ class PrepareDataState(PrepareDataWizardState):
             self.error_message = "Failed to delete dataset."
 
     def clone_dataset(self, dataset_id: str):
-        api_client = PrepareDataAPIClient()
         try:
-            result = api_client.clone_dataset(dataset_id)
+            result = PrepareDataAPIClient.clone_dataset(dataset_id)
             if result.ok:
                 self.load_datasets()
                 yield rx.toast.success("Dataset cloned successfully.")
@@ -124,9 +117,8 @@ class PrepareDataState(PrepareDataWizardState):
             return ""
 
     def load_dataset_detail(self, dataset_id: str) -> None:
-        api_client = PrepareDataAPIClient()
         try:
-            data = api_client.get_dataset(dataset_id)
+            data = PrepareDataAPIClient.get_dataset(dataset_id)
             if data:
                 self.current_dataset = data
                 self.load_rows()
@@ -141,12 +133,11 @@ class PrepareDataState(PrepareDataWizardState):
         if not self.current_dataset.dataset_id:
             self.error_message = "No dataset loaded"
             return
-        api_client = PrepareDataAPIClient()
         self.is_executing = True
         try:
-            result = api_client.execute_dataset(self.current_dataset.dataset_id)
+            result = PrepareDataAPIClient.execute_dataset(self.current_dataset.dataset_id)
             if result.ok:
-                self.current_dataset = DatasetModel(**(result.data or {}))
+                self.current_dataset = DatasetModel.model_validate(result.data or {})
                 if self.current_dataset.status == "completed":
                     self.load_rows()
             else:
@@ -158,12 +149,11 @@ class PrepareDataState(PrepareDataWizardState):
             self.is_executing = False
 
     def regenerate_dataset(self) -> None:
-        api_client = PrepareDataAPIClient()
         self.is_executing = True
         try:
-            result = api_client.regenerate_dataset(self.current_dataset.dataset_id)
+            result = PrepareDataAPIClient.regenerate_dataset(self.current_dataset.dataset_id)
             if result.ok:
-                self.current_dataset = DatasetModel(**(result.data or {}))
+                self.current_dataset = DatasetModel.model_validate(result.data or {})
                 if self.current_dataset.status == "completed":
                     self.load_rows()
             else:
@@ -176,16 +166,15 @@ class PrepareDataState(PrepareDataWizardState):
 
     def run_dataset(self) -> None:
         """Run or re-run: calls execute for drafts, regenerate (version++) for completed/failed."""
-        api_client = PrepareDataAPIClient()
         self.is_executing = True
         self.error_message = ""
         try:
             if self.current_dataset.status == "draft":
-                result = api_client.execute_dataset(self.current_dataset.dataset_id)
+                result = PrepareDataAPIClient.execute_dataset(self.current_dataset.dataset_id)
             else:
-                result = api_client.regenerate_dataset(self.current_dataset.dataset_id)
+                result = PrepareDataAPIClient.regenerate_dataset(self.current_dataset.dataset_id)
             if result.ok:
-                self.current_dataset = DatasetModel(**(result.data or {}))
+                self.current_dataset = DatasetModel.model_validate(result.data or {})
                 if self.current_dataset.status == "completed":
                     self.load_rows()
             else:
@@ -205,10 +194,9 @@ class PrepareDataState(PrepareDataWizardState):
         yield rx.redirect(f"/prepare-data/create?edit={self.current_dataset.dataset_id}")
 
     def load_rows(self) -> None:
-        api_client = PrepareDataAPIClient()
         self.is_loading_rows = True
         try:
-            result = api_client.get_rows(self.current_dataset.dataset_id, self.rows_page, self.rows_page_size)
+            result = PrepareDataAPIClient.get_rows(self.current_dataset.dataset_id, self.rows_page, self.rows_page_size)
             if result:
                 columns = self.current_dataset.columns
                 self.current_rows = [{col: row.get(col, "") for col in columns} for row in result.rows]
