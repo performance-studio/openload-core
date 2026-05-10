@@ -9,11 +9,13 @@ Structure mirrors http_tab.py:
 
 import reflex as rx
 
-from ...features.load_test.protocols import get_protocol
+from ...core.protocols import get_protocol
 from ...states import LoadTestState
 from .common import top_field
 from .http_tab import (
+    dataset_source_card,
     global_load_config_card,
+    paste_payload_dialog,
     run_type_card,
     warmup_settings_card,
 )
@@ -246,7 +248,13 @@ def ws_contract_and_payload_cards() -> rx.Component:
         ),
         rx.card(
             rx.vstack(
-                rx.heading("Planned Payload", size="5"),
+                rx.hstack(
+                    rx.heading("Planned Payload", size="5"),
+                    rx.spacer(),
+                    paste_payload_dialog(),
+                    width="100%",
+                    align="center",
+                ),
                 rx.text(
                     "Full payload sent to the create-run endpoint, including all pre/post scenarios.",
                     size="3",
@@ -395,6 +403,7 @@ def websocket_tab() -> rx.Component:
     return rx.vstack(
         scenarios_tab_bar(),
         ws_scenario_config_card(),
+        dataset_source_card(),
         ws_routes_card(),
         ws_load_mode_warning_card(),
         global_load_config_card(),

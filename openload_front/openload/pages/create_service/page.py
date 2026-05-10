@@ -1,8 +1,8 @@
 import reflex as rx
 
-from ...features.projects.state import ProjectState
 from ...shared.components import base_page
 from ...shared.constants.filters import HTTPMethod
+from ...states import ProjectState
 
 
 def _field(label: str, helper: str, component: rx.Component) -> rx.Component:

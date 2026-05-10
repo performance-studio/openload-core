@@ -5,7 +5,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler) {
+func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler) {
 	app.Get("/health", analytics.Health)
 
 	v1 := app.Group("/api/v1")
@@ -47,4 +47,15 @@ func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *han
 	v1.Put("/sequences/:sequence_id", sequence.UpdateSequence)
 	v1.Delete("/sequences/:sequence_id", sequence.DeleteSequence)
 	v1.Post("/sequences/:sequence_id/run", sequence.RunSequence)
+
+	v1.Post("/datasets", dataset.CreateDataset)
+	v1.Get("/datasets", dataset.ListDatasets)
+	v1.Get("/datasets/:dataset_id", dataset.GetDataset)
+	v1.Put("/datasets/:dataset_id", dataset.UpdateDataset)
+	v1.Delete("/datasets/:dataset_id", dataset.DeleteDataset)
+	v1.Post("/datasets/:dataset_id/execute", dataset.ExecuteDataset)
+	v1.Post("/datasets/:dataset_id/preview", dataset.PreviewDataset)
+	v1.Post("/datasets/:dataset_id/regenerate", dataset.RegenerateDataset)
+	v1.Get("/datasets/:dataset_id/rows", dataset.GetRows)
+	v1.Post("/datasets/:dataset_id/clone", dataset.CloneDataset)
 }

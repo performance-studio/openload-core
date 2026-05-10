@@ -1,17 +1,13 @@
 import asyncio
+import json
+import time as _time
 
-from dataclasses import asdict
+from typing import Any
 
 import reflex as rx
 
 from ..core.api import AnalyticsAPIClient
-from ..core.entities import (
-    AggregatedErrorItem,
-    ErrorEvent,
-    HistoryData,
-    RequestStat,
-    Run,
-)
+from ..core.entities import AggregatedErrorItem
 from ..core.services.analytics_service import (
     get_analytics_chart_data,
     get_error_events,
@@ -20,26 +16,16 @@ from ..core.services.analytics_service import (
     get_run,
 )
 from ..shared.constants.run_status import TERMINAL_STATUSES
+from ..shared.models import RequestStatEntity, RunEntity
 from ..shared.utils.formatting import format_json
-
-
-def _unwrap_error_events(data) -> tuple[list, int]:
-    """Unpack the (events, total) tuple returned by get_error_events."""
-    if isinstance(data, tuple) and len(data) == 2:
-        return data[0], data[1]
-    if isinstance(data, dict):
-        return data.get("events", []), data.get("total", 0)
-    if isinstance(data, list):
-        return data, len(data)
-    return [], 0
 
 
 class RunAnalyticsState(rx.State):
     _current_run_id: str = ""
-    run_data: Run | None = None
-    request_stats: list[RequestStat] = []
-    error_events: list[ErrorEvent] = []
-    analytics_chart_data: list[dict] = []
+    run_data: RunEntity | None = None
+    request_stats: list[RequestStatEntity] = []
+    error_events: list[dict[str, Any]] = []
+    analytics_chart_data: list[dict[str, Any]] = []
     _loading: bool = False
     _is_polling: bool = False
     _poll_generation: int = 0
@@ -60,6 +46,7 @@ class RunAnalyticsState(rx.State):
     scenario_role_filter: str = ""  # "" (all), "main", "pre", "post"
     live_updates_enabled: bool = True
     poll_interval_seconds: int = 5
+    response_time_result_filter: str = "all"  # "all", "passed", "failed"
     error_events_total: int = 0  # Total count of error events on backend
     error_page: int = 0  # Current page in the failure log (0-indexed, 25 per page)
     error_logs_page: int = 0  # Current page for aggregated error logs pagination
@@ -118,23 +105,6 @@ class RunAnalyticsState(rx.State):
 
         return None
 
-    @staticmethod
-    def _parse_history_raw(raw: list) -> list[HistoryData]:
-        return [
-            HistoryData(
-                timestamp=h["timestamp"],
-                req_per_sec=h.get("req_per_sec", 0.0),
-                failures_per_sec=h.get("failures_per_sec", 0.0),
-                median=h.get("p50", 0.0),
-                avg=h.get("p50", 0.0),
-                p50=h.get("p50", 0.0),
-                p75=h.get("p75", 0.0),
-                p95=h.get("p95", 0.0),
-                p99=h.get("p99", 0.0),
-            )
-            for h in raw
-        ]
-
     def load_run_data(self, run_id: str) -> None:
         self._loading = True
         self._current_run_id = run_id
@@ -151,16 +121,13 @@ class RunAnalyticsState(rx.State):
         if not self._current_run_id:
             return
         offset = page * 25
-        data = get_error_events(self._current_run_id, offset, 25)
-        events, total = _unwrap_error_events(data)
-        self.error_events = events or []
-        self.error_events_total = total
+        result = get_error_events(self._current_run_id, offset, 25)
+        self.error_events = [e.model_dump() for e in result.events] if result.events else []
+        self.error_events_total = result.total
         self.error_page = page
 
     @rx.event(background=True)
     async def poll_progress(self, run_id: str, generation: int):
-        import time as _time
-
         # Throttle intervals (seconds) for expensive sub-fetches.
         # Heavy ops (request_stats, error_events) are polled much less frequently
         # to avoid rebuilding large state arrays on every chart tick.
@@ -202,24 +169,26 @@ class RunAnalyticsState(rx.State):
             # Error events during a live run come from the snapshot (included in the
             # progress response as "error_events").  Only fall back to a DB fetch
             # (throttled) when the snapshot doesn't include them (e.g. completed runs).
-            live_error_events_raw = data.get("error_events") if data else None
+            live_error_events_raw = getattr(data, "error_events", None) if data else None
             error_events = None
             error_events_total_live = None
-            if live_error_events_raw:
-                error_events = [ErrorEvent.from_dict(e) if isinstance(e, dict) else e for e in live_error_events_raw]
-                error_events_total_live = data.get("total_failures", len(error_events))
+            if live_error_events_raw is not None:
+                error_events = (
+                    [e.model_dump() for e in live_error_events_raw] if isinstance(live_error_events_raw, list) else []
+                )
+                error_events_total_live = len(error_events)
                 _last_errors_at = now  # suppress the throttled DB fetch this cycle
             elif now - _last_errors_at >= errors_refresh_interval:
                 # Fallback: fetch from DB for completed runs or runners that don't embed errors.
-                error_events, error_events_total_live = _unwrap_error_events(
-                    get_error_events(run_id, 0, 100)
-                )
+                result = get_error_events(run_id, 0, 100)
+                error_events = [e.model_dump() for e in result.events] if result.events else []
+                error_events_total_live = result.total
                 _last_errors_at = now
 
             # Normalize status to lowercase so HTTP ("completed") and
             # WebSocket ("COMPLETED", "COMPLETED_WITH_ERRORS") both match.
-            status = data.get("status", "running").lower()
-            raw = data.get("history", [])
+            status = (data.status or "running").lower()
+            raw = getattr(data, "history", [])
 
             # If live updates were disabled and the run is still active, skip
             # the UI update but continue polling so we can detect completion.
@@ -231,7 +200,7 @@ class RunAnalyticsState(rx.State):
 
                 if not skip_ui_update:
                     if raw:
-                        self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(raw))
+                        self.analytics_chart_data = get_analytics_chart_data(raw)
 
                     # Update error events and request stats only when freshly fetched.
                     # Don't reset error_page during live polling — user may be on a later page.
@@ -245,17 +214,17 @@ class RunAnalyticsState(rx.State):
                     # Update live counters; accurate aggregate stats (min/max/avg/median)
                     # come from the final DB reload below — don't compute them from the snapshot.
                     if self.run_data is not None:
-                        new_total = data.get("total_requests", self.run_data.total_requests)
-                        new_failures = data.get("total_failures", self.run_data.failures)
+                        new_total = getattr(data, "total_requests", self.run_data.total_requests)
+                        new_failures = getattr(data, "total_failures", self.run_data.failures)
                         # Only reconstruct if values changed.
                         if (
                             new_total != self.run_data.total_requests
                             or new_failures != self.run_data.failures
                             or status != self.run_data.status
                         ):
-                            self.run_data = Run(
+                            self.run_data = RunEntity(
                                 **{
-                                    **asdict(self.run_data),
+                                    **self.run_data.model_dump(),
                                     "total_requests": new_total,
                                     "failures": new_failures,
                                     "status": status,
@@ -278,21 +247,19 @@ class RunAnalyticsState(rx.State):
 
                     final_request_stats = get_request_stats(run_id, "")
 
-                    final_status = final_data.get("status", "running").lower()
-                    final_raw = final_data.get("history", [])
+                    final_status = (final_data.status or "running").lower()
+                    final_raw = getattr(final_data, "history", [])
 
                     async with self:
                         if final_raw:
-                            self.analytics_chart_data = get_analytics_chart_data(
-                                RunAnalyticsState._parse_history_raw(final_raw)
-                            )
+                            self.analytics_chart_data = get_analytics_chart_data(final_raw)
 
                         if final_request_stats is not None:
                             self.request_stats = final_request_stats
 
                         if self.run_data is not None:
-                            new_total = final_data.get("total_requests", self.run_data.total_requests)
-                            raw_failures = final_data.get("total_failures", self.run_data.failures)
+                            new_total = getattr(final_data, "total_requests", self.run_data.total_requests)
+                            raw_failures = getattr(final_data, "total_failures", self.run_data.failures)
                             # Never let the snapshot decrease the failure count — the snapshot
                             # may return 0 after runner cleanup even though failures occurred.
                             new_failures = max(raw_failures, self.run_data.failures)
@@ -301,9 +268,9 @@ class RunAnalyticsState(rx.State):
                                 or new_failures != self.run_data.failures
                                 or final_status != self.run_data.status
                             ):
-                                self.run_data = Run(
+                                self.run_data = RunEntity(
                                     **{
-                                        **asdict(self.run_data),
+                                        **self.run_data.model_dump(),
                                         "total_requests": new_total,
                                         "failures": new_failures,
                                         "status": final_status,
@@ -319,10 +286,12 @@ class RunAnalyticsState(rx.State):
                         asyncio.to_thread(get_error_events, run_id, 0, 25),
                     )
 
-                    final_error_events, final_error_total = _unwrap_error_events(error_events_data)
+                    final_error_events = (
+                        [e.model_dump() for e in error_events_data.events] if error_events_data.events else []
+                    )
+                    final_error_total = error_events_data.total
 
                     # Only wait for error events when the run actually had failures.
-                    # Tuples are always truthy, so check the list directly.
                     expects_errors = run_data is not None and run_data.failures > 0
                     for _ in range(3):
                         if request_stats and history_data and (not expects_errors or final_error_events):
@@ -334,7 +303,10 @@ class RunAnalyticsState(rx.State):
                             request_stats = await asyncio.to_thread(get_request_stats, run_id, "")
                         if expects_errors and not final_error_events:
                             error_events_data = await asyncio.to_thread(get_error_events, run_id, 0, 25)
-                            final_error_events, final_error_total = _unwrap_error_events(error_events_data)
+                            final_error_events = (
+                                [e.model_dump() for e in error_events_data.events] if error_events_data.events else []
+                            )
+                            final_error_total = error_events_data.total
 
                     chart_data = get_analytics_chart_data(history_data or [])
 
@@ -375,7 +347,8 @@ class RunAnalyticsState(rx.State):
                         return
 
                 events_data = await asyncio.to_thread(get_error_events, run_id, 0, 25)
-                events, total = _unwrap_error_events(events_data)
+                events = [e.model_dump() for e in events_data.events] if events_data.events else []
+                total = events_data.total
                 if events:
                     async with self:
                         self.error_events = events
@@ -392,6 +365,10 @@ class RunAnalyticsState(rx.State):
             # Always fetch all stats from backend (role filtering not supported)
             # Store the full list, filtering happens in UI layer
             self.request_stats = get_request_stats(self._current_run_id, "")
+
+    def set_response_time_result_filter(self, value: str) -> None:
+        if value in ("all", "passed", "failed"):
+            self.response_time_result_filter = value
 
     @rx.var
     def is_run_live(self) -> bool:
@@ -495,8 +472,8 @@ class RunAnalyticsState(rx.State):
         """Count errors by HTTP status code, scaled to total failure count."""
         breakdown: dict[int, int] = {}
         for event in self.error_events or []:
-            if hasattr(event, "status_code"):
-                code = event.status_code
+            code = event.get("status_code", 0) if isinstance(event, dict) else 0
+            if code:
                 breakdown[code] = breakdown.get(code, 0) + 1
 
         # Scale sample counts to real total using run_data.failures (accurate) or error_events_total
@@ -669,24 +646,24 @@ class RunAnalyticsState(rx.State):
         data = AnalyticsAPIClient.get_run_progress(self._current_run_id)
 
         if data is not None:
-            status = data.get("status", "running").lower()
+            status = (data.status or "running").lower()
 
-            raw_history = data.get("history", [])
+            raw_history = getattr(data, "history", [])
             if raw_history:
-                self.analytics_chart_data = get_analytics_chart_data(RunAnalyticsState._parse_history_raw(raw_history))
+                self.analytics_chart_data = get_analytics_chart_data(raw_history)
 
             if self.run_data is not None:
-                new_total = data.get("total_requests", self.run_data.total_requests)
-                new_failures = data.get("total_failures", self.run_data.failures)
+                new_total = getattr(data, "total_requests", self.run_data.total_requests)
+                new_failures = getattr(data, "total_failures", self.run_data.failures)
                 # Only reconstruct if values changed.
                 if (
                     new_total != self.run_data.total_requests
                     or new_failures != self.run_data.failures
                     or status != self.run_data.status
                 ):
-                    self.run_data = Run(
+                    self.run_data = RunEntity(
                         **{
-                            **asdict(self.run_data),
+                            **self.run_data.model_dump(),
                             "total_requests": new_total,
                             "failures": new_failures,
                             "status": status,
@@ -701,9 +678,9 @@ class RunAnalyticsState(rx.State):
 
     def cancel_run(self):
         """Cancel the running test."""
-        self._is_polling = False
         result = AnalyticsAPIClient.cancel_run(self._current_run_id)
-        if result:
+        if result.ok:
+            self._is_polling = False
             self.load_run_data(self._current_run_id)
             yield rx.toast("Test stop requested", duration=3000)
         else:
@@ -712,7 +689,7 @@ class RunAnalyticsState(rx.State):
     def delete_run(self):
         """Delete the run."""
         result = AnalyticsAPIClient.delete_run(self._current_run_id)
-        if result:
+        if result.ok:
             yield rx.toast("Run deleted", duration=3000)
             yield rx.redirect("/analytics")
         else:
@@ -787,41 +764,107 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def chart_display_data(self) -> list[dict]:
-        """Return chart data filtered by selected route.
+        """Return chart data with optional route filter and result filter applied.
 
-        Global req/s time-series is scaled by the route's share of total traffic
-        to preserve chart shape while reflecting per-route throughput.
-        Percentiles use the route's aggregate stats (no per-route time-series in DB).
+        sla_p99: flat SLA threshold line embedded in chart data (adjusts per selected route).
+        No route + filter=all: raw time-series global data.
+        No route + filter=passed/failed: global weighted-average pass/fail percentiles (flat).
+        Route selected: time-series scaled by route traffic share; percentiles from route stats.
         """
-        if not self.selected_route or not self.analytics_chart_data:
-            return self.analytics_chart_data
+        if not self.analytics_chart_data:
+            return []
+
+        sla = float(self.p99_threshold)
+
+        # --- No route selected ---
+        if not self.selected_route:
+            if self.response_time_result_filter == "failed":
+                return [
+                    {**d, "p50": d.get("fail_p50", 0.0), "p75": d.get("fail_p75", 0.0), "p95": d.get("fail_p95", 0.0), "p99": d.get("fail_p99", 0.0), "sla_p99": sla}
+                    for d in self.analytics_chart_data
+                ]
+            if self.response_time_result_filter == "passed":
+                return [
+                    {**d, "p50": d.get("pass_p50", 0.0), "p75": d.get("pass_p75", 0.0), "p95": d.get("pass_p95", 0.0), "p99": d.get("pass_p99", 0.0), "sla_p99": sla}
+                    for d in self.analytics_chart_data
+                ]
+            return [{**d, "sla_p99": sla} for d in self.analytics_chart_data]
+
+        # --- Route selected ---
         stat = next(
             (s for s in self.request_stats if s.name == self.selected_route),
             None,
         )
         if not stat:
-            return self.analytics_chart_data
-        # Compute route's fraction of total traffic to scale the global time-series shape
+            return [{**d, "sla_p99": sla} for d in self.analytics_chart_data]
+
         total_reqs = total_fails = 0
         for s in self.request_stats:
             total_reqs += s.requests
             total_fails += s.failures
         total_reqs = total_reqs or 1
-        total_fails = total_fails or 1
         req_fraction = stat.requests / total_reqs
-        fail_fraction = stat.failures / total_fails if stat.failures > 0 else req_fraction
+        fail_fraction = (stat.failures / total_fails) if (total_fails > 0 and stat.failures > 0) else 0.0
+
+        if self.response_time_result_filter == "failed":
+            p50, p75, p95, p99 = stat.fail_p50, stat.fail_p75, stat.fail_p95, stat.fail_p99
+        elif self.response_time_result_filter == "passed":
+            p50, p75, p95, p99 = stat.pass_p50, stat.pass_p75, stat.pass_p95, stat.pass_p99
+        else:
+            p50, p75, p95, p99 = stat.p50, stat.p75, stat.p95, stat.p99
+
         return [
             {
                 "name": d["name"],
                 "requests": round(d.get("requests", 0) * req_fraction, 2),
                 "failures": round(d.get("failures", 0) * fail_fraction, 2),
-                "p50": round(stat.p50, 2),
-                "p75": round(stat.p75, 2),
-                "p95": round(stat.p95, 2),
-                "p99": round(stat.p99, 2),
+                "p50": round(p50, 2),
+                "p75": round(p75, 2),
+                "p95": round(p95, 2),
+                "p99": round(p99, 2),
+                "sla_p99": sla,
             }
             for d in self.analytics_chart_data
         ]
+
+    @rx.var
+    def p99_threshold(self) -> int:
+        """P99 SLA threshold (ms) from test settings, shown on the Response Time chart.
+
+        When a route is selected: that route's exact p99_latency_ms threshold.
+        When viewing all routes: the minimum threshold across all routes (strictest SLA).
+        Returns 0 when config is unavailable or no thresholds are set.
+        """
+        if self.run_data is None or not self.run_data.config_json:
+            return 0
+        try:
+            config = json.loads(self.run_data.config_json)
+            all_routes = list(config.get("routes", []))
+            for scenario in config.get("scenarios", []):
+                all_routes.extend(scenario.get("routes", []))
+            if not all_routes:
+                return 0
+            if self.selected_route:
+                for route in all_routes:
+                    if route.get("path", "") == self.selected_route:
+                        return int(route.get("success_criteria", {}).get("p99_latency_ms") or 0)
+                return 0
+            # No route selected: show the strictest (minimum) threshold across all routes
+            thresholds = [int(r.get("success_criteria", {}).get("p99_latency_ms") or 0) for r in all_routes]
+            valid = [t for t in thresholds if t > 0]
+            return min(valid) if valid else 0
+        except Exception:
+            return 0
+
+    @rx.var
+    def p99_label(self) -> str:
+        """Formatted label for the P99 reference line."""
+        t = self.p99_threshold
+        if t <= 0:
+            return ""
+        if self.selected_route:
+            return f"SLA p99: {t}ms"
+        return f"min SLA p99: {t}ms"
 
     def _extract_back_url(self) -> str:
         """Extract back_url from URL query params, default to /analytics."""
@@ -851,6 +894,7 @@ class RunAnalyticsState(rx.State):
         self.error_events = []
         self.selected_route = ""
         self.scenario_role_filter = ""
+        self.response_time_result_filter = "all"
 
         self.back_url = self._extract_back_url()
 

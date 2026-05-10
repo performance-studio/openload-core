@@ -16,6 +16,7 @@ type CreateRunRequest struct {
 	ProjectIID                 string                   `json:"project_iid,omitempty"`
 	ServiceIID                 string                   `json:"service_iid,omitempty"`
 	WebSocketFailurePercentage int                      `json:"ws_failure_percentage,omitempty"`
+	DatasetID                  string                   `json:"dataset_id,omitempty"`
 	ProjectID                  *uint                    `json:"-"`
 	ServiceID                  *uint                    `json:"-"`
 }

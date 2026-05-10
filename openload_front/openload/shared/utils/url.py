@@ -38,3 +38,21 @@ def parse_query_params(url: str) -> dict[str, str]:
         return {key: values[0] for key, values in params.items() if values}
     except Exception:
         return {}
+
+
+def _url_path(router) -> str:
+    """Extract the current URL path from the router, trying multiple attributes."""
+    try:
+        url = router.url
+        if hasattr(url, "path"):
+            return str(url.path)
+        url_str = str(url)
+        if url_str:
+            if "://" in url_str:
+                url_str = url_str.split("://", 1)[1]
+                url_str = url_str.split("/", 1)[1] if "/" in url_str else ""
+                return "/" + url_str
+            return url_str
+    except Exception:
+        pass
+    return ""

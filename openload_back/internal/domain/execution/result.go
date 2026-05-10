@@ -12,23 +12,27 @@ type Result struct {
 
 // RouteResult contains per-route metrics collected during the run.
 type RouteResult struct {
-	Method           string
-	Path             string
-	ScenarioRole     string // "pre", "post", or "" (main)
-	Requests         int
-	Failures         int
-	ResponseTimesMS  []float64
-	ContentSizeBytes int64
-	SLA              RouteSLA
+	Method              string
+	Path                string
+	ScenarioRole        string // "pre", "post", or "" (main)
+	Requests            int
+	Failures            int
+	ResponseTimesMS     []float64 // all requests
+	PassResponseTimesMS []float64 // successful requests only
+	FailResponseTimesMS []float64 // failed requests only
+	ContentSizeBytes    int64
+	SLA                 RouteSLA
 }
 
 // HistoryPoint is one time-series bucket (1-second of execution).
 type HistoryPoint struct {
-	Timestamp       int // seconds offset from run start
-	UserCount       int
-	Requests        int
-	Failures        int
-	ResponseTimesMS []float64
+	Timestamp           int // seconds offset from run start
+	UserCount           int
+	Requests            int
+	Failures            int
+	ResponseTimesMS     []float64
+	PassResponseTimesMS []float64 // successful requests only
+	FailResponseTimesMS []float64 // failed requests only
 }
 
 // ErrorEvent captures a single failed request.

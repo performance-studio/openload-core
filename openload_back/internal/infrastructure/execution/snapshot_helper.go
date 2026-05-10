@@ -16,10 +16,12 @@ type RouteSnapshotInput struct {
 
 // HistoryBucketInput holds a copy of a 1-second time bucket.
 type HistoryBucketInput struct {
-	UserCount       int
-	Requests        int
-	Failures        int
-	ResponseTimesMS []float64
+	UserCount           int
+	Requests            int
+	Failures            int
+	ResponseTimesMS     []float64
+	PassResponseTimesMS []float64
+	FailResponseTimesMS []float64
 }
 
 // BuildSnapshot builds a RunSnapshot from pre-copied accumulator data.
@@ -68,6 +70,20 @@ func BuildSnapshot(elapsed, durationSec int, routes []RouteSnapshotInput, histor
 			p95 = Percentile(bucket.ResponseTimesMS, 95)
 			p99 = Percentile(bucket.ResponseTimesMS, 99)
 		}
+		passP50, passP75, passP95, passP99 := 0.0, 0.0, 0.0, 0.0
+		if len(bucket.PassResponseTimesMS) > 0 {
+			passP50 = Percentile(bucket.PassResponseTimesMS, 50)
+			passP75 = Percentile(bucket.PassResponseTimesMS, 75)
+			passP95 = Percentile(bucket.PassResponseTimesMS, 95)
+			passP99 = Percentile(bucket.PassResponseTimesMS, 99)
+		}
+		failP50, failP75, failP95, failP99 := 0.0, 0.0, 0.0, 0.0
+		if len(bucket.FailResponseTimesMS) > 0 {
+			failP50 = Percentile(bucket.FailResponseTimesMS, 50)
+			failP75 = Percentile(bucket.FailResponseTimesMS, 75)
+			failP95 = Percentile(bucket.FailResponseTimesMS, 95)
+			failP99 = Percentile(bucket.FailResponseTimesMS, 99)
+		}
 		history = append(history, domexec.HistorySnapshotPoint{
 			Timestamp:      i,
 			UserCount:      bucket.UserCount,
@@ -77,6 +93,14 @@ func BuildSnapshot(elapsed, durationSec int, routes []RouteSnapshotInput, histor
 			P75:            p75,
 			P95:            p95,
 			P99:            p99,
+			PassP50:        passP50,
+			PassP75:        passP75,
+			PassP95:        passP95,
+			PassP99:        passP99,
+			FailP50:        failP50,
+			FailP75:        failP75,
+			FailP95:        failP95,
+			FailP99:        failP99,
 		})
 	}
 

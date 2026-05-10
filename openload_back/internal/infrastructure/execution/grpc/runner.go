@@ -167,6 +167,9 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 			Path:           route.Path,
 			StatusCode:     statusCode,
 			ResponseTimeMS: responseTimeMS,
+			RequestHeaders: "",
+			QueryParams:    "",
+			RequestBody:    "",
 		})
 	}
 

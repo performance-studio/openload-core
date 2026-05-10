@@ -3,7 +3,7 @@ import reflex as rx
 from ...shared.components import base_page
 from ...shared.constants.filters import FilterValue, Protocol, RunStatus, SortField
 from ...states import AnalyticsState
-from ...states.compare_selection import CompareSelectionState
+from ...states.compare_selection_state import CompareSelectionState
 from .common import run_card
 
 

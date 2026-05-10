@@ -3,7 +3,7 @@ from urllib.parse import quote
 import reflex as rx
 
 from ...shared.components.badges import protocol_badge
-from ...states.compare_selection import CompareSelectionState
+from ...states.compare_selection_state import CompareSelectionState
 
 
 @rx.memo

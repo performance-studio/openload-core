@@ -4,12 +4,19 @@ import (
 	"errors"
 	"net/http"
 
+	appanalytics "openload-backend/internal/application/analytics"
 	domanalytics "openload-backend/internal/domain/analytics"
+	domdataset "openload-backend/internal/domain/dataset"
 	domproj "openload-backend/internal/domain/project"
 	"github.com/gofiber/fiber/v3"
 )
 
 func WriteError(c fiber.Ctx, err error) error {
+	var runValErr appanalytics.RunValidationError
+	if errors.As(err, &runValErr) {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": runValErr.Error()})
+	}
+
 	var projValidationErr domproj.ValidationError
 	if errors.As(err, &projValidationErr) {
 		return c.Status(http.StatusBadRequest).JSON(
@@ -27,6 +34,28 @@ func WriteError(c fiber.Ctx, err error) error {
 
 	if errors.Is(err, domanalytics.ErrRunNotFound) {
 		return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": "Run not found"})
+	}
+
+	if errors.Is(err, domdataset.ErrDatasetNotFound) {
+		return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": "Dataset not found"})
+	}
+
+	if errors.Is(err, domdataset.ErrInvalidName) ||
+		errors.Is(err, domdataset.ErrInvalidRoutes) ||
+		errors.Is(err, domdataset.ErrInvalidExtractors) ||
+		errors.Is(err, domdataset.ErrInvalidTargetURL) ||
+		errors.Is(err, domdataset.ErrInvalidRegex) ||
+		errors.Is(err, domdataset.ErrRepeatCountOutOfRange) ||
+		errors.Is(err, domdataset.ErrInvalidBatchArrayPath) {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	if errors.Is(err, domdataset.ErrCorruptData) {
+		return c.Status(http.StatusUnprocessableEntity).JSON(fiber.Map{"detail": err.Error()})
+	}
+
+	if errors.Is(err, domdataset.ErrDatasetNotReady) {
+		return c.Status(http.StatusConflict).JSON(fiber.Map{"detail": err.Error()})
 	}
 
 	return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
