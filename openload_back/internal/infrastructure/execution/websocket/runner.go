@@ -771,11 +771,10 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 				if msg == "" && ctx.Err() != nil {
 					return wsLoopDone
 				}
-				if msg == "" {
-					// Listen-only routes can be idle between server pushes; timeout is not a failure.
-					continue
+				if msg != "" {
+					acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
 				}
-				acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
+				return wsLoopReconnect
 			} else {
 				if msg == "" && receivedCount >= 2 {
 					return wsLoopReconnect
