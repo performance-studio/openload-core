@@ -258,6 +258,7 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
                 BODY_CONTENT_TYPE_OPTIONS,
                 value=body_payload.content_type,
                 on_change=lambda val: LoadTestState.set_active_body_content_type(route_index, val),  # type: ignore[reportCallIssue]
+                width="100%",
             ),
         ),
         rx.cond(
@@ -403,6 +404,8 @@ def import_dialog(route_index: int) -> rx.Component:
                             value=LoadTestState.import_key,
                             placeholder="{id}",
                             on_change=LoadTestState.set_import_key,  # type: ignore[reportArgumentType]
+                            size="3",
+                            width="100%",
                         ),
                         spacing="2",
                         width="100%",
@@ -445,6 +448,7 @@ def import_dialog(route_index: int) -> rx.Component:
                 rx.text_area(
                     value=LoadTestState.import_text,
                     min_height="180px",
+                    resize="both",
                     placeholder=rx.cond(
                         LoadTestState.import_collection == "body_params",
                         rx.cond(

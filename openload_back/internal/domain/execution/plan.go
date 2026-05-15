@@ -77,9 +77,10 @@ type RouteDefinition struct {
 	Extractors        []Extractor
 	Injections        []Injection
 	Validators        []Validator // WebSocket/HTTP: validate response matches criteria
-	MessageIntervalMS int         // WebSocket: delay between message iterations (ms); 0 = no delay
-	ReadTimeoutMS     int         // WebSocket: timeout waiting for server response (ms); 0 = 5000
-	TimeoutMS         int         // HTTP/gRPC: request timeout in milliseconds; 0 = use default (10s)
+	MessageIntervalMS  int         // WebSocket: delay between message iterations (ms); 0 = no delay
+	ReadTimeoutMS      int         // WebSocket: timeout waiting for server response (ms); 0 = 5000
+	TimeoutMS          int         // HTTP/gRPC: request timeout in milliseconds; 0 = use default (10s)
+	RotateOnReconnect  bool        // WebSocket: re-resolve round-robin params on every reconnect (token rotation)
 }
 
 type BodyParam struct {

@@ -659,10 +659,16 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string, durationSec int,
 	connPool map[string]*websocket.Conn) {
-	targetURL, err := buildWebSocketRouteURL(baseURL, route)
-	if err != nil {
-		acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
-		return
+	// When rotate_on_reconnect is false (default): resolve URL once; all reconnects reuse the same token.
+	// When true: re-resolve on every dial so that round-robin counters advance per reconnect.
+	var fixedTargetURL string
+	if !route.RotateOnReconnect {
+		var err error
+		fixedTargetURL, err = buildWebSocketRouteURL(baseURL, route)
+		if err != nil {
+			acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+			return
+		}
 	}
 
 	endTime := time.Now().Add(time.Duration(durationSec) * time.Second)
@@ -674,13 +680,24 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 		default:
 		}
 
+		targetURL := fixedTargetURL
+		if route.RotateOnReconnect {
+			var err error
+			targetURL, err = buildWebSocketRouteURL(baseURL, route)
+			if err != nil {
+				acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+				return
+			}
+		}
+
 		// Get or create connection from pool.
 		conn, exists := connPool[targetURL]
 		if !exists || conn == nil {
 			var respHeaders string
-			conn, respHeaders, err = dialWebSocket(ctx, targetURL, route.Headers)
-			if err != nil {
-				acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+			var dialErr error
+			conn, respHeaders, dialErr = dialWebSocket(ctx, targetURL, route.Headers)
+			if dialErr != nil {
+				acc.record(route, 0, false, websocketStatusCode(dialErr, nil), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
 				// Brief backoff before retrying to avoid tight reconnect loops.
 				select {
 				case <-ctx.Done():

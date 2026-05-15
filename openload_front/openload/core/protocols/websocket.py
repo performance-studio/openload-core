@@ -220,6 +220,26 @@ class WebSocketProtocol(ProtocolPlugin):
                     spacing="4",
                     width="100%",
                 ),
+                rx.hstack(
+                    rx.checkbox(
+                        checked=route.rotate_on_reconnect,
+                        on_change=_update_ws_route(index, "rotate_on_reconnect"),
+                    ),
+                    rx.vstack(
+                        rx.text("Rotate token on reconnect", size="3", weight="bold"),
+                        rx.text(
+                            "Re-resolve round-robin query params on every reconnect. "
+                            "Use with token arrays so each new connection gets the next token.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="1",
+                        align="start",
+                    ),
+                    spacing="3",
+                    align="start",
+                    width="100%",
+                ),
                 rx.divider(),
                 self._render_extractors_section(route, index),
                 self._render_injections_section(route, index),

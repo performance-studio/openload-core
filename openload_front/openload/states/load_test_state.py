@@ -1251,6 +1251,7 @@ class LoadTestState(GrpcRouteState):
                 "read_timeout_ms": int(route.read_timeout_ms or "5000"),
                 "timeout_ms": int(route.timeout_ms or "0"),
                 "weight": int(route.weight or "100"),
+                "rotate_on_reconnect": bool(route.rotate_on_reconnect),
                 "success_criteria": {
                     "expected_status_code": 200,
                     "p99_latency_ms": int(route.p99_latency_ms or "5000"),
@@ -1689,6 +1690,7 @@ class LoadTestState(GrpcRouteState):
             timeout_ms=str(route_config.get("timeout_ms", "0")),
             weight=str(route_config.get("weight", "100")),
             p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "5000")),
+            rotate_on_reconnect=bool(route_config.get("rotate_on_reconnect", False)),
         )
         if body_payload:
             route.body_payload.content_type = body_payload.get("content_type", "text")
