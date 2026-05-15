@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	domexec "openload-backend/internal/domain/execution"
+	infraexec "openload-backend/internal/infrastructure/execution"
 )
 
 func TestExecuteHTTPRun(t *testing.T) {
@@ -45,7 +46,7 @@ func TestExecuteHTTPRun(t *testing.T) {
 		},
 	}
 
-	runner := New()
+	runner := New(infraexec.NewProgressRegistry())
 	ctx := context.Background()
 	result, err := runner.Execute(ctx, plan)
 	if err != nil {

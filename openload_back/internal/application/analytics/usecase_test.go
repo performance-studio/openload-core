@@ -24,6 +24,18 @@ func (s *analyticsRepoStub) GetRunRequestStats(runID string) ([]domanalytics.Req
 	return nil, nil
 }
 
+func (s *analyticsRepoStub) ListRunsByIDs(runIDs []string) ([]domanalytics.Run, error) {
+	return nil, nil
+}
+
+func (s *analyticsRepoStub) ListRunIDsInRange(fromID, toID string) ([]string, error) {
+	return nil, nil
+}
+
+func (s *analyticsRepoStub) GetRequestStatsByPrimaryIDs(primaryIDs []uint) (map[uint][]domanalytics.RequestStat, error) {
+	return map[uint][]domanalytics.RequestStat{}, nil
+}
+
 func (s *analyticsRepoStub) CreateRun(run *domanalytics.Run) error {
 	s.createdRun = run
 	return nil
@@ -40,6 +52,14 @@ func (s *analyticsRepoStub) CreateRequestStats(stats []domanalytics.RequestStat)
 
 func (s *analyticsRepoStub) CountRuns() (int64, error) {
 	return 0, nil
+}
+
+func (s *analyticsRepoStub) DeleteRun(runID string) error {
+	return nil
+}
+
+func (s *analyticsRepoStub) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+	return nil, nil
 }
 
 func (s *analyticsRepoStub) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
@@ -69,8 +89,24 @@ func (s *timeSeriesRepoStub) HasHistoryBatch(runIDs []string) (map[string]bool, 
 	return result, nil
 }
 
-func (s *timeSeriesRepoStub) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+func (s *timeSeriesRepoStub) CreateErrorEvents(runID string, events []domanalytics.ErrorEvent) error {
+	return nil
+}
+
+func (s *timeSeriesRepoStub) GetRunErrorEvents(runID string) ([]domanalytics.ErrorEvent, error) {
 	return nil, nil
+}
+
+func (s *timeSeriesRepoStub) GetRunErrorEventsPaginated(runID string, offset, limit int) ([]domanalytics.ErrorEvent, error) {
+	return nil, nil
+}
+
+func (s *timeSeriesRepoStub) GetRunErrorEventsCount(runID string) (int, error) {
+	return 0, nil
+}
+
+func (s *timeSeriesRepoStub) DeleteRunData(runID string) error {
+	return nil
 }
 
 func TestCreateRunDraft(t *testing.T) {
@@ -80,7 +116,8 @@ func TestCreateRunDraft(t *testing.T) {
 	tsRepo := &timeSeriesRepoStub{}
 	runners := infraexec.NewRegistry()
 	contextManager := infraexec.NewRunContextManager()
-	usecase := New(repo, tsRepo, runners, contextManager)
+	progressRegistry := infraexec.NewProgressRegistry()
+	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil)
 
 	request := CreateRunRequest{
 		Name:        "Checkout smoke",
@@ -142,7 +179,8 @@ func TestCreateRunDraftRejectsInvalidURL(t *testing.T) {
 	tsRepo := &timeSeriesRepoStub{}
 	runners := infraexec.NewRegistry()
 	contextManager := infraexec.NewRunContextManager()
-	usecase := New(repo, tsRepo, runners, contextManager)
+	progressRegistry := infraexec.NewProgressRegistry()
+	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil)
 
 	request := CreateRunRequest{
 		Kind:      "http",

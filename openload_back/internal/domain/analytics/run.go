@@ -58,68 +58,120 @@ func (r *Run) RoundTimeValues() {
 }
 
 type RequestStat struct {
-	ID          uint    `gorm:"primaryKey" json:"id"`
-	RunID       uint    `gorm:"index;not null" json:"run_id"`
-	Type        string  `json:"type"`
-	Name        string  `json:"name"`
-	ScenarioRole string `gorm:"default:''" json:"scenario_role"`
-	Requests    int     `json:"requests"`
-	Failures    int     `json:"failures"`
-	Median      float64 `json:"median"`
-	Avg         float64 `json:"avg"`
-	Min         float64 `json:"min"`
-	Max         float64 `json:"max"`
-	ContentSize float64 `json:"content_size"`
-	ReqPerSec   float64 `json:"req_per_sec"`
-	FailPerSec  float64 `json:"fail_per_sec"`
-	P50         float64 `json:"p50"`
-	P66         float64 `json:"p66"`
-	P75         float64 `json:"p75"`
-	P80         float64 `json:"p80"`
-	P90         float64 `json:"p90"`
-	P95         float64 `json:"p95"`
-	P98         float64 `json:"p98"`
-	P99         float64 `json:"p99"`
-	P999        float64 `json:"p999"`
-	P9999       float64 `json:"p9999"`
-	P100        float64 `json:"p100"`
+	ID             uint    `gorm:"primaryKey" json:"id"`
+	RunID          uint    `gorm:"index;not null" json:"run_id"`
+	Type           string  `json:"type"`
+	Name           string  `json:"name"`
+	ScenarioRole   string  `gorm:"default:''" json:"scenario_role"`
+	Requests       int     `json:"requests"`
+	Failures       int     `json:"failures"`
+	HandshakeCount int     `json:"handshake_count"`
+	MessageCount   int     `json:"message_count"`
+	Median         float64 `json:"median"`
+	Avg            float64 `json:"avg"`
+	Min            float64 `json:"min"`
+	Max            float64 `json:"max"`
+	ContentSize    float64 `json:"content_size"`
+	ReqPerSec      float64 `json:"req_per_sec"`
+	FailPerSec     float64 `json:"fail_per_sec"`
+	P50            float64 `json:"p50"`
+	P66            float64 `json:"p66"`
+	P75            float64 `json:"p75"`
+	P80            float64 `json:"p80"`
+	P90            float64 `json:"p90"`
+	P95            float64 `json:"p95"`
+	P98            float64 `json:"p98"`
+	P99            float64 `json:"p99"`
+	P999           float64 `json:"p999"`
+	P9999          float64 `json:"p9999"`
+	P100           float64 `json:"p100"`
 	// Separate pass (successful) and fail (failed) percentiles
-	PassP50     float64 `json:"pass_p50"`
-	PassP75     float64 `json:"pass_p75"`
-	PassP95     float64 `json:"pass_p95"`
-	PassP99     float64 `json:"pass_p99"`
-	FailP50     float64 `json:"fail_p50"`
-	FailP75     float64 `json:"fail_p75"`
-	FailP95     float64 `json:"fail_p95"`
-	FailP99     float64 `json:"fail_p99"`
+	PassP50          float64 `json:"pass_p50"`
+	PassP75          float64 `json:"pass_p75"`
+	PassP95          float64 `json:"pass_p95"`
+	PassP99          float64 `json:"pass_p99"`
+	FailP50          float64 `json:"fail_p50"`
+	FailP75          float64 `json:"fail_p75"`
+	FailP95          float64 `json:"fail_p95"`
+	FailP99          float64 `json:"fail_p99"`
+	HandshakeAvg     float64 `json:"handshake_avg"`
+	HandshakeP50     float64 `json:"handshake_p50"`
+	HandshakeP75     float64 `json:"handshake_p75"`
+	HandshakeP95     float64 `json:"handshake_p95"`
+	HandshakeP99     float64 `json:"handshake_p99"`
+	HandshakePassP50 float64 `json:"handshake_pass_p50"`
+	HandshakePassP75 float64 `json:"handshake_pass_p75"`
+	HandshakePassP95 float64 `json:"handshake_pass_p95"`
+	HandshakePassP99 float64 `json:"handshake_pass_p99"`
+	HandshakeFailP50 float64 `json:"handshake_fail_p50"`
+	HandshakeFailP75 float64 `json:"handshake_fail_p75"`
+	HandshakeFailP95 float64 `json:"handshake_fail_p95"`
+	HandshakeFailP99 float64 `json:"handshake_fail_p99"`
+	MessageAvg       float64 `json:"message_avg"`
+	MessageP50       float64 `json:"message_p50"`
+	MessageP75       float64 `json:"message_p75"`
+	MessageP95       float64 `json:"message_p95"`
+	MessageP99       float64 `json:"message_p99"`
+	MessagePassP50   float64 `json:"message_pass_p50"`
+	MessagePassP75   float64 `json:"message_pass_p75"`
+	MessagePassP95   float64 `json:"message_pass_p95"`
+	MessagePassP99   float64 `json:"message_pass_p99"`
+	MessageFailP50   float64 `json:"message_fail_p50"`
+	MessageFailP75   float64 `json:"message_fail_p75"`
+	MessageFailP95   float64 `json:"message_fail_p95"`
+	MessageFailP99   float64 `json:"message_fail_p99"`
 }
 
 func (RequestStat) TableName() string { return "request_stats" }
 
 type HistoryData struct {
-	ID             uint    `gorm:"primaryKey" json:"id"`
-	RunID          uint    `gorm:"index;not null" json:"run_id"`
-	Timestamp      int     `gorm:"index;not null" json:"timestamp"`
-	UserCount      int     `json:"user_count"`
-	ReqPerSec      float64 `json:"req_per_sec"`
-	FailuresPerSec float64 `json:"failures_per_sec"`
-	Median         float64 `json:"median"`
-	Avg            float64 `json:"avg"`
-	Min            float64 `json:"min"`
-	Max            float64 `json:"max"`
-	P50            float64 `json:"p50"`
-	P75            float64 `json:"p75"`
-	P95            float64 `json:"p95"`
-	P99            float64 `json:"p99"`
-	PassP50        float64 `json:"pass_p50"`
-	PassP75        float64 `json:"pass_p75"`
-	PassP95        float64 `json:"pass_p95"`
-	PassP99        float64 `json:"pass_p99"`
-	FailP50        float64 `json:"fail_p50"`
-	FailP75        float64 `json:"fail_p75"`
-	FailP95        float64 `json:"fail_p95"`
-	FailP99        float64 `json:"fail_p99"`
-	ScheduledRunID *string `json:"scheduled_run_id,omitempty"`
+	ID               uint    `gorm:"primaryKey" json:"id"`
+	RunID            uint    `gorm:"index;not null" json:"run_id"`
+	Timestamp        int     `gorm:"index;not null" json:"timestamp"`
+	UserCount        int     `json:"user_count"`
+	ReqPerSec        float64 `json:"req_per_sec"`
+	FailuresPerSec   float64 `json:"failures_per_sec"`
+	Median           float64 `json:"median"`
+	Avg              float64 `json:"avg"`
+	Min              float64 `json:"min"`
+	Max              float64 `json:"max"`
+	P50              float64 `json:"p50"`
+	P75              float64 `json:"p75"`
+	P95              float64 `json:"p95"`
+	P99              float64 `json:"p99"`
+	PassP50          float64 `json:"pass_p50"`
+	PassP75          float64 `json:"pass_p75"`
+	PassP95          float64 `json:"pass_p95"`
+	PassP99          float64 `json:"pass_p99"`
+	FailP50          float64 `json:"fail_p50"`
+	FailP75          float64 `json:"fail_p75"`
+	FailP95          float64 `json:"fail_p95"`
+	FailP99          float64 `json:"fail_p99"`
+	HandshakeP50     float64 `json:"handshake_p50"`
+	HandshakeP75     float64 `json:"handshake_p75"`
+	HandshakeP95     float64 `json:"handshake_p95"`
+	HandshakeP99     float64 `json:"handshake_p99"`
+	HandshakePassP50 float64 `json:"handshake_pass_p50"`
+	HandshakePassP75 float64 `json:"handshake_pass_p75"`
+	HandshakePassP95 float64 `json:"handshake_pass_p95"`
+	HandshakePassP99 float64 `json:"handshake_pass_p99"`
+	HandshakeFailP50 float64 `json:"handshake_fail_p50"`
+	HandshakeFailP75 float64 `json:"handshake_fail_p75"`
+	HandshakeFailP95 float64 `json:"handshake_fail_p95"`
+	HandshakeFailP99 float64 `json:"handshake_fail_p99"`
+	MessageP50       float64 `json:"message_p50"`
+	MessageP75       float64 `json:"message_p75"`
+	MessageP95       float64 `json:"message_p95"`
+	MessageP99       float64 `json:"message_p99"`
+	MessagePassP50   float64 `json:"message_pass_p50"`
+	MessagePassP75   float64 `json:"message_pass_p75"`
+	MessagePassP95   float64 `json:"message_pass_p95"`
+	MessagePassP99   float64 `json:"message_pass_p99"`
+	MessageFailP50   float64 `json:"message_fail_p50"`
+	MessageFailP75   float64 `json:"message_fail_p75"`
+	MessageFailP95   float64 `json:"message_fail_p95"`
+	MessageFailP99   float64 `json:"message_fail_p99"`
+	ScheduledRunID   *string `json:"scheduled_run_id,omitempty"`
 }
 
 func (HistoryData) TableName() string { return "history_data" }

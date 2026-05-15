@@ -139,10 +139,28 @@ def response_time_chart_controls() -> rx.Component:
                     value=RunAnalyticsState.response_time_chart_type,
                     on_change=RunAnalyticsState.set_response_time_chart_type,
                 ),
+                rx.cond(
+                    RunAnalyticsState.is_websocket_run,
+                    rx.fragment(
+                        rx.divider(),
+                        rx.text("Latency Mode", size="2", weight="bold"),
+                        rx.text(
+                            RunAnalyticsState.response_time_metric_label,
+                            size="1",
+                            color=rx.color("gray", 10),
+                        ),
+                        rx.radio_group(
+                            ["auto", "message", "handshake"],
+                            value=RunAnalyticsState.response_time_metric_mode,
+                            on_change=RunAnalyticsState.set_response_time_metric_mode,
+                        ),
+                    ),
+                    rx.box(),
+                ),
                 rx.divider(),
                 rx.text("Result Filter", size="2", weight="bold"),
                 rx.text(
-                    "Applies when a route is selected",
+                    "Applies to the selected latency view",
                     size="1",
                     color=rx.color("gray", 10),
                 ),
@@ -153,7 +171,7 @@ def response_time_chart_controls() -> rx.Component:
                 ),
                 spacing="3",
                 padding="1rem",
-                width="300px",
+                width="320px",
             ),
             on_close_auto_focus=rx.prevent_default,
         ),
@@ -500,7 +518,7 @@ def failure_logs_section() -> rx.Component:
 def request_stats_section() -> rx.Component:
     """Request statistics table."""
     return rx.cond(
-        RunAnalyticsState.request_stats,
+        RunAnalyticsState.filtered_request_stats,
         rx.vstack(
             rx.hstack(
                 rx.heading("Request Statistics", size="5"),
@@ -532,34 +550,60 @@ def request_stats_section() -> rx.Component:
                 align="center",
             ),
             rx.foreach(
-                RunAnalyticsState.request_stats,
-                lambda stat: rx.grid(
-                    rx.text(stat.type, size="3", weight="bold"),
-                    rx.text(
-                        stat.name,
-                        size="2",
-                        color=rx.color("gray", 11),
+                RunAnalyticsState.filtered_request_stats,
+                lambda stat: rx.vstack(
+                    rx.grid(
+                        rx.text(stat.type, size="3", weight="bold"),
+                        rx.text(
+                            stat.name,
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        rx.cond(
+                            stat.scenario_role != "",
+                            rx.text(
+                                "Phase: ",
+                                stat.scenario_role,
+                                size="2",
+                                color=rx.color("gray", 11),
+                            ),
+                            rx.text(
+                                "Phase: main",
+                                size="2",
+                                color=rx.color("gray", 11),
+                            ),
+                        ),
+                        rx.text(f"Requests: {stat.requests}", size="2"),
+                        rx.text(f"Failures: {stat.failures}", size="2"),
+                        rx.text(f"Median: {stat.median:.2f}ms", size="2"),
+                        rx.text(f"Avg: {stat.avg:.2f}ms", size="2"),
+                        rx.text(f"Min: {stat.min:.2f}ms", size="2"),
+                        rx.text(f"Max: {stat.max:.2f}ms", size="2"),
+                        rx.text(f"p95: {stat.p95:.2f}ms", size="2"),
+                        rx.text(f"p99: {stat.p99:.2f}ms", size="2"),
+                        columns="4",
+                        spacing="2",
+                        width="100%",
                     ),
-                    rx.text(f"Requests: {stat.requests}", size="2"),
-                    rx.text(f"Failures: {stat.failures}", size="2"),
-                    rx.text(
-                        f"Median: {stat.median:.2f}ms",
-                        size="2",
+                    rx.cond(
+                        stat.type == "WS",
+                        rx.grid(
+                            rx.text(f"Handshakes: {stat.handshake_count}", size="2"),
+                            rx.text(f"Handshake p95: {stat.handshake_p95:.2f}ms", size="2"),
+                            rx.text(f"Handshake p99: {stat.handshake_p99:.2f}ms", size="2"),
+                            rx.text(f"Handshake avg: {stat.handshake_avg:.2f}ms", size="2"),
+                            rx.text(f"Messages: {stat.message_count}", size="2"),
+                            rx.text(f"Message p95: {stat.message_p95:.2f}ms", size="2"),
+                            rx.text(f"Message p99: {stat.message_p99:.2f}ms", size="2"),
+                            rx.text(f"Message avg: {stat.message_avg:.2f}ms", size="2"),
+                            columns="4",
+                            spacing="2",
+                            width="100%",
+                        ),
+                        rx.box(),
                     ),
-                    rx.text(
-                        f"Avg: {stat.avg:.2f}ms",
-                        size="2",
-                    ),
-                    rx.text(
-                        f"Min: {stat.min:.2f}ms",
-                        size="2",
-                    ),
-                    rx.text(
-                        f"Max: {stat.max:.2f}ms",
-                        size="2",
-                    ),
-                    columns="4",
-                    spacing="2",
+                    rx.divider(),
+                    spacing="3",
                     width="100%",
                 ),
             ),
@@ -683,6 +727,11 @@ def run_analytics_loaded_view() -> rx.Component:
                             "Latency percentiles over time (p50, p75, p95, p99 in ms)",
                             size="2",
                             color=rx.color("gray", 11),
+                        ),
+                        rx.text(
+                            RunAnalyticsState.response_time_metric_label,
+                            size="2",
+                            color=rx.color("gray", 10),
                         ),
                         spacing="1",
                     ),

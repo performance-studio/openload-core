@@ -258,6 +258,12 @@ class LoadTestState(GrpcRouteState):
             setattr(routes[index], field, value)
         self._set_active_ws_routes(routes)
 
+    def update_active_ws_route_bool(self, index: int, field: str, value: bool) -> None:
+        routes = self._get_active_ws_routes()
+        if 0 <= index < len(routes):
+            setattr(routes[index], field, value)
+        self._set_active_ws_routes(routes)
+
     def add_active_ws_header(self, route_index: int) -> None:
         routes = self._get_active_ws_routes()
         routes[route_index].headers.append(default_kv_item())

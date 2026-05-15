@@ -30,8 +30,11 @@ class RequestStatEntity(BaseModel):
 
     type: str
     name: str
+    scenario_role: str = ""
     requests: int = 0
     failures: int = 0
+    handshake_count: int = 0
+    message_count: int = 0
     median: float = 0.0
     avg: float = 0.0
     min: float = 0.0
@@ -48,6 +51,32 @@ class RequestStatEntity(BaseModel):
     fail_p75: float = 0.0
     fail_p95: float = 0.0
     fail_p99: float = 0.0
+    handshake_avg: float = 0.0
+    handshake_p50: float = 0.0
+    handshake_p75: float = 0.0
+    handshake_p95: float = 0.0
+    handshake_p99: float = 0.0
+    handshake_pass_p50: float = 0.0
+    handshake_pass_p75: float = 0.0
+    handshake_pass_p95: float = 0.0
+    handshake_pass_p99: float = 0.0
+    handshake_fail_p50: float = 0.0
+    handshake_fail_p75: float = 0.0
+    handshake_fail_p95: float = 0.0
+    handshake_fail_p99: float = 0.0
+    message_avg: float = 0.0
+    message_p50: float = 0.0
+    message_p75: float = 0.0
+    message_p95: float = 0.0
+    message_p99: float = 0.0
+    message_pass_p50: float = 0.0
+    message_pass_p75: float = 0.0
+    message_pass_p95: float = 0.0
+    message_pass_p99: float = 0.0
+    message_fail_p50: float = 0.0
+    message_fail_p75: float = 0.0
+    message_fail_p95: float = 0.0
+    message_fail_p99: float = 0.0
 
 
 class HistoryDataEntity(BaseModel):
@@ -70,6 +99,30 @@ class HistoryDataEntity(BaseModel):
     fail_p75: float = 0.0
     fail_p95: float = 0.0
     fail_p99: float = 0.0
+    handshake_p50: float = 0.0
+    handshake_p75: float = 0.0
+    handshake_p95: float = 0.0
+    handshake_p99: float = 0.0
+    handshake_pass_p50: float = 0.0
+    handshake_pass_p75: float = 0.0
+    handshake_pass_p95: float = 0.0
+    handshake_pass_p99: float = 0.0
+    handshake_fail_p50: float = 0.0
+    handshake_fail_p75: float = 0.0
+    handshake_fail_p95: float = 0.0
+    handshake_fail_p99: float = 0.0
+    message_p50: float = 0.0
+    message_p75: float = 0.0
+    message_p95: float = 0.0
+    message_p99: float = 0.0
+    message_pass_p50: float = 0.0
+    message_pass_p75: float = 0.0
+    message_pass_p95: float = 0.0
+    message_pass_p99: float = 0.0
+    message_fail_p50: float = 0.0
+    message_fail_p75: float = 0.0
+    message_fail_p95: float = 0.0
+    message_fail_p99: float = 0.0
 
 
 class ErrorEventEntity(BaseModel):

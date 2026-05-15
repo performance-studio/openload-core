@@ -8,18 +8,19 @@ import (
 	"time"
 
 	domexec "openload-backend/internal/domain/execution"
+
 	"github.com/gorilla/websocket"
 )
 
 // TestRenderBodyTemplate validates template rendering with parameter substitution.
 func TestRenderBodyTemplate(t *testing.T) {
 	tests := []struct {
-		name     string
-		template string
-		params   []domexec.BodyParam
+		name      string
+		template  string
+		params    []domexec.BodyParam
 		iteration int
-		wantBody string
-		wantErr  bool
+		wantBody  string
+		wantErr   bool
 	}{
 		{
 			name:     "no params - valid JSON",
@@ -34,7 +35,7 @@ func TestRenderBodyTemplate(t *testing.T) {
 				{Name: "name", Values: []string{"alice", "bob", "charlie"}},
 			},
 			iteration: 0,
-			wantBody: `{"user":"alice"}`,
+			wantBody:  `{"user":"alice"}`,
 		},
 		{
 			name:     "param round-robin across iterations",
@@ -43,7 +44,7 @@ func TestRenderBodyTemplate(t *testing.T) {
 				{Name: "name", Values: []string{"alice", "bob"}},
 			},
 			iteration: 2, // 2 % 2 = 0 → alice
-			wantBody: `{"user":"alice"}`,
+			wantBody:  `{"user":"alice"}`,
 		},
 		{
 			name:     "multiple params",
@@ -53,7 +54,7 @@ func TestRenderBodyTemplate(t *testing.T) {
 				{Name: "token", Values: []string{"abc", "def"}},
 			},
 			iteration: 1,
-			wantBody: `{"user":"456","token":"def"}`,
+			wantBody:  `{"user":"456","token":"def"}`,
 		},
 		{
 			name:     "invalid JSON output",
@@ -131,11 +132,11 @@ func TestHTTPStatusCodeMapping(t *testing.T) {
 // TestBuildScenarioHTTPBody validates scenario HTTP body construction.
 func TestBuildScenarioHTTPBody(t *testing.T) {
 	tests := []struct {
-		name       string
-		route      domexec.RouteDefinition
-		wantBody   string
+		name        string
+		route       domexec.RouteDefinition
+		wantBody    string
 		wantReqBody string
-		wantErr    bool
+		wantErr     bool
 	}{
 		{
 			name: "template takes precedence over payload",
@@ -144,7 +145,7 @@ func TestBuildScenarioHTTPBody(t *testing.T) {
 				BodyPayload:  map[string]any{"payload": true},
 				BodyParams:   []domexec.BodyParam{},
 			},
-			wantBody: `{"template":true}`,
+			wantBody:    `{"template":true}`,
 			wantReqBody: `{"template":true}`,
 		},
 		{
@@ -153,6 +154,7 @@ func TestBuildScenarioHTTPBody(t *testing.T) {
 				BodyTemplate: "",
 				BodyPayload:  map[string]any{"key": "value"},
 			},
+			wantBody:    `{"key":"value"}`,
 			wantReqBody: `{"key":"value"}`,
 		},
 		{
