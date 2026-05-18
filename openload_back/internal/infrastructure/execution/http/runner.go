@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
@@ -33,9 +34,11 @@ type routeRequestResult struct {
 	success        bool
 	statusCode     int
 	contentLength  int
-	bodyStr        string
-	actualURL      string
-	actualHeaders  string
+	bodyStr         string
+	responseBody    string // server response body, captured for failed requests
+	responseHeaders string // server response headers, captured for failed requests
+	actualURL       string
+	actualHeaders   string
 }
 
 // Runner implements domain/execution.Runner for HTTP load tests.
@@ -88,11 +91,11 @@ type routeAccumulator struct {
 }
 
 type historyAccumulator struct {
-	Timestamp        int
-	UserCount        int
-	Requests         int
-	Failures         int
-	ResponseTimes    []float64
+	Timestamp         int
+	UserCount         int
+	Requests          int
+	Failures          int
+	ResponseTimes     []float64
 	PassResponseTimes []float64
 	FailResponseTimes []float64
 }
@@ -155,6 +158,22 @@ func marshalRequestHeaders(h http.Header) string {
 	return string(b)
 }
 
+// networkStatusCode maps a transport-level error to a synthetic HTTP status code.
+// Used when client.Do returns an error with no HTTP response (no status from server).
+func networkStatusCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host") || strings.Contains(msg, "dial") {
+		return 502 // Bad Gateway — could not reach upstream
+	}
+	if strings.Contains(msg, "timeout") || strings.Contains(msg, "i/o timeout") {
+		return 504 // Gateway Timeout
+	}
+	return 502
+}
+
 // marshalOrEmpty marshals data to JSON string or returns empty string on error.
 func marshalOrEmpty(data interface{}) string {
 	if data == nil {
@@ -175,7 +194,7 @@ func (a *runAccumulator) record(
 	statusCode int,
 	contentLength int,
 	activeUsers int,
-	requestBody, actualURL, actualHeaders string,
+	requestBody, actualURL, actualHeaders, responseBody, responseHeaders string,
 ) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	// Round up to nearest 1s bucket
@@ -201,7 +220,7 @@ func (a *runAccumulator) record(
 	if !success {
 		routeMetrics.Failures++
 		routeMetrics.FailResponseTimesMS = reservoirSample(routeMetrics.FailResponseTimesMS, responseTimeMS, routeMetrics.Failures, routeReservoirSize)
-		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders)
+		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders, responseBody, responseHeaders)
 	} else {
 		passN := n - routeMetrics.Failures
 		routeMetrics.PassResponseTimesMS = reservoirSample(routeMetrics.PassResponseTimesMS, responseTimeMS, passN, routeReservoirSize)
@@ -231,7 +250,7 @@ func (a *runAccumulator) record(
 // to prevent unbounded memory growth at very high error rates.
 const maxStoredErrors = 10_000
 
-func appendError(a *runAccumulator, ts float64, route domexec.RouteDefinition, statusCode int, responseTimeMS float64, requestBody, actualURL, actualHeaders string) {
+func appendError(a *runAccumulator, ts float64, route domexec.RouteDefinition, statusCode int, responseTimeMS float64, requestBody, actualURL, actualHeaders, responseBody, responseHeaders string) {
 	// Parse actual path and query params from the resolved URL (post-injection).
 	// Query params are serialized as JSON so the frontend can syntax-highlight them.
 	resolvedPath := route.Path
@@ -255,14 +274,16 @@ func appendError(a *runAccumulator, ts float64, route domexec.RouteDefinition, s
 		}
 	}
 	a.errors = append(a.errors, domexec.ErrorEvent{
-		Timestamp:      ts,
-		Method:         route.Method,
-		Path:           resolvedPath,
-		StatusCode:     statusCode,
-		ResponseTimeMS: responseTimeMS,
-		RequestHeaders: actualHeaders,
-		QueryParams:    queryStr,
-		RequestBody:    requestBody,
+		Timestamp:       ts,
+		Method:          route.Method,
+		Path:            resolvedPath,
+		StatusCode:      statusCode,
+		ResponseTimeMS:  responseTimeMS,
+		RequestHeaders:  actualHeaders,
+		QueryParams:     queryStr,
+		RequestBody:     requestBody,
+		ResponseBody:    responseBody,
+		ResponseHeaders: responseHeaders,
 	})
 	if len(a.errors) > maxStoredErrors {
 		a.errors = a.errors[len(a.errors)-maxStoredErrors:]
@@ -277,7 +298,7 @@ func (a *runAccumulator) recordWithRole(
 	contentLength int,
 	activeUsers int,
 	role string,
-	requestBody, actualURL, actualHeaders string,
+	requestBody, actualURL, actualHeaders, responseBody, responseHeaders string,
 ) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	ts := math.Floor(elapsed) + 1
@@ -312,7 +333,7 @@ func (a *runAccumulator) recordWithRole(
 	if !success {
 		routeMetrics.Failures++
 		routeMetrics.FailResponseTimesMS = reservoirSample(routeMetrics.FailResponseTimesMS, responseTimeMS, routeMetrics.Failures, routeReservoirSize)
-		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders)
+		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders, responseBody, responseHeaders)
 	} else {
 		passN := n - routeMetrics.Failures
 		routeMetrics.PassResponseTimesMS = reservoirSample(routeMetrics.PassResponseTimesMS, responseTimeMS, passN, routeReservoirSize)
@@ -473,9 +494,9 @@ func (a *runAccumulator) finalize() domexec.Result {
 		})
 	}
 
-	status := "completed"
+	status := domanalytics.RunStatusCompleted
 	if failed {
-		status = "failed"
+		status = domanalytics.RunStatusFailed
 	}
 
 	return domexec.Result{
@@ -512,9 +533,12 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 		}
 	}
 
-	// Total timeout includes warmup phase + max route timeout to ensure in-flight requests complete
+	// Context deadline is extended beyond the nominal test window to give in-flight requests
+	// time to complete. Metrics are only recorded while time.Now() is before testEndTime.
+	// Requests that started just before the end but complete after it are silently discarded.
 	totalDurationSec := durationSec + warmupDurationSec
-	maxRouteTimeoutSec := calculateMaxRouteTimeoutSec(plan)
+	maxRouteTimeoutSec := infraexec.CalculateMaxRouteTimeoutSec(plan)
+	testEndTime := time.Now().Add(time.Duration(totalDurationSec) * time.Second)
 	contextTimeoutSec := totalDurationSec + maxRouteTimeoutSec
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(contextTimeoutSec)*time.Second)
 	defer cancel()
@@ -753,13 +777,15 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 						targetURL = plan.TargetURL
 					}
 					for _, preRoute := range scenario.Routes {
-						preMS, preOK, preURL, preHeaders, preCode := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, preRoute, vars)
+						preMS, preOK, preURL, preHeaders, preReqBody, preRespBody, preRespHeaders, preCode := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, preRoute, vars)
 						if !preOK {
 							preSuccess = false
 						}
-						metricsLock.Lock()
-						accumulator.recordWithRole(preRoute, preMS, preOK, preCode, 0, int(activeUsers.Load()), "pre", "", preURL, preHeaders)
-						metricsLock.Unlock()
+						if time.Now().Before(testEndTime) {
+							metricsLock.Lock()
+							accumulator.recordWithRole(preRoute, preMS, preOK, preCode, 0, int(activeUsers.Load()), "pre", preReqBody, preURL, preHeaders, preRespBody, preRespHeaders)
+							metricsLock.Unlock()
+						}
 					}
 				}
 
@@ -789,6 +815,11 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 				}
 				iterationCount++
 
+				// Discard this iteration's results if it completed after the nominal test window.
+				// The context deadline is extended so requests complete without status 0 errors,
+				// but only iterations that finish within testEndTime contribute to metrics.
+				withinWindow := time.Now().Before(testEndTime)
+
 				// Run post scenario routes: apply injections, track failures
 				postSuccess := true
 				for _, scenario := range postScenarios {
@@ -797,31 +828,35 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 						targetURL = plan.TargetURL
 					}
 					for _, postRoute := range scenario.Routes {
-						postMS, postOK, postURL, postHeaders, postCode := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, postRoute, vars)
+						postMS, postOK, postURL, postHeaders, postReqBody, postRespBody, postRespHeaders, postCode := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, postRoute, vars)
 						if !postOK {
 							postSuccess = false
 						}
-						metricsLock.Lock()
-						accumulator.recordWithRole(postRoute, postMS, postOK, postCode, 0, int(activeUsers.Load()), "post", "", postURL, postHeaders)
-						metricsLock.Unlock()
+						if withinWindow {
+							metricsLock.Lock()
+							accumulator.recordWithRole(postRoute, postMS, postOK, postCode, 0, int(activeUsers.Load()), "post", postReqBody, postURL, postHeaders, postRespBody, postRespHeaders)
+							metricsLock.Unlock()
+						}
 					}
 				}
 
-				// Mark request as failed if any pre/post route failed, or if main route failed
-				finalSuccess := res.success && preSuccess && postSuccess
-
-				// Record metrics for all phases (warmup and main test)
-				accumulator.record(
-					route,
-					res.responseTimeMS,
-					finalSuccess,
-					res.statusCode,
-					res.contentLength,
-					int(activeUsers.Load()),
-					res.bodyStr,
-					res.actualURL,
-					res.actualHeaders,
-				)
+				if withinWindow {
+					// Mark request as failed if any pre/post route failed, or if main route failed
+					finalSuccess := res.success && preSuccess && postSuccess
+					accumulator.record(
+						route,
+						res.responseTimeMS,
+						finalSuccess,
+						res.statusCode,
+						res.contentLength,
+						int(activeUsers.Load()),
+						res.bodyStr,
+						res.actualURL,
+						res.actualHeaders,
+						res.responseBody,
+						res.responseHeaders,
+					)
+				}
 			}
 		}(workerIndex)
 	}
@@ -834,7 +869,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 // It applies injections from vars, then runs extractors against the response, mutating vars.
 // Returns true if the route succeeded, false otherwise.
 func executeSetupRoute(ctx context.Context, defaultClient, httpOneClient *http.Client, targetURL string, route domexec.RouteDefinition, vars map[string]string) bool {
-	_, success, _, _, _ := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, route, vars)
+	_, success, _, _, _, _, _, _ := executeSetupRouteWithMetrics(ctx, defaultClient, httpOneClient, targetURL, route, vars)
 	return success
 }
 
@@ -844,18 +879,31 @@ func executeSetupRouteWithMetrics(
 	targetURL string,
 	route domexec.RouteDefinition,
 	vars map[string]string,
-) (responseTimeMS float64, success bool, actualURL, actualHeaders string, statusCode int) {
+) (responseTimeMS float64, success bool, actualURL, actualHeaders, requestBody, responseBody, responseHeaders string, statusCode int) {
 	start := time.Now()
+	route = domexec.ResolveRouteTemplates(route, vars)
 	route = domexec.ApplyInjections(route, vars)
+	if len(route.BodyPayload) == 0 && route.BodyTemplate != "" {
+		var parsed map[string]any
+		if err := json.Unmarshal([]byte(route.BodyTemplate), &parsed); err == nil {
+			route.BodyPayload = parsed
+		}
+	}
 
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {
-		return 0, false, "", "", 0
+		return time.Since(start).Seconds() * 1000, false, "", "", "", "", "", 400
 	}
 
 	bodyBytes, err := buildRequestBody(route)
 	if err != nil {
-		return 0, false, "", "", 0
+		return time.Since(start).Seconds() * 1000, false, requestURL, "", "", "", "", 400
+	}
+	bodyStr := ""
+	if len(route.BodyPayload) > 0 {
+		if b, err := json.Marshal(route.BodyPayload); err == nil {
+			bodyStr = string(b)
+		}
 	}
 
 	// Decouple from parent deadline to prevent context deadline collision.
@@ -866,7 +914,7 @@ func executeSetupRouteWithMetrics(
 
 	req, err := http.NewRequestWithContext(reqCtx, route.Method, requestURL, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return 0, false, "", "", 0
+		return time.Since(start).Seconds() * 1000, false, requestURL, "", bodyStr, "", "", 400
 	}
 
 	for key, value := range route.Headers {
@@ -885,23 +933,36 @@ func executeSetupRouteWithMetrics(
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, false, requestURL, hdrs, 0
+		return time.Since(start).Seconds() * 1000, false, requestURL, hdrs, bodyStr, "", "", networkStatusCode(err)
 	}
 	defer resp.Body.Close()
 
 	ok := resp.StatusCode == route.SLA.ExpectedStatusCode
 	code := resp.StatusCode
+	respHdrs := marshalRequestHeaders(resp.Header)
 
+	const maxRespBody = 4096
+	respBody := ""
 	if len(route.Extractors) > 0 {
 		body, _ := io.ReadAll(resp.Body)
 		extractVars(route, resp.StatusCode, resp.Header, body, vars)
+		if !ok {
+			if len(body) > maxRespBody {
+				body = body[:maxRespBody]
+			}
+			respBody = string(body)
+		}
+	} else if !ok {
+		lr := &io.LimitedReader{R: resp.Body, N: maxRespBody}
+		body, _ := io.ReadAll(lr)
+		respBody = string(body)
+		io.Copy(io.Discard, resp.Body) //nolint:errcheck
 	} else {
-		// Drain body to enable TCP connection reuse (keep-alive).
-		io.Copy(io.Discard, resp.Body)
+		io.Copy(io.Discard, resp.Body) //nolint:errcheck
 	}
 
 	elapsed := time.Since(start).Seconds() * 1000
-	return elapsed, ok, requestURL, hdrs, code
+	return elapsed, ok, requestURL, hdrs, bodyStr, respBody, respHdrs, code
 }
 
 // extractVars runs all route extractors against the response, writing non-empty results into vars.
@@ -926,21 +987,29 @@ func executeRouteRequest(
 	vars map[string]string,
 	iterationCount int,
 ) routeRequestResult {
+	route = domexec.ResolveRouteTemplates(route, vars)
 	route = domexec.ApplyInjections(route, vars)
 	route = applyBodyParams(route, iterationCount)
 
+	startedAt := time.Now()
+
 	requestURL, err := buildRouteURL(targetURL, route)
 	if err != nil {
-		return routeRequestResult{recorded: true}
+		return routeRequestResult{recorded: true, responseTimeMS: elapsedMilliseconds(startedAt), statusCode: 400}
 	}
 
 	bodyBytes, err := buildRequestBody(route)
 	if err != nil {
-		return routeRequestResult{recorded: true}
+		return routeRequestResult{recorded: true, responseTimeMS: elapsedMilliseconds(startedAt), statusCode: 400, actualURL: requestURL}
 	}
 
 	// Capture the rendered body string for error logging
-	bodyStr := marshalOrEmpty(route.BodyPayload)
+	bodyStr := ""
+	if len(route.BodyPayload) > 0 {
+		if b, err := json.Marshal(route.BodyPayload); err == nil {
+			bodyStr = string(b)
+		}
+	}
 
 	// Decouple from parent deadline to prevent context deadline collision.
 	// Use adaptive timeout based on route-specific timeout or remaining test duration.
@@ -968,13 +1037,21 @@ func executeRouteRequest(
 	// Capture actual request data after all headers are set (post-injection + auto-added).
 	actualHeaders := marshalRequestHeaders(req.Header)
 
-	startedAt := time.Now()
+	startedAt = time.Now()
 	response, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return routeRequestResult{}
 		}
-		return routeRequestResult{recorded: true, responseTimeMS: elapsedMilliseconds(startedAt), bodyStr: bodyStr, actualURL: requestURL, actualHeaders: actualHeaders}
+		return routeRequestResult{
+			recorded:       true,
+			responseTimeMS: elapsedMilliseconds(startedAt),
+			success:        false,
+			statusCode:     networkStatusCode(err),
+			bodyStr:        bodyStr,
+			actualURL:      requestURL,
+			actualHeaders:  actualHeaders,
+		}
 	}
 	defer response.Body.Close()
 
@@ -991,35 +1068,64 @@ func executeRouteRequest(
 		responseTimeMS := elapsedMilliseconds(startedAt)
 		statusOK := response.StatusCode == route.SLA.ExpectedStatusCode
 		validatorOK := infraexec.ValidateResponse(route, body)
+		success := statusOK && validatorOK
+		capturedRespBody := ""
+		capturedRespHeaders := ""
+		if !success {
+			capturedRespBody = string(body)
+			capturedRespHeaders = marshalRequestHeaders(response.Header)
+		}
 		return routeRequestResult{
-			recorded:       true,
-			responseTimeMS: responseTimeMS,
-			success:        statusOK && validatorOK,
-			statusCode:     response.StatusCode,
-			contentLength:  contentLength,
-			bodyStr:        bodyStr,
-			actualURL:      requestURL,
-			actualHeaders:  actualHeaders,
+			recorded:        true,
+			responseTimeMS:  responseTimeMS,
+			success:         success,
+			statusCode:      response.StatusCode,
+			contentLength:   contentLength,
+			bodyStr:         bodyStr,
+			responseBody:    capturedRespBody,
+			responseHeaders: capturedRespHeaders,
+			actualURL:       requestURL,
+			actualHeaders:   actualHeaders,
 		}
 	}
 
-	// Always drain body so the transport can reuse the TCP connection (keep-alive).
-	// Without this, every request opens a new connection, exhausting ephemeral ports at high RPS.
-	n, _ := io.Copy(io.Discard, response.Body)
-	if contentLength < 0 {
-		contentLength = int(n)
+	statusOK := response.StatusCode == route.SLA.ExpectedStatusCode
+	responseTimeMS := elapsedMilliseconds(startedAt)
+
+	// For failed requests, capture the response body (capped at 4KB) to surface the
+	// server's error message in the Failed Requests Log.
+	var capturedResponseBody string
+	var capturedResponseHeaders string
+	if !statusOK {
+		const maxResponseBodyBytes = 4096
+		limitedReader := io.LimitedReader{R: response.Body, N: maxResponseBodyBytes}
+		bodyBytes, _ := io.ReadAll(&limitedReader)
+		if contentLength < 0 {
+			contentLength = len(bodyBytes)
+		}
+		capturedResponseBody = string(bodyBytes)
+		capturedResponseHeaders = marshalRequestHeaders(response.Header)
+		// Drain any remaining body so the connection can be reused.
+		io.Copy(io.Discard, response.Body) //nolint:errcheck
+	} else {
+		// Always drain body so the transport can reuse the TCP connection (keep-alive).
+		n, _ := io.Copy(io.Discard, response.Body)
+		if contentLength < 0 {
+			contentLength = int(n)
+		}
 	}
 
-	responseTimeMS := elapsedMilliseconds(startedAt)
 	return routeRequestResult{
-		recorded:       true,
-		responseTimeMS: responseTimeMS,
-		success:        response.StatusCode == route.SLA.ExpectedStatusCode,
-		statusCode:     response.StatusCode,
-		contentLength:  contentLength,
-		bodyStr:        bodyStr,
-		actualURL:      requestURL,
-		actualHeaders:  actualHeaders,
+		recorded:        true,
+		responseTimeMS:  responseTimeMS,
+		success:         statusOK,
+		statusCode:      response.StatusCode,
+		contentLength:   contentLength,
+		bodyStr:         bodyStr,
+		responseBody:    capturedResponseBody,
+		responseHeaders: capturedResponseHeaders,
+		actualURL:       requestURL,
+		actualHeaders:   actualHeaders,
 	}
 }
 
@@ -1271,32 +1377,4 @@ func routeKeyWithRole(route domexec.RouteDefinition, role string) string {
 		return routeKey(route)
 	}
 	return fmt.Sprintf("%s %s [%s]", route.Method, route.Path, role)
-}
-
-// calculateMaxRouteTimeoutSec finds the maximum timeout across all routes (including scenarios)
-// and returns it in seconds. Returns at least 1 to ensure adequate buffer for in-flight requests.
-func calculateMaxRouteTimeoutSec(plan domexec.Plan) int {
-	maxTimeoutMS := 0
-
-	// Check main routes
-	for _, route := range plan.Routes {
-		if route.TimeoutMS > maxTimeoutMS {
-			maxTimeoutMS = route.TimeoutMS
-		}
-	}
-
-	// Check scenario routes (pre/post)
-	for _, scenario := range plan.Scenarios {
-		for _, route := range scenario.Routes {
-			if route.TimeoutMS > maxTimeoutMS {
-				maxTimeoutMS = route.TimeoutMS
-			}
-		}
-	}
-
-	// Convert to seconds, rounding up
-	if maxTimeoutMS == 0 {
-		return 10 // Default 10s if no explicit timeout set (covers default request timeout)
-	}
-	return (maxTimeoutMS + 999) / 1000 // Round up
 }

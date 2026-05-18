@@ -15,7 +15,7 @@ def _delta_cell(value_text, delta_val, color_key) -> rx.Component:
         rx.cond(
             delta_val,
             rx.box(
-                rx.text(f"Δ {delta_val}", size="1", color="black"),
+                rx.text(f"Δ {delta_val:.2f}", size="1", color="black"),
                 padding="0.25rem 0.5rem",
                 border_radius="0.25rem",
                 bg=rx.match(
@@ -104,21 +104,21 @@ def _table_row(row) -> rx.Component:
         rx.table.cell(rx.text(row["total_requests"], size="2")),
         rx.table.cell(
             _delta_cell(
-                f"{row['avg_time']}ms",
+                f"{row['avg_time']:.2f}ms",
                 row["delta_avg_time"],
                 row["color_avg_time"],
             )
         ),
         rx.table.cell(
             _delta_cell(
-                f"{row['p95']}ms",
+                f"{row['p95']:.2f}ms",
                 row["delta_p95"],
                 row["color_p95"],
             )
         ),
         rx.table.cell(
             _delta_cell(
-                f"{row['p99']}ms",
+                f"{row['p99']:.2f}ms",
                 row["delta_p99"],
                 row["color_p99"],
             )

@@ -223,7 +223,9 @@ class WebSocketProtocol(ProtocolPlugin):
                 rx.hstack(
                     rx.checkbox(
                         checked=route.rotate_on_reconnect,
-                        on_change=lambda value: LoadTestState.update_active_ws_route_bool(index, "rotate_on_reconnect", value),  # type: ignore[reportCallIssue]
+                        on_change=lambda value: LoadTestState.update_active_ws_route_bool(
+                            index, "rotate_on_reconnect", value
+                        ),  # type: ignore[reportCallIssue]
                     ),
                     rx.vstack(
                         rx.text("Rotate token on reconnect", size="3", weight="bold"),

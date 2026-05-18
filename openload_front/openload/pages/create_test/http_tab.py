@@ -161,6 +161,133 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
             spacing="2",
         )
 
+    def _extractor_help() -> rx.Component:
+        return rx.hover_card.root(
+            rx.hover_card.trigger(
+                rx.badge(
+                    "?",
+                    variant="soft",
+                    color_scheme="gray",
+                    radius="full",
+                    cursor="default",
+                    font_weight="600",
+                ),
+            ),
+            rx.hover_card.content(
+                rx.vstack(
+                    rx.text("Extract from Response", size="2", weight="bold"),
+                    rx.divider(),
+                    rx.text(
+                        "Capture a value from this response and store it as a variable for later routes.",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    rx.vstack(
+                        rx.text("Source", size="2", weight="bold"),
+                        rx.text("body — JSONPath or regex on the JSON response body", size="2"),
+                        rx.text("header — regex on a specific response header value", size="2"),
+                        rx.text("status — stores the HTTP status code as a string", size="2"),
+                        spacing="1",
+                    ),
+                    rx.vstack(
+                        rx.text("Rule examples", size="2", weight="bold"),
+                        rx.code("$.id", size="2"),
+                        rx.text("JSONPath: extracts top-level field id", size="2", color=rx.color("gray", 11)),
+                        rx.code("$.data.token", size="2"),
+                        rx.text("JSONPath: nested field", size="2", color=rx.color("gray", 11)),
+                        rx.code("token=([^&]+)", size="2"),
+                        rx.text("Regex: capture group 1 from header or body", size="2", color=rx.color("gray", 11)),
+                        spacing="1",
+                    ),
+                    rx.vstack(
+                        rx.text("Variable name", size="2", weight="bold"),
+                        rx.text("Use letters, digits, underscores — no spaces.", size="2"),
+                        rx.code("pet_id", size="2"),
+                        rx.text("Good — descriptive and unique per run", size="2", color=rx.color("gray", 11)),
+                        rx.code("id", size="2"),
+                        rx.text("Risky — easy to collide across routes", size="2", color=rx.color("gray", 11)),
+                        spacing="1",
+                    ),
+                    rx.vstack(
+                        rx.text("Avoid", size="2", weight="bold", color=rx.color("red", 10)),
+                        rx.text(
+                            "Two extractors with the same var name on the same route — last one wins and the first is lost.",
+                            size="2",
+                        ),
+                        rx.text("Spaces in var names — they will silently fail injection.", size="2"),
+                        spacing="1",
+                    ),
+                    spacing="3",
+                    max_width="360px",
+                ),
+            ),
+        )
+
+    def _injection_help() -> rx.Component:
+        return rx.hover_card.root(
+            rx.hover_card.trigger(
+                rx.badge(
+                    "?",
+                    variant="soft",
+                    color_scheme="gray",
+                    radius="full",
+                    cursor="default",
+                    font_weight="600",
+                ),
+            ),
+            rx.hover_card.content(
+                rx.vstack(
+                    rx.text("Inject Variables", size="2", weight="bold"),
+                    rx.divider(),
+                    rx.text(
+                        "Insert a variable (extracted by an earlier route or pre-scenario) into this request.",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    rx.vstack(
+                        rx.text("Into — where to place the value", size="2", weight="bold"),
+                        rx.text("path — replaces a {placeholder} in the route URL", size="2"),
+                        rx.text("query — appends ?key=value to the URL", size="2"),
+                        rx.text("header — sets a request header", size="2"),
+                        rx.text("body — sets a JSON field in the request body", size="2"),
+                        spacing="1",
+                    ),
+                    rx.vstack(
+                        rx.text("Key field", size="2", weight="bold"),
+                        rx.text("path injection:", size="2", weight="medium"),
+                        rx.code("id", size="2"),
+                        rx.text(
+                            "matches {id} in the route path — write without braces",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        rx.text("query / header / body injection:", size="2", weight="medium"),
+                        rx.code("Authorization", size="2"),
+                        rx.text("the exact key or field name to set", size="2", color=rx.color("gray", 11)),
+                        spacing="1",
+                    ),
+                    rx.vstack(
+                        rx.text("Variable name", size="2", weight="bold"),
+                        rx.text("Must match exactly what an earlier extractor stored.", size="2"),
+                        spacing="1",
+                    ),
+                    rx.vstack(
+                        rx.text("Avoid", size="2", weight="bold", color=rx.color("red", 10)),
+                        rx.text(
+                            "Injecting before the extractor runs — routes execute pre → main → post in order.", size="2"
+                        ),
+                        rx.text(
+                            "Writing {id} in the Key field for path injections — the braces are added automatically.",
+                            size="2",
+                        ),
+                        spacing="1",
+                    ),
+                    spacing="3",
+                    max_width="360px",
+                ),
+            ),
+        )
+
     return rx.vstack(
         rx.divider(),
         # ── Extractors ────────────────────────────────────────────────────────
@@ -169,6 +296,7 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 rx.hstack(
                     rx.icon("arrow-down-from-line", size=14, color=rx.color("orange", 10)),
                     rx.text("Extract from Response", size="3", weight="bold"),
+                    _extractor_help(),
                     align="center",
                     spacing="1",
                 ),
@@ -221,6 +349,7 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 rx.hstack(
                     rx.icon("arrow-up-to-line", size=14, color=rx.color("blue", 10)),
                     rx.text("Inject Variables", size="3", weight="bold"),
+                    _injection_help(),
                     align="center",
                     spacing="1",
                 ),
@@ -782,7 +911,7 @@ def paste_payload_dialog() -> rx.Component:
                     font_size="12px",
                     min_height="260px",
                     width="100%",
-                    resize="vertical",
+                    resize="both",
                 ),
                 rx.cond(
                     LoadTestState.paste_payload_error != "",

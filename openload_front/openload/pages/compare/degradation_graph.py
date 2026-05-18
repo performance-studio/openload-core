@@ -78,7 +78,9 @@ def degradation_graph() -> rx.Component:
                         rx.recharts.y_axis(),
                         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
                         rx.recharts.legend(),
-                        rx.recharts.graphing_tooltip(),
+                        rx.recharts.graphing_tooltip(
+                            formatter=rx.Var.create("(v) => v != null ? v.toFixed(2) + ' ms' : '—'"),
+                        ),
                         rx.recharts.brush(data_key="date_label"),
                         data=CompareState.graph_data,
                         width="100%",
@@ -125,7 +127,9 @@ def degradation_graph() -> rx.Component:
                         rx.recharts.y_axis(),
                         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
                         rx.recharts.legend(),
-                        rx.recharts.graphing_tooltip(),
+                        rx.recharts.graphing_tooltip(
+                            formatter=rx.Var.create("(v) => v != null ? v.toFixed(2) + ' ms' : '—'"),
+                        ),
                         rx.recharts.brush(data_key="date_label"),
                         data=CompareState.graph_data,
                         width="100%",

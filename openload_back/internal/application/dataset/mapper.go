@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"math/rand"
 	"time"
 
 	domdataset "openload-backend/internal/domain/dataset"
@@ -98,25 +97,3 @@ func (uc *UseCase) entityToResponse(ds *domdataset.Dataset) (*DatasetResponse, e
 	}, nil
 }
 
-// generateUUID returns a random UUID-shaped identifier for use as synthetic test data.
-// math/rand is intentional — these values are not security tokens; use crypto/rand if
-// you need cryptographic randomness.
-func generateUUID() string {
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%08x%04x",
-		rand.Uint32(),
-		rand.Uint32()>>16,
-		rand.Uint32()>>16,
-		rand.Uint32()>>16,
-		rand.Uint32(),
-		rand.Uint32()>>16,
-	)
-}
-
-func randomAlphaString(n int) string {
-	const charset = "abcdefghijklmnopqrstuvwxyz0123456789"
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = charset[rand.Intn(len(charset))]
-	}
-	return string(b)
-}

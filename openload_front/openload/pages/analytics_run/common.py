@@ -368,7 +368,65 @@ def _error_detail_section(title: str, content: str) -> rx.Component:
             spacing="1",
             width="100%",
         ),
-        rx.box(),
+        rx.vstack(
+            rx.text(title, size="2", weight="bold"),
+            rx.text("no data found", size="2", color=rx.color("gray", 10)),
+            spacing="1",
+            width="100%",
+        ),
+    )
+
+
+def _response_headers_table(items: rx.Var[list[list[str]]]) -> rx.Component:
+    """Scrollable key-value table for response headers."""
+    return rx.cond(
+        items.length() > 0,
+        rx.vstack(
+            rx.text("Response Headers", size="2", weight="bold"),
+            rx.box(
+                rx.table.root(
+                    rx.table.header(
+                        rx.table.row(
+                            rx.table.column_header_cell("Header", width="40%"),
+                            rx.table.column_header_cell("Value"),
+                        )
+                    ),
+                    rx.table.body(
+                        rx.foreach(
+                            items,
+                            lambda pair: rx.table.row(
+                                rx.table.cell(
+                                    rx.text(pair[0], size="1", weight="medium", font_family="monospace"),
+                                    vertical_align="top",
+                                    padding="4px 8px",
+                                ),
+                                rx.table.cell(
+                                    rx.text(pair[1], size="1", font_family="monospace", word_break="break-all"),
+                                    padding="4px 8px",
+                                ),
+                            ),
+                        )
+                    ),
+                    width="100%",
+                    size="1",
+                    variant="surface",
+                ),
+                max_height="200px",
+                overflow_y="auto",
+                width="100%",
+                border="1px solid",
+                border_color=rx.color("gray", 4),
+                border_radius="4px",
+            ),
+            spacing="1",
+            width="100%",
+        ),
+        rx.vstack(
+            rx.text("Response Headers", size="2", weight="bold"),
+            rx.text("no data found", size="2", color=rx.color("gray", 10)),
+            spacing="1",
+            width="100%",
+        ),
     )
 
 
@@ -394,7 +452,7 @@ def _error_item(evt: dict[str, Any]) -> rx.Component:
                     title=evt["route_path"],
                 ),
                 rx.badge(evt["status_code"], width="60px", color_scheme="red"),
-                rx.text(evt["response_time_ms"], size="2", width="80px"),
+                rx.text(f"{evt['response_time_ms']:.2f}ms", size="2", width="80px"),
                 spacing="2",
                 width="100%",
                 align="center",
@@ -408,6 +466,8 @@ def _error_item(evt: dict[str, Any]) -> rx.Component:
             _error_detail_section("Request Headers", evt["request_headers"]),
             _error_detail_section("Query Params", evt["query_params"]),
             _error_detail_section("Request Body", evt["request_body"]),
+            _error_detail_section("Response Body", evt["response_body"]),
+            _response_headers_table(evt["response_headers_items"].to(list[list[str]])),
             spacing="2",
             width="100%",
             padding="0.5rem",
@@ -639,6 +699,7 @@ def run_analytics_loaded_view() -> rx.Component:
                     rx.match(
                         RunAnalyticsState.run_data.status,
                         ("completed", rx.badge("Completed", color_scheme="green")),
+                        ("completed_with_errors", rx.badge("Completed w/ Errors", color_scheme="yellow")),
                         ("running", rx.badge("Running", color_scheme="blue")),
                         ("stopped", rx.badge("Stopped", color_scheme="orange")),
                         ("failed", rx.badge("Failed", color_scheme="red")),
@@ -790,7 +851,7 @@ def run_analytics_loaded_view() -> rx.Component:
                         width="100%",
                         height="400px",
                         overflow_y="auto",
-                        overflow_x="hidden",
+                        overflow_x="auto",
                         border=f"1px solid {rx.color('gray', 4)}",
                         border_radius="0.75rem",
                         padding="0.75rem",

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"openload-backend/pkg/randutil"
 )
 
 // getCompiledRegex returns a cached *regexp.Regexp for the given pattern.
@@ -35,7 +37,7 @@ func (uc *UseCase) resolveTemplates(s string, vars map[string]string) string {
 		parts := strings.Split(inner, ":")
 		switch parts[0] {
 		case "uuid":
-			return generateUUID()
+			return randutil.GenerateUUID()
 		case "timestamp":
 			return strconv.FormatInt(time.Now().Unix(), 10)
 		case "iso_date":
@@ -58,9 +60,9 @@ func (uc *UseCase) resolveTemplates(s string, vars map[string]string) string {
 					n = 8
 				}
 			}
-			return randomAlphaString(n)
+			return randutil.RandomAlphaString(n)
 		case "random_email":
-			return randomAlphaString(8) + "@example.com"
+			return randutil.RandomAlphaString(8) + "@example.com"
 		default:
 			if v, ok := vars[parts[0]]; ok {
 				return v

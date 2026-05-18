@@ -26,6 +26,7 @@ import (
 	reflpb "google.golang.org/grpc/reflection/grpc_reflection_v1alpha"
 	"google.golang.org/grpc/status"
 
+	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
@@ -93,25 +94,33 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 	return r.executeGRPCRun(ctx, plan)
 }
 
+// Reservoir sizes match the HTTP runner to keep percentile accuracy consistent.
+const grpcRouteReservoirSize = 10_000
+const grpcHistoryReservoirSize = 500
+
 // ── Accumulator ──────────────────────────────────────────────────────────────
 
 type routeAccumulator struct {
-	Method           string
-	Path             string
-	ScenarioRole     string
-	Requests         int
-	Failures         int
-	ResponseTimesMS  []float64
-	ContentSizeTotal int64
-	SLA              domexec.RouteSLA
+	Method              string
+	Path                string
+	ScenarioRole        string
+	Requests            int
+	Failures            int
+	ResponseTimesMS     []float64
+	PassResponseTimesMS []float64
+	FailResponseTimesMS []float64
+	ContentSizeTotal    int64
+	SLA                 domexec.RouteSLA
 }
 
 type historyAccumulator struct {
-	Timestamp     int
-	UserCount     int
-	Requests      int
-	Failures      int
-	ResponseTimes []float64
+	Timestamp         int
+	UserCount         int
+	Requests          int
+	Failures          int
+	ResponseTimes     []float64
+	PassResponseTimes []float64
+	FailResponseTimes []float64
 }
 
 type runAccumulator struct {
@@ -141,7 +150,7 @@ func newRunAccumulator(routes []domexec.RouteDefinition, workers, rampUpSec, dur
 	return result
 }
 
-func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode, contentLength, activeUsers int) {
+func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode, contentLength, activeUsers int, responseBody string) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	ts := math.Floor(elapsed) + 1
 	if ts < 1 {
@@ -157,10 +166,16 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 
 	routeMetrics := a.routes[key]
 	routeMetrics.Requests++
-	routeMetrics.ResponseTimesMS = append(routeMetrics.ResponseTimesMS, responseTimeMS)
+	n := routeMetrics.Requests
+	routeMetrics.ResponseTimesMS = infraexec.ReservoirSample(routeMetrics.ResponseTimesMS, responseTimeMS, n, grpcRouteReservoirSize)
 	routeMetrics.ContentSizeTotal += int64(contentLength)
 	if !success {
 		routeMetrics.Failures++
+		routeMetrics.FailResponseTimesMS = infraexec.ReservoirSample(routeMetrics.FailResponseTimesMS, responseTimeMS, routeMetrics.Failures, grpcRouteReservoirSize)
+		reqBody := ""
+		if b, err := json.Marshal(route.BodyPayload); err == nil {
+			reqBody = string(b)
+		}
 		a.errors = append(a.errors, domexec.ErrorEvent{
 			Timestamp:      float64(int(ts)),
 			Method:         route.Method,
@@ -169,8 +184,12 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 			ResponseTimeMS: responseTimeMS,
 			RequestHeaders: "",
 			QueryParams:    "",
-			RequestBody:    "",
+			RequestBody:    reqBody,
+			ResponseBody:   responseBody,
 		})
+	} else {
+		passN := n - routeMetrics.Failures
+		routeMetrics.PassResponseTimesMS = infraexec.ReservoirSample(routeMetrics.PassResponseTimesMS, responseTimeMS, passN, grpcRouteReservoirSize)
 	}
 
 	tsInt := int(ts)
@@ -180,9 +199,13 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 		a.history[tsInt] = bucket
 	}
 	bucket.Requests++
-	bucket.ResponseTimes = append(bucket.ResponseTimes, responseTimeMS)
+	bucket.ResponseTimes = infraexec.ReservoirSample(bucket.ResponseTimes, responseTimeMS, bucket.Requests, grpcHistoryReservoirSize)
 	if !success {
 		bucket.Failures++
+		bucket.FailResponseTimes = infraexec.ReservoirSample(bucket.FailResponseTimes, responseTimeMS, bucket.Failures, grpcHistoryReservoirSize)
+	} else {
+		bucketPassN := bucket.Requests - bucket.Failures
+		bucket.PassResponseTimes = infraexec.ReservoirSample(bucket.PassResponseTimes, responseTimeMS, bucketPassN, grpcHistoryReservoirSize)
 	}
 	if activeUsers > bucket.UserCount {
 		bucket.UserCount = activeUsers
@@ -207,11 +230,15 @@ func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
 	historyBuckets := make(map[int]*infraexec.HistoryBucketInput, len(a.history))
 	for ts, b := range a.history {
 		times := append([]float64(nil), b.ResponseTimes...)
+		passTimes := append([]float64(nil), b.PassResponseTimes...)
+		failTimes := append([]float64(nil), b.FailResponseTimes...)
 		historyBuckets[ts] = &infraexec.HistoryBucketInput{
-			UserCount:       b.UserCount,
-			Requests:        b.Requests,
-			Failures:        b.Failures,
-			ResponseTimesMS: times,
+			UserCount:           b.UserCount,
+			Requests:            b.Requests,
+			Failures:            b.Failures,
+			ResponseTimesMS:     times,
+			PassResponseTimesMS: passTimes,
+			FailResponseTimesMS: failTimes,
 		}
 	}
 	a.mu.Unlock()
@@ -239,14 +266,16 @@ func (a *runAccumulator) finalize() domexec.Result {
 
 		p99 := infraexec.Percentile(metrics.ResponseTimesMS, 99)
 		routes = append(routes, domexec.RouteResult{
-			Method:           metrics.Method,
-			Path:             metrics.Path,
-			ScenarioRole:     metrics.ScenarioRole,
-			Requests:         metrics.Requests,
-			Failures:         metrics.Failures,
-			ResponseTimesMS:  metrics.ResponseTimesMS,
-			ContentSizeBytes: metrics.ContentSizeTotal,
-			SLA:              metrics.SLA,
+			Method:              metrics.Method,
+			Path:                metrics.Path,
+			ScenarioRole:        metrics.ScenarioRole,
+			Requests:            metrics.Requests,
+			Failures:            metrics.Failures,
+			ResponseTimesMS:     metrics.ResponseTimesMS,
+			PassResponseTimesMS: metrics.PassResponseTimesMS,
+			FailResponseTimesMS: metrics.FailResponseTimesMS,
+			ContentSizeBytes:    metrics.ContentSizeTotal,
+			SLA:                 metrics.SLA,
 		})
 
 		ok := metrics.Requests > 0 && metrics.Failures == 0 && p99 <= float64(metrics.SLA.P99LatencyMS)
@@ -268,17 +297,19 @@ func (a *runAccumulator) finalize() domexec.Result {
 	for _, ts := range historyKeys {
 		b := a.history[ts]
 		history = append(history, domexec.HistoryPoint{
-			Timestamp:       ts,
-			UserCount:       b.UserCount,
-			Requests:        b.Requests,
-			Failures:        b.Failures,
-			ResponseTimesMS: b.ResponseTimes,
+			Timestamp:           ts,
+			UserCount:           b.UserCount,
+			Requests:            b.Requests,
+			Failures:            b.Failures,
+			ResponseTimesMS:     b.ResponseTimes,
+			PassResponseTimesMS: b.PassResponseTimes,
+			FailResponseTimesMS: b.FailResponseTimes,
 		})
 	}
 
-	statusStr := "completed"
+	statusStr := domanalytics.RunStatusCompleted
 	if failed {
-		statusStr = "failed"
+		statusStr = domanalytics.RunStatusFailed
 	}
 	return domexec.Result{
 		Status:      statusStr,
@@ -378,7 +409,11 @@ func (r *Runner) executeGRPCRun(ctx context.Context, plan domexec.Plan) (domexec
 	r.progressRegistry.Register(plan.RunID, accumulator)
 	defer r.progressRegistry.Deregister(plan.RunID)
 
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(durationSec+rampUpSec)*time.Second)
+	// Extend context beyond nominal end so in-flight calls can complete. Only record
+	// results that finish before testEndTime to keep metrics within the test window.
+	testEndTime := time.Now().Add(time.Duration(durationSec+rampUpSec) * time.Second)
+	maxRouteTimeoutSec := infraexec.CalculateMaxRouteTimeoutSec(plan)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(durationSec+rampUpSec+maxRouteTimeoutSec)*time.Second)
 	defer cancel()
 
 	target := plan.TargetURL
@@ -462,6 +497,7 @@ func (r *Runner) executeGRPCRun(ctx context.Context, plan domexec.Plan) (domexec
 				}
 
 				route := chooser.Next()
+				route = domexec.ResolveRouteTemplates(route, vars)
 				route = domexec.ApplyInjections(route, vars)
 
 				var responseTimeMS float64
@@ -476,7 +512,13 @@ func (r *Runner) executeGRPCRun(ctx context.Context, plan domexec.Plan) (domexec
 					responseTimeMS, success, statusCode, contentLength, respBody = executeGRPCCallJSON(ctx, conn, route)
 				}
 
-				accumulator.record(route, responseTimeMS, success, statusCode, contentLength, int(activeUsers.Load()))
+				responseBody := ""
+				if !success {
+					responseBody = grpcErrorBody(respBody)
+				}
+				if time.Now().Before(testEndTime) {
+					accumulator.record(route, responseTimeMS, success, statusCode, contentLength, int(activeUsers.Load()), responseBody)
+				}
 
 				if success && len(route.Extractors) > 0 && len(respBody) > 0 {
 					for _, ext := range route.Extractors {
@@ -629,6 +671,15 @@ func grpcStatusToHTTP(err error) int {
 	default:
 		return 500
 	}
+}
+
+// grpcErrorBody returns the gRPC response body for error logging.
+// For failed calls, respBody may be nil; returns empty string when there is no body.
+func grpcErrorBody(respBody []byte) string {
+	if len(respBody) > 0 {
+		return string(respBody)
+	}
+	return ""
 }
 
 func routeKey(route domexec.RouteDefinition) string {

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 )
@@ -62,8 +63,8 @@ func TestExecuteHTTPRun(t *testing.T) {
 		t.Fatal("expected requests to be recorded")
 	}
 
-	if result.Status != "completed" {
-		t.Fatalf("status = %q, want %q", result.Status, "completed")
+	if result.Status != domanalytics.RunStatusCompleted {
+		t.Fatalf("status = %q, want %q", result.Status, domanalytics.RunStatusCompleted)
 	}
 
 	if len(result.History) == 0 {

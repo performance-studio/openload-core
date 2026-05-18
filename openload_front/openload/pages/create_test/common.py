@@ -6,6 +6,115 @@ from ...shared.models.load_test_config import BODY_CONTENT_TYPE_OPTIONS
 from ...states import LoadTestState
 
 
+def template_vars_help() -> rx.Component:
+    """Hover card explaining {{template}} variable syntax available in request fields."""
+    return rx.hover_card.root(
+        rx.hover_card.trigger(
+            rx.badge(
+                "{{}} ?",
+                variant="soft",
+                color_scheme="gray",
+                cursor="default",
+                font_weight="600",
+                font_size="11px",
+            ),
+        ),
+        rx.hover_card.content(
+            rx.vstack(
+                rx.text("Template Variables", size="2", weight="bold"),
+                rx.divider(),
+                rx.text(
+                    "Use {{...}} anywhere in paths, headers, query params, or body. Each request gets a fresh value.",
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                rx.vstack(
+                    rx.text("Generators", size="2", weight="bold"),
+                    rx.hstack(
+                        rx.code("{{uuid}}", size="1"),
+                        rx.text("random UUID", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.hstack(
+                        rx.code("{{random_int:1:100}}", size="1"),
+                        rx.text("random integer in range", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.hstack(
+                        rx.code("{{random_string:8}}", size="1"),
+                        rx.text("random alphanumeric string of length n", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.hstack(
+                        rx.code("{{random_email}}", size="1"),
+                        rx.text("random email address", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.hstack(
+                        rx.code("{{timestamp}}", size="1"),
+                        rx.text("current Unix timestamp", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.hstack(
+                        rx.code("{{iso_date}}", size="1"),
+                        rx.text("current date as YYYY-MM-DD", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    spacing="1",
+                ),
+                rx.vstack(
+                    rx.text("Time templates", size="2", weight="bold"),
+                    rx.hstack(
+                        rx.code("{{time:now:unix}}", size="1"),
+                        rx.text("current Unix timestamp", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.hstack(
+                        rx.code("{{time:now:human}}", size="1"),
+                        rx.text("current UTC time in RFC3339", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.hstack(
+                        rx.code("{{time:12-12-2026:unix}}", size="1"),
+                        rx.text("specific date as Unix timestamp", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.hstack(
+                        rx.code("{{time:12-12-2026:human}}", size="1"),
+                        rx.text("specific date in RFC3339", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.hstack(
+                        rx.code("{{time:2026-01-01:2026-12-31:unix}}", size="1"),
+                        rx.text("random Unix timestamp in date range", size="2", color=rx.color("gray", 11)),
+                        spacing="2",
+                        align="center",
+                    ),
+                    spacing="1",
+                ),
+                rx.vstack(
+                    rx.text("Avoid", size="2", weight="bold", color=rx.color("red", 10)),
+                    rx.text("Nesting templates — {{uuid:{{random_int:1:5}}}} is not supported.", size="2"),
+                    rx.text("Spaces inside braces — {{random string}} won't match; use random_string.", size="2"),
+                    spacing="1",
+                ),
+                spacing="3",
+                max_width="420px",
+            ),
+        ),
+    )
+
+
 def top_field(
     label: Any,
     helper: Any,
@@ -120,7 +229,12 @@ def key_value_editor(
     return rx.vstack(
         rx.hstack(
             rx.vstack(
-                rx.text(title, size="3", weight="bold"),
+                rx.hstack(
+                    rx.text(title, size="3", weight="bold"),
+                    template_vars_help(),
+                    align="center",
+                    spacing="2",
+                ),
                 rx.text(helper, size="2", color=rx.color("gray", 11)),
                 spacing="1",
                 align="start",
@@ -267,15 +381,33 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
             | (body_payload.content_type == "raw")
             | (body_payload.content_type == "binary"),
             rx.vstack(
-                top_field(
-                    f"{body_payload.content_type.to_string().upper()} Body",
-                    f"Paste your {body_payload.content_type.to_string()} content here. Use $varname as placeholder — numbers/booleans are auto-detected, strings are auto-quoted.",
+                rx.vstack(
+                    rx.hstack(
+                        rx.text(
+                            f"{body_payload.content_type.to_string().upper()} Body",
+                            size="3",
+                            weight="bold",
+                        ),
+                        template_vars_help(),
+                        align="center",
+                        spacing="2",
+                    ),
                     rx.text_area(
                         value=body_payload.text_body,
                         min_height="180px",
+                        width="100%",
+                        resize="both",
                         on_change=lambda val: LoadTestState.set_active_body_text(route_index, val),  # type: ignore[reportCallIssue]
                         placeholder='{"id": $id, "status": $status}',
                     ),
+                    rx.text(
+                        "Paste your content here. Use $varname as placeholder — numbers/booleans are auto-detected, strings are auto-quoted. Use {{...}} for generated values.",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    spacing="2",
+                    align="start",
+                    width="100%",
                 ),
                 body_params_section,
                 spacing="3",
@@ -448,6 +580,7 @@ def import_dialog(route_index: int) -> rx.Component:
                 rx.text_area(
                     value=LoadTestState.import_text,
                     min_height="180px",
+                    width="100%",
                     resize="both",
                     placeholder=rx.cond(
                         LoadTestState.import_collection == "body_params",

@@ -1,8 +1,24 @@
 package execution
 
 import (
+	"math/rand"
+
 	domexec "openload-backend/internal/domain/execution"
 )
+
+// ReservoirSample implements Algorithm R (Vitter).
+// n is the 1-based ordinal of the current sample (total count including this one).
+// Callers must increment their counter before calling so n is always ≥ 1.
+func ReservoirSample(buf []float64, v float64, n, maxSize int) []float64 {
+	if n <= maxSize {
+		return append(buf, v)
+	}
+	j := rand.Intn(n)
+	if j < maxSize {
+		buf[j] = v
+	}
+	return buf
+}
 
 // RouteSnapshotInput holds a copy of route metrics for snapshot computation.
 // Callers copy slices out of their mutex before populating this struct.
@@ -32,7 +48,10 @@ type HistoryBucketInput struct {
 	FailMessageTimesMS   []float64
 }
 
-func preferredLatencyTimes(messageTimes, handshakeTimes, fallbackTimes []float64) []float64 {
+// PreferredLatencyTimes returns the most-specific latency slice available.
+// For WebSocket routes: message times > handshake times > raw response times.
+// For HTTP routes all three are the same slice, so fallback is always returned.
+func PreferredLatencyTimes(messageTimes, handshakeTimes, fallbackTimes []float64) []float64 {
 	if len(messageTimes) > 0 {
 		return messageTimes
 	}
@@ -52,7 +71,7 @@ func BuildSnapshot(elapsed, durationSec int, routes []RouteSnapshotInput, histor
 	for _, r := range routes {
 		totalRequests += r.Requests
 		totalFailures += r.Failures
-		selectedTimes := preferredLatencyTimes(r.MessageTimesMS, r.HandshakeTimesMS, r.ResponseTimesMS)
+		selectedTimes := PreferredLatencyTimes(r.MessageTimesMS, r.HandshakeTimesMS, r.ResponseTimesMS)
 		p99 := 0.0
 		if len(selectedTimes) > 0 {
 			p99 = Percentile(selectedTimes, 99)
@@ -94,9 +113,9 @@ func BuildSnapshot(elapsed, durationSec int, routes []RouteSnapshotInput, histor
 			reqPerSec = float64(bucket.Requests)
 			failPerSec = float64(bucket.Failures)
 		}
-		selectedTimes := preferredLatencyTimes(bucket.MessageTimesMS, bucket.HandshakeTimesMS, bucket.ResponseTimesMS)
-		selectedPassTimes := preferredLatencyTimes(bucket.PassMessageTimesMS, bucket.PassHandshakeTimesMS, bucket.PassResponseTimesMS)
-		selectedFailTimes := preferredLatencyTimes(bucket.FailMessageTimesMS, bucket.FailHandshakeTimesMS, bucket.FailResponseTimesMS)
+		selectedTimes := PreferredLatencyTimes(bucket.MessageTimesMS, bucket.HandshakeTimesMS, bucket.ResponseTimesMS)
+		selectedPassTimes := PreferredLatencyTimes(bucket.PassMessageTimesMS, bucket.PassHandshakeTimesMS, bucket.PassResponseTimesMS)
+		selectedFailTimes := PreferredLatencyTimes(bucket.FailMessageTimesMS, bucket.FailHandshakeTimesMS, bucket.FailResponseTimesMS)
 		p50, p75, p95, p99 := 0.0, 0.0, 0.0, 0.0
 		if len(selectedTimes) > 0 {
 			p50 = Percentile(selectedTimes, 50)

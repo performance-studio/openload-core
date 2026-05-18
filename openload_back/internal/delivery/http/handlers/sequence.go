@@ -4,6 +4,7 @@ import (
 	"log"
 
 	appseq "openload-backend/internal/application/sequence"
+	domanalytics "openload-backend/internal/domain/analytics"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -131,6 +132,6 @@ func (h *SequenceHandler) RunSequence(c fiber.Ctx) error {
 	// Full implementation would call AnalyticsUseCase to create and execute a run
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 		"run_id": "run_" + sequenceID,
-		"status": "queued",
+		"status": domanalytics.RunStatusQueued,
 	})
 }

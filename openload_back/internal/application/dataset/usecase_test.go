@@ -13,6 +13,7 @@ import (
 	"time"
 
 	domdataset "openload-backend/internal/domain/dataset"
+	"openload-backend/pkg/randutil"
 )
 
 // --- isSafeURL / isPrivateIP ---
@@ -285,10 +286,10 @@ func TestGetJSONPathArray_NotArray(t *testing.T) {
 	}
 }
 
-// --- generateUUID / randomAlphaString ---
+// --- randutil.GenerateUUID / randutil.RandomAlphaString ---
 
 func TestGenerateUUID_Format(t *testing.T) {
-	id := generateUUID()
+	id := randutil.GenerateUUID()
 	// Expect 36 chars in 8-4-4-4-12 pattern
 	if len(id) != 36 {
 		t.Errorf("UUID length = %d, want 36; got %q", len(id), id)
@@ -300,9 +301,9 @@ func TestGenerateUUID_Format(t *testing.T) {
 
 func TestRandomAlphaString_Length(t *testing.T) {
 	for _, n := range []int{1, 8, 16, 64} {
-		s := randomAlphaString(n)
+		s := randutil.RandomAlphaString(n)
 		if len(s) != n {
-			t.Errorf("randomAlphaString(%d) len = %d", n, len(s))
+			t.Errorf("RandomAlphaString(%d) len = %d", n, len(s))
 		}
 	}
 }

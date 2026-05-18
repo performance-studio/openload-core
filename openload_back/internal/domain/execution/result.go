@@ -17,6 +17,8 @@ type RouteResult struct {
 	ScenarioRole         string // "pre", "post", or "" (main)
 	Requests             int
 	Failures             int
+	HandshakeCount       int // actual handshake events; 0 for non-WS protocols
+	MessageCount         int // actual message events; 0 for non-WS protocols
 	ResponseTimesMS      []float64 // all requests
 	PassResponseTimesMS  []float64 // successful requests only
 	FailResponseTimesMS  []float64 // failed requests only
@@ -49,12 +51,14 @@ type HistoryPoint struct {
 
 // ErrorEvent captures a single failed request.
 type ErrorEvent struct {
-	Timestamp      float64 `json:"timestamp"`
-	Method         string  `json:"route_method"`
-	Path           string  `json:"route_path"`
-	StatusCode     int     `json:"status_code"`
-	ResponseTimeMS float64 `json:"response_time_ms"`
-	RequestHeaders string  `json:"request_headers"`
-	QueryParams    string  `json:"query_params"`
-	RequestBody    string  `json:"request_body"`
+	Timestamp       float64 `json:"timestamp"`
+	Method          string  `json:"route_method"`
+	Path            string  `json:"route_path"`
+	StatusCode      int     `json:"status_code"`
+	ResponseTimeMS  float64 `json:"response_time_ms"`
+	RequestHeaders  string  `json:"request_headers"`
+	QueryParams     string  `json:"query_params"`
+	RequestBody     string  `json:"request_body"`
+	ResponseBody    string  `json:"response_body"`
+	ResponseHeaders string  `json:"response_headers"`
 }

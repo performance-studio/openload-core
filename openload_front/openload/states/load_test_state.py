@@ -1138,7 +1138,9 @@ class LoadTestState(GrpcRouteState):
                         body_payload = {}
                         body_template = route.body_payload.text_body
                 except (json.JSONDecodeError, ValueError):
-                    pass
+                    body_payload = {}
+                    if "{{" in route.body_payload.text_body:
+                        body_template = route.body_payload.text_body
 
             rd: dict = {
                 "method": route.method,

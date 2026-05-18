@@ -130,7 +130,7 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 	if snapshot, ok := u.progressRegistry.GetSnapshot(runID); ok {
 		return &RunProgressResponse{
 			RunID:         runID,
-			Status:        "running",
+			Status:        domanalytics.RunStatusRunning,
 			ElapsedSec:    snapshot.ElapsedSec,
 			DurationSec:   snapshot.DurationSec,
 			TotalRequests: snapshot.TotalRequests,
@@ -161,7 +161,7 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 		}
 		return &RunProgressResponse{
 			RunID:         runID,
-			Status:        "running",
+			Status:        domanalytics.RunStatusRunning,
 			ElapsedSec:    elapsedSec,
 			DurationSec:   run.DurationSeconds,
 			TotalRequests: 0,
@@ -259,16 +259,6 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 		History:       downsampleHistory(historySnapshots, 300),
 		Routes:        routeSnapshots,
 	}, nil
-}
-
-func preferredLatencyTimes(messageTimes, handshakeTimes, fallbackTimes []float64) []float64 {
-	if len(messageTimes) > 0 {
-		return messageTimes
-	}
-	if len(handshakeTimes) > 0 {
-		return handshakeTimes
-	}
-	return fallbackTimes
 }
 
 // downsampleHistory reduces the history slice to at most maxPoints evenly-spaced points.
@@ -618,9 +608,9 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	// Convert routes to request stats
 	requestStats := make([]domanalytics.RequestStat, 0, len(result.Routes))
 	for _, route := range result.Routes {
-		preferredTimes := preferredLatencyTimes(route.MessageTimesMS, route.HandshakeTimesMS, route.ResponseTimesMS)
-		preferredPassTimes := preferredLatencyTimes(route.PassMessageTimesMS, route.PassHandshakeTimesMS, route.PassResponseTimesMS)
-		preferredFailTimes := preferredLatencyTimes(route.FailMessageTimesMS, route.FailHandshakeTimesMS, route.FailResponseTimesMS)
+		preferredTimes := infraexec.PreferredLatencyTimes(route.MessageTimesMS, route.HandshakeTimesMS, route.ResponseTimesMS)
+		preferredPassTimes := infraexec.PreferredLatencyTimes(route.PassMessageTimesMS, route.PassHandshakeTimesMS, route.PassResponseTimesMS)
+		preferredFailTimes := infraexec.PreferredLatencyTimes(route.FailMessageTimesMS, route.FailHandshakeTimesMS, route.FailResponseTimesMS)
 		// Calculate all percentiles in one sort pass
 		percData := percentiles(preferredTimes, 50, 66, 75, 80, 90, 95, 98, 99, 99.9, 99.99, 100)
 
@@ -641,8 +631,8 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 			ScenarioRole:     route.ScenarioRole,
 			Requests:         route.Requests,
 			Failures:         route.Failures,
-			HandshakeCount:   len(route.HandshakeTimesMS),
-			MessageCount:     len(route.MessageTimesMS),
+			HandshakeCount:   route.HandshakeCount,
+			MessageCount:     route.MessageCount,
 			Median:           percData[50],
 			Avg:              average(preferredTimes),
 			Min:              minFloat(preferredTimes),
@@ -705,9 +695,9 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	// Convert history to time-series records
 	historyData := make([]domanalytics.HistoryData, 0, len(result.History))
 	for _, point := range result.History {
-		preferredTimes := preferredLatencyTimes(point.MessageTimesMS, point.HandshakeTimesMS, point.ResponseTimesMS)
-		preferredPassTimes := preferredLatencyTimes(point.PassMessageTimesMS, point.PassHandshakeTimesMS, point.PassResponseTimesMS)
-		preferredFailTimes := preferredLatencyTimes(point.FailMessageTimesMS, point.FailHandshakeTimesMS, point.FailResponseTimesMS)
+		preferredTimes := infraexec.PreferredLatencyTimes(point.MessageTimesMS, point.HandshakeTimesMS, point.ResponseTimesMS)
+		preferredPassTimes := infraexec.PreferredLatencyTimes(point.PassMessageTimesMS, point.PassHandshakeTimesMS, point.PassResponseTimesMS)
+		preferredFailTimes := infraexec.PreferredLatencyTimes(point.FailMessageTimesMS, point.FailHandshakeTimesMS, point.FailResponseTimesMS)
 		historyData = append(historyData, domanalytics.HistoryData{
 			RunID:            run.ID,
 			Timestamp:        point.Timestamp,
@@ -773,9 +763,11 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 				RoutePath:      e.Path,
 				StatusCode:     e.StatusCode,
 				ResponseTimeMS: e.ResponseTimeMS,
-				RequestHeaders: e.RequestHeaders,
-				QueryParams:    e.QueryParams,
-				RequestBody:    e.RequestBody,
+				RequestHeaders:  e.RequestHeaders,
+				QueryParams:     e.QueryParams,
+				RequestBody:     e.RequestBody,
+				ResponseBody:    e.ResponseBody,
+				ResponseHeaders: e.ResponseHeaders,
 			}
 		}
 		if err := u.tsRepo.CreateErrorEvents(run.RunID, events); err != nil {
@@ -790,7 +782,7 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	for _, route := range result.Routes {
 		totalRequests += route.Requests
 		totalFailures += route.Failures
-		allTimes = append(allTimes, preferredLatencyTimes(route.MessageTimesMS, route.HandshakeTimesMS, route.ResponseTimesMS)...)
+		allTimes = append(allTimes, infraexec.PreferredLatencyTimes(route.MessageTimesMS, route.HandshakeTimesMS, route.ResponseTimesMS)...)
 	}
 
 	run.Status = result.Status
@@ -1124,3 +1116,4 @@ func maxFloat(values []float64) float64 {
 	}
 	return maximum
 }
+

@@ -185,7 +185,7 @@ func TestBuildScenarioHTTPBody(t *testing.T) {
 
 // TestRouteAccumulatorNilInitialization validates that nil route accumulators are lazily created.
 func TestRouteAccumulatorNilInitialization(t *testing.T) {
-	acc := newRunAccumulator([]domexec.RouteDefinition{}, 1, 1, 1)
+	acc := newRunAccumulator([]domexec.RouteDefinition{}, []domexec.Scenario{}, 1, 1, 1)
 
 	// Record a route not in initial list (dynamic route)
 	route := domexec.RouteDefinition{
@@ -193,7 +193,7 @@ func TestRouteAccumulatorNilInitialization(t *testing.T) {
 		Path:   "/dynamic",
 	}
 
-	acc.record(route, 100.0, true, 200, 256, 1)
+	acc.recordMessage(route, 100.0, true, 200, 256, 1)
 
 	// Verify route accumulator was created
 	snapshot := acc.Snapshot()

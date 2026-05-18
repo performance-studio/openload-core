@@ -23,6 +23,7 @@ class RunEntity(BaseModel):
     started_at: str = ""
     ended_at: str = ""
     kind: str = "http"
+    has_report: bool = False
 
 
 class RequestStatEntity(BaseModel):
@@ -136,6 +137,8 @@ class ErrorEventEntity(BaseModel):
     request_headers: str = ""
     query_params: str = ""
     request_body: str = ""
+    response_body: str = ""
+    response_headers: str = ""
 
     @field_validator("timestamp", "response_time_ms", mode="before")
     @classmethod

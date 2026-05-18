@@ -20,6 +20,21 @@ from ..shared.models import RequestStatEntity, RunEntity
 from ..shared.utils.formatting import format_json
 
 
+def _enrich_event(e: dict) -> dict:
+    """Add response_headers_items: list of [key, value] pairs parsed from response_headers JSON."""
+    raw = e.get("response_headers", "")
+    items: list[list[str]] = []
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                items = [[k, str(v)] for k, v in sorted(parsed.items())]
+        except Exception:
+            pass
+    e["response_headers_items"] = items
+    return e
+
+
 class RunAnalyticsState(rx.State):
     _current_run_id: str = ""
     run_data: RunEntity | None = None
@@ -112,8 +127,16 @@ class RunAnalyticsState(rx.State):
         self.selected_route = ""
         self.scenario_role_filter = ""
         self.response_time_metric_mode = "auto"
-        self.run_data = get_run(run_id)
+        run = get_run(run_id)
+        if run is not None:
+            run = run.model_copy(update={"status": (run.status or "").lower()})
+        self.run_data = run
         self.request_stats = get_request_stats(run_id, self.scenario_role_filter)
+        # Pre-select the first main route so the chart shows primary traffic by default.
+        # "all" in the dropdown still shows the full aggregated time-series.
+        main_routes = [s for s in self.request_stats if (s.scenario_role or "") in ("", "main")]
+        if main_routes:
+            self.selected_route = main_routes[0].name
         self._fetch_error_page(0)
         self.analytics_chart_data = get_analytics_chart_data(get_history_data(run_id))
         self._loading = False
@@ -124,7 +147,7 @@ class RunAnalyticsState(rx.State):
             return
         offset = page * 25
         result = get_error_events(self._current_run_id, offset, 25)
-        self.error_events = [e.model_dump() for e in result.events] if result.events else []
+        self.error_events = [_enrich_event(e.model_dump()) for e in result.events] if result.events else []
         self.error_events_total = result.total
         self.error_page = page
 
@@ -176,14 +199,16 @@ class RunAnalyticsState(rx.State):
             error_events_total_live = None
             if live_error_events_raw is not None:
                 error_events = (
-                    [e.model_dump() for e in live_error_events_raw] if isinstance(live_error_events_raw, list) else []
+                    [_enrich_event(e.model_dump()) for e in live_error_events_raw]
+                    if isinstance(live_error_events_raw, list)
+                    else []
                 )
                 error_events_total_live = len(error_events)
                 _last_errors_at = now  # suppress the throttled DB fetch this cycle
             elif now - _last_errors_at >= errors_refresh_interval:
                 # Fallback: fetch from DB for completed runs or runners that don't embed errors.
                 result = get_error_events(run_id, 0, 100)
-                error_events = [e.model_dump() for e in result.events] if result.events else []
+                error_events = [_enrich_event(e.model_dump()) for e in result.events] if result.events else []
                 error_events_total_live = result.total
                 _last_errors_at = now
 
@@ -289,7 +314,9 @@ class RunAnalyticsState(rx.State):
                     )
 
                     final_error_events = (
-                        [e.model_dump() for e in error_events_data.events] if error_events_data.events else []
+                        [_enrich_event(e.model_dump()) for e in error_events_data.events]
+                        if error_events_data.events
+                        else []
                     )
                     final_error_total = error_events_data.total
 
@@ -306,7 +333,9 @@ class RunAnalyticsState(rx.State):
                         if expects_errors and not final_error_events:
                             error_events_data = await asyncio.to_thread(get_error_events, run_id, 0, 25)
                             final_error_events = (
-                                [e.model_dump() for e in error_events_data.events] if error_events_data.events else []
+                                [_enrich_event(e.model_dump()) for e in error_events_data.events]
+                                if error_events_data.events
+                                else []
                             )
                             final_error_total = error_events_data.total
 
@@ -314,6 +343,7 @@ class RunAnalyticsState(rx.State):
 
                     async with self:
                         if run_data is not None:
+                            run_data = run_data.model_copy(update={"status": (run_data.status or "").lower()})
                             self.run_data = run_data
                         if history_data:
                             self.analytics_chart_data = chart_data
@@ -349,7 +379,7 @@ class RunAnalyticsState(rx.State):
                         return
 
                 events_data = await asyncio.to_thread(get_error_events, run_id, 0, 25)
-                events = [e.model_dump() for e in events_data.events] if events_data.events else []
+                events = [_enrich_event(e.model_dump()) for e in events_data.events] if events_data.events else []
                 total = events_data.total
                 if events:
                     async with self:

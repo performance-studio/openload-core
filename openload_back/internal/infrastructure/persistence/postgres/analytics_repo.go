@@ -206,7 +206,7 @@ func (r *AnalyticsRepository) ListRunsPaginated(filter domanalytics.RunFilter) (
 		q = q.Where("LOWER(name) LIKE LOWER(?)", "%"+filter.Search+"%")
 	}
 	if filter.Status != "" {
-		q = q.Where("status = ?", filter.Status)
+		q = q.Where("UPPER(status) = UPPER(?)", filter.Status)
 	}
 	if filter.ProjectIID != "" {
 		q = q.Where("project_id IN (SELECT id FROM projects WHERE iid = ?)", filter.ProjectIID)

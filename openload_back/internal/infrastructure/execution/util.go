@@ -107,3 +107,39 @@ func CalculateRequestTimeout(ctx context.Context, routeTimeoutMS int) time.Durat
 
 	return defaultTimeout
 }
+
+// CalculateMaxRouteTimeoutSec finds the maximum timeout across all routes (including scenarios).
+// Returns the timeout in seconds, rounded up. If no explicit timeout is set, returns 10 seconds (default).
+func CalculateMaxRouteTimeoutSec(plan domexec.Plan) int {
+	maxTimeoutMS := 0
+
+	// Check main routes — prefer ReadTimeoutMS (WS) over TimeoutMS (HTTP/gRPC)
+	for _, route := range plan.Routes {
+		t := route.TimeoutMS
+		if route.ReadTimeoutMS > t {
+			t = route.ReadTimeoutMS
+		}
+		if t > maxTimeoutMS {
+			maxTimeoutMS = t
+		}
+	}
+
+	// Check scenario routes (pre/post)
+	for _, scenario := range plan.Scenarios {
+		for _, route := range scenario.Routes {
+			t := route.TimeoutMS
+			if route.ReadTimeoutMS > t {
+				t = route.ReadTimeoutMS
+			}
+			if t > maxTimeoutMS {
+				maxTimeoutMS = t
+			}
+		}
+	}
+
+	// Convert to seconds, rounding up
+	if maxTimeoutMS == 0 {
+		return 10 // Default 10s if no explicit timeout set (covers default request timeout)
+	}
+	return (maxTimeoutMS + 999) / 1000 // Round up
+}

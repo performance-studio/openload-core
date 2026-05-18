@@ -6,18 +6,19 @@ import (
 )
 
 const (
-	RunStatusQueued    = "queued"
-	RunStatusRunning   = "running"
-	RunStatusFailed    = "failed"
-	RunStatusCompleted = "completed"
-	RunStatusStopped   = "stopped"
+	RunStatusQueued              = "QUEUED"
+	RunStatusRunning             = "RUNNING"
+	RunStatusFailed              = "FAILED"
+	RunStatusCompleted           = "COMPLETED"
+	RunStatusStopped             = "STOPPED"
+	RunStatusCompletedWithErrors = "COMPLETED_WITH_ERRORS"
 )
 
 type Run struct {
 	ID              uint          `gorm:"primaryKey" json:"id"`
 	RunID           string        `gorm:"uniqueIndex;not null" json:"run_id"`
 	Name            string        `gorm:"not null" json:"name"`
-	Status          string        `gorm:"not null;default:completed" json:"status"`
+	Status          string        `gorm:"not null;default:QUEUED" json:"status"`
 	Kind            string        `json:"kind,omitempty"`
 	TargetURL       string        `json:"target_url,omitempty"`
 	LoadProfile     string        `json:"load_profile,omitempty"`
@@ -178,13 +179,15 @@ func (HistoryData) TableName() string { return "history_data" }
 
 // ErrorEvent captures a single failed request, stored in ClickHouse.
 type ErrorEvent struct {
-	RunID          string  `json:"run_id"`
-	Timestamp      float64 `json:"timestamp"`
-	RouteMethod    string  `json:"route_method"`
-	RoutePath      string  `json:"route_path"`
-	StatusCode     int     `json:"status_code"`
-	ResponseTimeMS float64 `json:"response_time_ms"`
-	RequestHeaders string  `json:"request_headers,omitempty"`
-	QueryParams    string  `json:"query_params,omitempty"`
-	RequestBody    string  `json:"request_body,omitempty"`
+	RunID           string  `json:"run_id"`
+	Timestamp       float64 `json:"timestamp"`
+	RouteMethod     string  `json:"route_method"`
+	RoutePath       string  `json:"route_path"`
+	StatusCode      int     `json:"status_code"`
+	ResponseTimeMS  float64 `json:"response_time_ms"`
+	RequestHeaders  string  `json:"request_headers,omitempty"`
+	QueryParams     string  `json:"query_params,omitempty"`
+	RequestBody     string  `json:"request_body,omitempty"`
+	ResponseBody    string  `json:"response_body,omitempty"`
+	ResponseHeaders string  `json:"response_headers,omitempty"`
 }

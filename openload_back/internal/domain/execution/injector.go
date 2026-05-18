@@ -19,7 +19,8 @@ func ApplyInjections(route RouteDefinition, vars map[string]string) RouteDefinit
 		}
 		switch inj.Into {
 		case InjectionIntoPath:
-			route.Path = strings.ReplaceAll(route.Path, "{"+inj.Key+"}", value)
+			key := strings.TrimPrefix(strings.TrimSuffix(inj.Key, "}"), "{")
+			route.Path = strings.ReplaceAll(route.Path, "{"+key+"}", value)
 		case InjectionIntoQuery:
 			newQueryParams := make(map[string]any, len(route.QueryParams)+1)
 			for k, v := range route.QueryParams {

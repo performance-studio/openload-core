@@ -66,15 +66,17 @@ type historyRow struct {
 
 // errorEventRow represents the ClickHouse error_events table schema
 type errorEventRow struct {
-	RunID          string  `gorm:"column:run_id"`
-	Timestamp      float64 `gorm:"column:timestamp"`
-	RouteMethod    string  `gorm:"column:route_method"`
-	RoutePath      string  `gorm:"column:route_path"`
-	StatusCode     int32   `gorm:"column:status_code"`
-	ResponseTimeMS float64 `gorm:"column:response_time_ms"`
-	RequestHeaders string  `gorm:"column:request_headers"`
-	QueryParams    string  `gorm:"column:query_params"`
-	RequestBody    string  `gorm:"column:request_body"`
+	RunID           string  `gorm:"column:run_id"`
+	Timestamp       float64 `gorm:"column:timestamp"`
+	RouteMethod     string  `gorm:"column:route_method"`
+	RoutePath       string  `gorm:"column:route_path"`
+	StatusCode      int32   `gorm:"column:status_code"`
+	ResponseTimeMS  float64 `gorm:"column:response_time_ms"`
+	RequestHeaders  string  `gorm:"column:request_headers"`
+	QueryParams     string  `gorm:"column:query_params"`
+	RequestBody     string  `gorm:"column:request_body"`
+	ResponseBody    string  `gorm:"column:response_body"`
+	ResponseHeaders string  `gorm:"column:response_headers"`
 }
 
 func (errorEventRow) TableName() string { return "error_events" }
@@ -244,15 +246,17 @@ func (r *HistoryRepository) CreateErrorEvents(runID string, events []domanalytic
 	rows := make([]errorEventRow, len(events))
 	for i, e := range events {
 		rows[i] = errorEventRow{
-			RunID:          runID,
-			Timestamp:      e.Timestamp,
-			RouteMethod:    e.RouteMethod,
-			RoutePath:      e.RoutePath,
-			StatusCode:     int32(e.StatusCode),
-			ResponseTimeMS: e.ResponseTimeMS,
-			RequestHeaders: e.RequestHeaders,
-			QueryParams:    e.QueryParams,
-			RequestBody:    e.RequestBody,
+			RunID:           runID,
+			Timestamp:       e.Timestamp,
+			RouteMethod:     e.RouteMethod,
+			RoutePath:       e.RoutePath,
+			StatusCode:      int32(e.StatusCode),
+			ResponseTimeMS:  e.ResponseTimeMS,
+			RequestHeaders:  e.RequestHeaders,
+			QueryParams:     e.QueryParams,
+			RequestBody:     e.RequestBody,
+			ResponseBody:    e.ResponseBody,
+			ResponseHeaders: e.ResponseHeaders,
 		}
 	}
 	return r.db.Create(&rows).Error
@@ -266,15 +270,17 @@ func (r *HistoryRepository) GetRunErrorEvents(runID string) ([]domanalytics.Erro
 	result := make([]domanalytics.ErrorEvent, len(rows))
 	for i, row := range rows {
 		result[i] = domanalytics.ErrorEvent{
-			RunID:          row.RunID,
-			Timestamp:      row.Timestamp,
-			RouteMethod:    row.RouteMethod,
-			RoutePath:      row.RoutePath,
-			StatusCode:     int(row.StatusCode),
-			ResponseTimeMS: row.ResponseTimeMS,
-			RequestHeaders: row.RequestHeaders,
-			QueryParams:    row.QueryParams,
-			RequestBody:    row.RequestBody,
+			RunID:           row.RunID,
+			Timestamp:       row.Timestamp,
+			RouteMethod:     row.RouteMethod,
+			RoutePath:       row.RoutePath,
+			StatusCode:      int(row.StatusCode),
+			ResponseTimeMS:  row.ResponseTimeMS,
+			RequestHeaders:  row.RequestHeaders,
+			QueryParams:     row.QueryParams,
+			RequestBody:     row.RequestBody,
+			ResponseBody:    row.ResponseBody,
+			ResponseHeaders: row.ResponseHeaders,
 		}
 	}
 	return result, nil
@@ -288,15 +294,17 @@ func (r *HistoryRepository) GetRunErrorEventsPaginated(runID string, offset, lim
 	result := make([]domanalytics.ErrorEvent, len(rows))
 	for i, row := range rows {
 		result[i] = domanalytics.ErrorEvent{
-			RunID:          row.RunID,
-			Timestamp:      row.Timestamp,
-			RouteMethod:    row.RouteMethod,
-			RoutePath:      row.RoutePath,
-			StatusCode:     int(row.StatusCode),
-			ResponseTimeMS: row.ResponseTimeMS,
-			RequestHeaders: row.RequestHeaders,
-			QueryParams:    row.QueryParams,
-			RequestBody:    row.RequestBody,
+			RunID:           row.RunID,
+			Timestamp:       row.Timestamp,
+			RouteMethod:     row.RouteMethod,
+			RoutePath:       row.RoutePath,
+			StatusCode:      int(row.StatusCode),
+			ResponseTimeMS:  row.ResponseTimeMS,
+			RequestHeaders:  row.RequestHeaders,
+			QueryParams:     row.QueryParams,
+			RequestBody:     row.RequestBody,
+			ResponseBody:    row.ResponseBody,
+			ResponseHeaders: row.ResponseHeaders,
 		}
 	}
 	return result, nil
@@ -350,34 +358,34 @@ func Migrate(db *gorm.DB) error {
 		pass_p75         Float64 DEFAULT 0,
 		pass_p95         Float64 DEFAULT 0,
 		pass_p99         Float64 DEFAULT 0,
-		fail_p50         Float64 DEFAULT 0,
-		fail_p75         Float64 DEFAULT 0,
-		fail_p95         Float64 DEFAULT 0,
-			fail_p99         Float64 DEFAULT 0,
-			handshake_p50    Float64 DEFAULT 0,
-			handshake_p75    Float64 DEFAULT 0,
-			handshake_p95    Float64 DEFAULT 0,
-			handshake_p99    Float64 DEFAULT 0,
-			handshake_pass_p50 Float64 DEFAULT 0,
-			handshake_pass_p75 Float64 DEFAULT 0,
-			handshake_pass_p95 Float64 DEFAULT 0,
-			handshake_pass_p99 Float64 DEFAULT 0,
-			handshake_fail_p50 Float64 DEFAULT 0,
-			handshake_fail_p75 Float64 DEFAULT 0,
-			handshake_fail_p95 Float64 DEFAULT 0,
-			handshake_fail_p99 Float64 DEFAULT 0,
-			message_p50      Float64 DEFAULT 0,
-			message_p75      Float64 DEFAULT 0,
-			message_p95      Float64 DEFAULT 0,
-			message_p99      Float64 DEFAULT 0,
-			message_pass_p50 Float64 DEFAULT 0,
-			message_pass_p75 Float64 DEFAULT 0,
-			message_pass_p95 Float64 DEFAULT 0,
-			message_pass_p99 Float64 DEFAULT 0,
-			message_fail_p50 Float64 DEFAULT 0,
-			message_fail_p75 Float64 DEFAULT 0,
-			message_fail_p95 Float64 DEFAULT 0,
-			message_fail_p99 Float64 DEFAULT 0
+		fail_p50           Float64 DEFAULT 0,
+		fail_p75           Float64 DEFAULT 0,
+		fail_p95           Float64 DEFAULT 0,
+		fail_p99           Float64 DEFAULT 0,
+		handshake_p50      Float64 DEFAULT 0,
+		handshake_p75      Float64 DEFAULT 0,
+		handshake_p95      Float64 DEFAULT 0,
+		handshake_p99      Float64 DEFAULT 0,
+		handshake_pass_p50 Float64 DEFAULT 0,
+		handshake_pass_p75 Float64 DEFAULT 0,
+		handshake_pass_p95 Float64 DEFAULT 0,
+		handshake_pass_p99 Float64 DEFAULT 0,
+		handshake_fail_p50 Float64 DEFAULT 0,
+		handshake_fail_p75 Float64 DEFAULT 0,
+		handshake_fail_p95 Float64 DEFAULT 0,
+		handshake_fail_p99 Float64 DEFAULT 0,
+		message_p50        Float64 DEFAULT 0,
+		message_p75        Float64 DEFAULT 0,
+		message_p95        Float64 DEFAULT 0,
+		message_p99        Float64 DEFAULT 0,
+		message_pass_p50   Float64 DEFAULT 0,
+		message_pass_p75   Float64 DEFAULT 0,
+		message_pass_p95   Float64 DEFAULT 0,
+		message_pass_p99   Float64 DEFAULT 0,
+		message_fail_p50   Float64 DEFAULT 0,
+		message_fail_p75   Float64 DEFAULT 0,
+		message_fail_p95   Float64 DEFAULT 0,
+		message_fail_p99   Float64 DEFAULT 0
 	) ENGINE = MergeTree()
 	ORDER BY (run_id, timestamp);
 	`).Error; err != nil {
@@ -423,6 +431,8 @@ func Migrate(db *gorm.DB) error {
 	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_headers String DEFAULT ''`).Error
 	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS query_params String DEFAULT ''`).Error
 	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_body String DEFAULT ''`).Error
+	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_body String DEFAULT ''`).Error
+	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_headers String DEFAULT ''`).Error
 
 	// Create error_events table
 	return db.Exec(`
@@ -435,7 +445,9 @@ func Migrate(db *gorm.DB) error {
 		response_time_ms Float64,
 		request_headers  String DEFAULT '',
 		query_params     String DEFAULT '',
-		request_body     String DEFAULT ''
+		request_body     String DEFAULT '',
+		response_body    String DEFAULT '',
+		response_headers String DEFAULT ''
 	) ENGINE = MergeTree()
 	ORDER BY (run_id, timestamp);
 	`).Error
