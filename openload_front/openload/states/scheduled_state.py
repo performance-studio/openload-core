@@ -93,7 +93,7 @@ class ScheduledRunsState(rx.State):
                 params["is_active"] = self.filter_active == "active"
 
             runs = list_scheduled_runs(**params)
-            self.scheduled_runs = [ScheduledRunData(**r) for r in runs]
+            self.scheduled_runs = [ScheduledRunData(**r.model_dump()) for r in runs]
         except Exception as e:
             self.error_message = str(e)
             self.scheduled_runs = []
@@ -112,7 +112,7 @@ class ScheduledRunsState(rx.State):
                 self.current_scheduled_run = ScheduledRunData()
                 return
 
-            self.current_scheduled_run = ScheduledRunData(**run_data)
+            self.current_scheduled_run = ScheduledRunData(**run_data.model_dump())
             # Load related runs (executions) for this scheduled run
             self.load_scheduled_run_executions(scheduled_run_id)
         except Exception as e:
@@ -126,7 +126,7 @@ class ScheduledRunsState(rx.State):
         """Load execution history for a scheduled run."""
         try:
             result = get_scheduled_run_executions(scheduled_run_id)
-            self.related_runs = [r.model_dump() for r in result.runs]
+            self.related_runs = [r.model_dump() for r in result]
         except Exception as e:
             self.error_message = str(e)
             self.related_runs = []
@@ -306,7 +306,7 @@ class ScheduledRunsState(rx.State):
                 self.error_message = f"Scheduled run not found: {sched_id}"
                 self.is_loading = False
                 return
-            self.current_scheduled_run = ScheduledRunData(**run_data)
+            self.current_scheduled_run = ScheduledRunData(**run_data.model_dump())
         except Exception as e:
             self.error_message = f"Error loading scheduled run: {e!s}"
             self.is_loading = False

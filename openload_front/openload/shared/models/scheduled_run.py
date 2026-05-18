@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 def _kv_list_to_dict(items) -> dict:
@@ -42,6 +42,8 @@ def serialize_http_routes(http_routes) -> list[dict]:
 
 class ScheduledRunData(BaseModel):
     """Scheduled run data model."""
+
+    model_config = ConfigDict(extra="ignore")
 
     id: int = 0
     scheduled_run_id: str = ""

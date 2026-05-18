@@ -41,7 +41,7 @@ def _percentile_key(metric_mode: str, result_filter: str, percentile: str) -> st
 
 
 def _enrich_event(e: dict) -> dict:
-    """Add response_headers_items: list of [key, value] pairs parsed from response_headers JSON."""
+    """Return a copy of e with response_headers_items added (parsed from response_headers JSON)."""
     raw = e.get("response_headers", "")
     items: list[list[str]] = []
     if raw:
@@ -51,8 +51,7 @@ def _enrich_event(e: dict) -> dict:
                 items = [[k, str(v)] for k, v in sorted(parsed.items())]
         except Exception:
             pass
-    e["response_headers_items"] = items
-    return e
+    return {**e, "response_headers_items": items}
 
 
 class RunAnalyticsState(rx.State):
@@ -868,15 +867,12 @@ class RunAnalyticsState(rx.State):
         metric_mode = self.response_time_metric_mode_effective
         result_filter = self.response_time_result_filter
 
-        def pkey(percentile: str) -> str:
-            return _percentile_key(metric_mode, result_filter, percentile)
-
         # --- No route selected ---
         if not self.selected_route:
-            p50_key = pkey("p50")
-            p75_key = pkey("p75")
-            p95_key = pkey("p95")
-            p99_key = pkey("p99")
+            p50_key = _percentile_key(metric_mode, result_filter, "p50")
+            p75_key = _percentile_key(metric_mode, result_filter, "p75")
+            p95_key = _percentile_key(metric_mode, result_filter, "p95")
+            p99_key = _percentile_key(metric_mode, result_filter, "p99")
             return [
                 {
                     **d,
@@ -905,10 +901,10 @@ class RunAnalyticsState(rx.State):
         req_fraction = stat.requests / total_reqs
         fail_fraction = (stat.failures / total_fails) if (total_fails > 0 and stat.failures > 0) else 0.0
 
-        p50 = getattr(stat, pkey("p50"), 0.0)
-        p75 = getattr(stat, pkey("p75"), 0.0)
-        p95 = getattr(stat, pkey("p95"), 0.0)
-        p99 = getattr(stat, pkey("p99"), 0.0)
+        p50 = getattr(stat, _percentile_key(metric_mode, result_filter, "p50"), 0.0)
+        p75 = getattr(stat, _percentile_key(metric_mode, result_filter, "p75"), 0.0)
+        p95 = getattr(stat, _percentile_key(metric_mode, result_filter, "p95"), 0.0)
+        p99 = getattr(stat, _percentile_key(metric_mode, result_filter, "p99"), 0.0)
 
         return [
             {

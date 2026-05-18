@@ -364,7 +364,14 @@ def _error_detail_section(title: str, content: str) -> rx.Component:
         content,
         rx.vstack(
             rx.text(title, size="2", weight="bold"),
-            rx.code_block(content, language="json", width="100%"),
+            rx.box(
+                rx.code_block(content, language="json", width="100%"),
+                width="100%",
+                max_width="100%",
+                overflow_x="auto",
+                max_height="200px",
+                overflow_y="auto",
+            ),
             spacing="1",
             width="100%",
         ),

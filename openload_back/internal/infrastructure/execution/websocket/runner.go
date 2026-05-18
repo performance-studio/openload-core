@@ -326,6 +326,8 @@ func (a *runAccumulator) recordWithKind(route domexec.RouteDefinition, responseT
 }
 
 func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
+	const recentErrorsMax = 100
+
 	a.mu.Lock()
 	elapsed := int(time.Since(a.startedAt).Seconds())
 
@@ -371,9 +373,19 @@ func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
 			FailMessageTimesMS:   failMessageTimes,
 		}
 	}
+	var recentErrors []domexec.ErrorEvent
+	if n := len(a.errors); n > 0 {
+		start := 0
+		if n > recentErrorsMax {
+			start = n - recentErrorsMax
+		}
+		recentErrors = append([]domexec.ErrorEvent(nil), a.errors[start:]...)
+	}
 	a.mu.Unlock()
 
-	return infraexec.BuildSnapshot(elapsed, a.durationSec, routeInputs, historyBuckets)
+	snapshot := infraexec.BuildSnapshot(elapsed, a.durationSec, routeInputs, historyBuckets)
+	snapshot.RecentErrors = recentErrors
+	return snapshot
 }
 
 func (a *runAccumulator) toResult() domexec.Result {
@@ -1132,7 +1144,10 @@ func websocketStatusCode(err error, httpResp *http.Response) int {
 		return websocket.CloseAbnormalClosure
 	}
 
-	return websocket.CloseProtocolError
+	// All other network-level errors (connection reset, broken pipe, etc.) are
+	// abnormal closures — no WebSocket close frame was received. 1002 is reserved
+	// for actual WebSocket protocol violations sent by the remote endpoint.
+	return websocket.CloseAbnormalClosure
 }
 
 func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPercent int) {
