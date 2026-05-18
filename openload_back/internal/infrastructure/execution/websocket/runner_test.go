@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
+	infraexec "openload-backend/internal/infrastructure/execution"
 
 	"github.com/gorilla/websocket"
 )
@@ -262,6 +264,70 @@ func TestCloseAllConnections_NilConnDoesNotPanic(t *testing.T) {
 	}
 	// nil conn must be skipped without panicking
 	closeAllConnections(pool)
+}
+
+// ── applyWebSocketStatus ─────────────────────────────────────────────────────
+
+func TestApplyWebSocketStatus_EmptyStatus_BecomesCompleted(t *testing.T) {
+	r := New(infraexec.NewProgressRegistry())
+	result := &domexec.Result{}
+	r.applyWebSocketStatus(result, 10)
+	if result.Status != domanalytics.RunStatusCompleted {
+		t.Errorf("want %q, got %q", domanalytics.RunStatusCompleted, result.Status)
+	}
+}
+
+func TestApplyWebSocketStatus_ZeroRequests_Failed(t *testing.T) {
+	r := New(infraexec.NewProgressRegistry())
+	result := &domexec.Result{
+		Routes: []domexec.RouteResult{{Requests: 0, Failures: 0}},
+	}
+	r.applyWebSocketStatus(result, 10)
+	if result.Status != domanalytics.RunStatusFailed {
+		t.Errorf("want %q, got %q", domanalytics.RunStatusFailed, result.Status)
+	}
+}
+
+func TestApplyWebSocketStatus_BelowThreshold_Completed(t *testing.T) {
+	r := New(infraexec.NewProgressRegistry())
+	result := &domexec.Result{
+		Routes: []domexec.RouteResult{{Requests: 100, Failures: 5}}, // 5% failures, threshold 10%
+	}
+	r.applyWebSocketStatus(result, 10)
+	if result.Status != domanalytics.RunStatusCompleted {
+		t.Errorf("want %q, got %q", domanalytics.RunStatusCompleted, result.Status)
+	}
+}
+
+func TestApplyWebSocketStatus_AboveThreshold_CompletedWithErrors(t *testing.T) {
+	r := New(infraexec.NewProgressRegistry())
+	result := &domexec.Result{
+		Routes: []domexec.RouteResult{{Requests: 100, Failures: 20}}, // 20% failures, threshold 10%
+	}
+	r.applyWebSocketStatus(result, 10)
+	if result.Status != domanalytics.RunStatusCompletedWithErrors {
+		t.Errorf("want %q, got %q", domanalytics.RunStatusCompletedWithErrors, result.Status)
+	}
+}
+
+func TestApplyWebSocketStatus_ExactlyAtThreshold_Completed(t *testing.T) {
+	r := New(infraexec.NewProgressRegistry())
+	result := &domexec.Result{
+		Routes: []domexec.RouteResult{{Requests: 100, Failures: 10}}, // 10% failures = threshold, not strictly >
+	}
+	r.applyWebSocketStatus(result, 10)
+	if result.Status != domanalytics.RunStatusCompleted {
+		t.Errorf("want %q, got %q", domanalytics.RunStatusCompleted, result.Status)
+	}
+}
+
+func TestApplyWebSocketStatus_NoRoutes_PreservesStatus(t *testing.T) {
+	r := New(infraexec.NewProgressRegistry())
+	result := &domexec.Result{Status: domanalytics.RunStatusCompleted}
+	r.applyWebSocketStatus(result, 10)
+	if result.Status != domanalytics.RunStatusCompleted {
+		t.Errorf("want %q, got %q", domanalytics.RunStatusCompleted, result.Status)
+	}
 }
 
 // Helper types for testing

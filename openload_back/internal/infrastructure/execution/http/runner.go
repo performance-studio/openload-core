@@ -174,8 +174,6 @@ func networkStatusCode(err error) int {
 	return 502
 }
 
-
-
 func (a *runAccumulator) record(
 	route domexec.RouteDefinition,
 	responseTimeMS float64,

@@ -4,6 +4,8 @@ import (
 	"math"
 	"sort"
 	"testing"
+
+	domexec "openload-backend/internal/domain/execution"
 )
 
 // ── PreferredLatencyTimes ─────────────────────────────────────────────────────
@@ -171,3 +173,146 @@ func TestPercentile_P100(t *testing.T) {
 		t.Errorf("P100 want %v, got %v", sorted[len(sorted)-1], p100)
 	}
 }
+
+// ── BuildSnapshot ─────────────────────────────────────────────────────────────
+
+func TestBuildSnapshot_EmptyInputs(t *testing.T) {
+	snap := BuildSnapshot(0, 60, nil, nil)
+	if snap.TotalRequests != 0 || snap.TotalFailures != 0 {
+		t.Errorf("empty snapshot: want 0 requests/failures, got %d/%d", snap.TotalRequests, snap.TotalFailures)
+	}
+	if len(snap.Routes) != 0 || len(snap.History) != 0 {
+		t.Errorf("empty snapshot: expected no routes or history")
+	}
+}
+
+func TestBuildSnapshot_RouteP99_UsesPreferredTimes(t *testing.T) {
+	// Message times should be preferred over response times for the live P99.
+	routes := []RouteSnapshotInput{
+		{
+			Method:          "WS",
+			Path:            "/ws",
+			Requests:        10,
+			Failures:        1,
+			ResponseTimesMS: []float64{500, 600, 700},
+			MessageTimesMS:  []float64{10, 20, 30},
+		},
+	}
+	snap := BuildSnapshot(5, 60, routes, nil)
+	if len(snap.Routes) != 1 {
+		t.Fatalf("expected 1 route, got %d", len(snap.Routes))
+	}
+	// P99 should reflect message times (~30ms), not response times (~700ms)
+	if snap.Routes[0].P99 > 100 {
+		t.Errorf("P99 should use message times (~30ms), got %.1f", snap.Routes[0].P99)
+	}
+	if snap.Routes[0].HandshakeCount != 0 {
+		t.Errorf("handshake count should be 0 when no handshake times, got %d", snap.Routes[0].HandshakeCount)
+	}
+	if snap.Routes[0].MessageCount != 3 {
+		t.Errorf("message count want 3, got %d", snap.Routes[0].MessageCount)
+	}
+}
+
+func TestBuildSnapshot_RouteP99_HandshakeTimesExposed(t *testing.T) {
+	routes := []RouteSnapshotInput{
+		{
+			Method:           "WS",
+			Path:             "/ws",
+			Requests:         5,
+			HandshakeTimesMS: []float64{100, 200, 300},
+		},
+	}
+	snap := BuildSnapshot(5, 60, routes, nil)
+	if snap.Routes[0].HandshakeP99 == 0 {
+		t.Error("HandshakeP99 should be non-zero when handshake times are present")
+	}
+	if snap.Routes[0].HandshakeCount != 3 {
+		t.Errorf("HandshakeCount want 3, got %d", snap.Routes[0].HandshakeCount)
+	}
+}
+
+func TestBuildSnapshot_TotalsAccumulate(t *testing.T) {
+	routes := []RouteSnapshotInput{
+		{Method: "GET", Path: "/a", Requests: 100, Failures: 5},
+		{Method: "GET", Path: "/b", Requests: 200, Failures: 10},
+	}
+	snap := BuildSnapshot(10, 60, routes, nil)
+	if snap.TotalRequests != 300 {
+		t.Errorf("TotalRequests want 300, got %d", snap.TotalRequests)
+	}
+	if snap.TotalFailures != 15 {
+		t.Errorf("TotalFailures want 15, got %d", snap.TotalFailures)
+	}
+}
+
+func TestBuildSnapshot_HistoryBucket_PreferredTimesUsed(t *testing.T) {
+	buckets := map[int]*HistoryBucketInput{
+		1: {
+			Requests:        10,
+			Failures:        1,
+			ResponseTimesMS: []float64{500},
+			MessageTimesMS:  []float64{50},
+		},
+	}
+	snap := BuildSnapshot(1, 60, nil, buckets)
+	if len(snap.History) != 1 {
+		t.Fatalf("expected 1 history point, got %d", len(snap.History))
+	}
+	h := snap.History[0]
+	// P99 should be from message times (~50ms), not response times (~500ms)
+	if h.P99 > 200 {
+		t.Errorf("history P99 should use message times (~50ms), got %.1f", h.P99)
+	}
+}
+
+func TestBuildSnapshot_HistoryBucket_HandshakePercentilesSet(t *testing.T) {
+	buckets := map[int]*HistoryBucketInput{
+		1: {
+			Requests:         5,
+			HandshakeTimesMS: []float64{100, 200, 300, 400, 500},
+		},
+	}
+	snap := BuildSnapshot(1, 60, nil, buckets)
+	h := snap.History[0]
+	if h.HandshakeP99 == 0 {
+		t.Error("HandshakeP99 should be non-zero")
+	}
+	if h.HandshakeP50 == 0 {
+		t.Error("HandshakeP50 should be non-zero")
+	}
+}
+
+func TestBuildSnapshot_RouteHTTP_FallsBackToResponseTimes(t *testing.T) {
+	// HTTP routes have no message/handshake times; response times must be used.
+	routes := []RouteSnapshotInput{
+		{
+			Method:          "GET",
+			Path:            "/api",
+			Requests:        3,
+			ResponseTimesMS: []float64{100, 200, 300},
+		},
+	}
+	snap := BuildSnapshot(5, 60, routes, nil)
+	if snap.Routes[0].P99 < 250 {
+		t.Errorf("HTTP P99 should use response times (~300ms), got %.1f", snap.Routes[0].P99)
+	}
+}
+
+// Verify BuildSnapshot does not mutate the caller's slices (Percentile copies internally).
+func TestBuildSnapshot_DoesNotMutateInputSlices(t *testing.T) {
+	times := []float64{30, 10, 20}
+	original := append([]float64(nil), times...)
+	routes := []RouteSnapshotInput{
+		{Method: "GET", Path: "/", Requests: 3, ResponseTimesMS: times},
+	}
+	BuildSnapshot(1, 60, routes, nil)
+	for i, v := range times {
+		if v != original[i] {
+			t.Errorf("input slice mutated at index %d: want %v, got %v", i, original[i], v)
+		}
+	}
+}
+
+// Ensure domexec import is used for RouteResult type in cross-package compilation check.
+var _ domexec.RouteResult

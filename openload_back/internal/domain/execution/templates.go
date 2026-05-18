@@ -64,7 +64,10 @@ func ResolveTemplates(s string, vars map[string]string) string {
 		case "random_string":
 			n := 8
 			if len(parts) >= 2 {
-				if v, err := strconv.Atoi(parts[1]); err == nil && v >= 1 && v <= 256 {
+				if v, err := strconv.Atoi(parts[1]); err == nil && v >= 1 {
+					if v > 256 {
+						v = 256
+					}
 					n = v
 				}
 			}
