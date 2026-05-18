@@ -1133,7 +1133,7 @@ func websocketStatusCode(err error, httpResp *http.Response) int {
 
 func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPercent int) {
 	if result.Status == "" {
-		result.Status = "COMPLETED"
+		result.Status = domanalytics.RunStatusCompleted
 	}
 
 	if len(result.Routes) == 0 {
@@ -1149,15 +1149,15 @@ func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPe
 	}
 
 	if totalRequests == 0 {
-		result.Status = "FAILED"
+		result.Status = domanalytics.RunStatusFailed
 		return
 	}
 
 	failurePercent := (totalFailures * 100) / totalRequests
 	if failurePercent > failureThresholdPercent {
-		result.Status = "COMPLETED_WITH_ERRORS"
+		result.Status = domanalytics.RunStatusCompletedWithErrors
 	} else {
-		result.Status = "COMPLETED"
+		result.Status = domanalytics.RunStatusCompleted
 	}
 }
 
@@ -1186,16 +1186,6 @@ func applyInjections(msg string, vars map[string]string) string {
 	return msg
 }
 
-func marshalOrEmpty(data interface{}) string {
-	if data == nil {
-		return ""
-	}
-	jsonBytes, err := json.Marshal(data)
-	if err != nil {
-		return ""
-	}
-	return string(jsonBytes)
-}
 
 func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition, rotateIdx int64) (string, error) {
 	resolvedURL, err := buildRouteURL(baseURL, route, rotateIdx)

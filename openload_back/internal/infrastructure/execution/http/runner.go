@@ -164,27 +164,16 @@ func networkStatusCode(err error) int {
 	if err == nil {
 		return 0
 	}
-	msg := err.Error()
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "timeout") || strings.Contains(msg, "i/o timeout") || strings.Contains(msg, "deadline exceeded") {
+		return 504 // Gateway Timeout
+	}
 	if strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host") || strings.Contains(msg, "dial") {
 		return 502 // Bad Gateway — could not reach upstream
-	}
-	if strings.Contains(msg, "timeout") || strings.Contains(msg, "i/o timeout") {
-		return 504 // Gateway Timeout
 	}
 	return 502
 }
 
-// marshalOrEmpty marshals data to JSON string or returns empty string on error.
-func marshalOrEmpty(data interface{}) string {
-	if data == nil {
-		return ""
-	}
-	jsonBytes, err := json.Marshal(data)
-	if err != nil {
-		return ""
-	}
-	return string(jsonBytes)
-}
 
 
 func (a *runAccumulator) record(
@@ -883,10 +872,16 @@ func executeSetupRouteWithMetrics(
 	start := time.Now()
 	route = domexec.ResolveRouteTemplates(route, vars)
 	route = domexec.ApplyInjections(route, vars)
+
+	// Try to merge BodyTemplate into BodyPayload as a JSON object.
+	// If it's not a JSON object (array, string, etc.), we'll send the raw template bytes.
+	var rawTemplateBody []byte
 	if len(route.BodyPayload) == 0 && route.BodyTemplate != "" {
 		var parsed map[string]any
 		if err := json.Unmarshal([]byte(route.BodyTemplate), &parsed); err == nil {
 			route.BodyPayload = parsed
+		} else {
+			rawTemplateBody = []byte(route.BodyTemplate)
 		}
 	}
 
@@ -899,11 +894,17 @@ func executeSetupRouteWithMetrics(
 	if err != nil {
 		return time.Since(start).Seconds() * 1000, false, requestURL, "", "", "", "", 400
 	}
+	// Fall back to raw template bytes for non-JSON-object body templates.
+	if len(bodyBytes) == 0 && len(rawTemplateBody) > 0 {
+		bodyBytes = rawTemplateBody
+	}
 	bodyStr := ""
 	if len(route.BodyPayload) > 0 {
 		if b, err := json.Marshal(route.BodyPayload); err == nil {
 			bodyStr = string(b)
 		}
+	} else if len(rawTemplateBody) > 0 {
+		bodyStr = string(rawTemplateBody)
 	}
 
 	// Decouple from parent deadline to prevent context deadline collision.
@@ -991,6 +992,17 @@ func executeRouteRequest(
 	route = domexec.ApplyInjections(route, vars)
 	route = applyBodyParams(route, iterationCount)
 
+	// Try to parse BodyTemplate as JSON object; fall back to raw bytes for arrays/strings.
+	var rawTemplateBody []byte
+	if len(route.BodyPayload) == 0 && route.BodyTemplate != "" {
+		var parsed map[string]any
+		if err := json.Unmarshal([]byte(route.BodyTemplate), &parsed); err == nil {
+			route.BodyPayload = parsed
+		} else {
+			rawTemplateBody = []byte(route.BodyTemplate)
+		}
+	}
+
 	startedAt := time.Now()
 
 	requestURL, err := buildRouteURL(targetURL, route)
@@ -1002,6 +1014,9 @@ func executeRouteRequest(
 	if err != nil {
 		return routeRequestResult{recorded: true, responseTimeMS: elapsedMilliseconds(startedAt), statusCode: 400, actualURL: requestURL}
 	}
+	if len(bodyBytes) == 0 && len(rawTemplateBody) > 0 {
+		bodyBytes = rawTemplateBody
+	}
 
 	// Capture the rendered body string for error logging
 	bodyStr := ""
@@ -1009,6 +1024,8 @@ func executeRouteRequest(
 		if b, err := json.Marshal(route.BodyPayload); err == nil {
 			bodyStr = string(b)
 		}
+	} else if len(rawTemplateBody) > 0 {
+		bodyStr = string(rawTemplateBody)
 	}
 
 	// Decouple from parent deadline to prevent context deadline collision.
