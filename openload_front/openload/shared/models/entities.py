@@ -25,6 +25,11 @@ class RunEntity(BaseModel):
     kind: str = "http"
     has_report: bool = False
 
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalise_status(cls, v: object) -> str:
+        return (str(v) if v is not None else "").lower()
+
 
 class RequestStatEntity(BaseModel):
     """Per-route request statistics."""
@@ -174,6 +179,11 @@ class RunProgressEntity(BaseModel):
     error_events: list[ErrorEventEntity] | None = None
     history: list[HistoryDataEntity] | None = None
     model_config = ConfigDict(extra="ignore")
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalise_status(cls, v: object) -> str:
+        return (str(v) if v is not None else "").lower()
 
 
 class ScheduledRunEntity(BaseModel):

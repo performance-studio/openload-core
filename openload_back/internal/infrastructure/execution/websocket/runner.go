@@ -47,6 +47,10 @@ const routeReservoirSize = 10_000
 const historyReservoirSize = 500
 const maxStoredErrors = 10_000
 
+// noRotateIdx signals resolveParamValue to use its internal per-key round-robin counter
+// rather than an externally-supplied slot index.
+const noRotateIdx int64 = -1
+
 type routeAccumulator struct {
 	Method               string
 	Path                 string
@@ -617,7 +621,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 	client := &http.Client{}
 	route = domexec.ResolveRouteTemplates(route, vars)
 	route = domexec.ApplyInjections(route, vars)
-	targetURL, err := buildRouteURL(baseURL, route, -1)
+	targetURL, err := buildRouteURL(baseURL, route, noRotateIdx)
 	if err != nil {
 		acc.recordMessage(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
 		return
@@ -743,7 +747,7 @@ func httpStatusCode(err error, resp *http.Response) int {
 
 func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
-	targetURL, err := buildWebSocketRouteURL(baseURL, route, -1)
+	targetURL, err := buildWebSocketRouteURL(baseURL, route, noRotateIdx)
 	if err != nil {
 		acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
 		return
@@ -843,7 +847,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 	var fixedTargetURL string
 	if !route.RotateOnReconnect {
 		var err error
-		fixedTargetURL, err = buildWebSocketRouteURL(baseURL, route, -1)
+		fixedTargetURL, err = buildWebSocketRouteURL(baseURL, route, noRotateIdx)
 		if err != nil {
 			acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
 			return

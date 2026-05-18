@@ -20,6 +20,26 @@ from ..shared.models import RequestStatEntity, RunEntity
 from ..shared.utils.formatting import format_json
 
 
+def _percentile_key(metric_mode: str, result_filter: str, percentile: str) -> str:
+    """Return the dict/attribute key for the requested latency metric and result filter combination.
+
+    metric_mode: "auto" | "message" | "handshake"
+    result_filter: "all" | "passed" | "failed"
+    percentile: "p50" | "p75" | "p95" | "p99"
+    """
+    if metric_mode == "auto":
+        if result_filter == "passed":
+            return f"pass_{percentile}"
+        if result_filter == "failed":
+            return f"fail_{percentile}"
+        return percentile
+    if result_filter == "passed":
+        return f"{metric_mode}_pass_{percentile}"
+    if result_filter == "failed":
+        return f"{metric_mode}_fail_{percentile}"
+    return f"{metric_mode}_{percentile}"
+
+
 def _enrich_event(e: dict) -> dict:
     """Add response_headers_items: list of [key, value] pairs parsed from response_headers JSON."""
     raw = e.get("response_headers", "")
@@ -127,10 +147,7 @@ class RunAnalyticsState(rx.State):
         self.selected_route = ""
         self.scenario_role_filter = ""
         self.response_time_metric_mode = "auto"
-        run = get_run(run_id)
-        if run is not None:
-            run = run.model_copy(update={"status": (run.status or "").lower()})
-        self.run_data = run
+        self.run_data = get_run(run_id)
         self.request_stats = get_request_stats(run_id, self.scenario_role_filter)
         # Pre-select the first main route so the chart shows primary traffic by default.
         # "all" in the dropdown still shows the full aggregated time-series.
@@ -212,9 +229,7 @@ class RunAnalyticsState(rx.State):
                 error_events_total_live = result.total
                 _last_errors_at = now
 
-            # Normalize status to lowercase so HTTP ("completed") and
-            # WebSocket ("COMPLETED", "COMPLETED_WITH_ERRORS") both match.
-            status = (data.status or "running").lower()
+            status = data.status or "running"
             raw = getattr(data, "history", [])
 
             # If live updates were disabled and the run is still active, skip
@@ -274,7 +289,7 @@ class RunAnalyticsState(rx.State):
 
                     final_request_stats = get_request_stats(run_id, "")
 
-                    final_status = (final_data.status or "running").lower()
+                    final_status = final_data.status or "running"
                     final_raw = getattr(final_data, "history", [])
 
                     async with self:
@@ -343,7 +358,6 @@ class RunAnalyticsState(rx.State):
 
                     async with self:
                         if run_data is not None:
-                            run_data = run_data.model_copy(update={"status": (run_data.status or "").lower()})
                             self.run_data = run_data
                         if history_data:
                             self.analytics_chart_data = chart_data
@@ -715,7 +729,7 @@ class RunAnalyticsState(rx.State):
         data = AnalyticsAPIClient.get_run_progress(self._current_run_id)
 
         if data is not None:
-            status = (data.status or "running").lower()
+            status = data.status or "running"
 
             raw_history = getattr(data, "history", [])
             if raw_history:
@@ -852,26 +866,17 @@ class RunAnalyticsState(rx.State):
 
         sla = float(self.p99_threshold)
         metric_mode = self.response_time_metric_mode_effective
+        result_filter = self.response_time_result_filter
 
-        def percentile_key(percentile: str) -> str:
-            if metric_mode == "auto":
-                if self.response_time_result_filter == "passed":
-                    return f"pass_{percentile}"
-                if self.response_time_result_filter == "failed":
-                    return f"fail_{percentile}"
-                return percentile
-            if self.response_time_result_filter == "passed":
-                return f"{metric_mode}_pass_{percentile}"
-            if self.response_time_result_filter == "failed":
-                return f"{metric_mode}_fail_{percentile}"
-            return f"{metric_mode}_{percentile}"
+        def pkey(percentile: str) -> str:
+            return _percentile_key(metric_mode, result_filter, percentile)
 
         # --- No route selected ---
         if not self.selected_route:
-            p50_key = percentile_key("p50")
-            p75_key = percentile_key("p75")
-            p95_key = percentile_key("p95")
-            p99_key = percentile_key("p99")
+            p50_key = pkey("p50")
+            p75_key = pkey("p75")
+            p95_key = pkey("p95")
+            p99_key = pkey("p99")
             return [
                 {
                     **d,
@@ -900,10 +905,10 @@ class RunAnalyticsState(rx.State):
         req_fraction = stat.requests / total_reqs
         fail_fraction = (stat.failures / total_fails) if (total_fails > 0 and stat.failures > 0) else 0.0
 
-        p50 = getattr(stat, percentile_key("p50"), 0.0)
-        p75 = getattr(stat, percentile_key("p75"), 0.0)
-        p95 = getattr(stat, percentile_key("p95"), 0.0)
-        p99 = getattr(stat, percentile_key("p99"), 0.0)
+        p50 = getattr(stat, pkey("p50"), 0.0)
+        p75 = getattr(stat, pkey("p75"), 0.0)
+        p95 = getattr(stat, pkey("p95"), 0.0)
+        p99 = getattr(stat, pkey("p99"), 0.0)
 
         return [
             {

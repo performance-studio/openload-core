@@ -177,12 +177,13 @@ func TestPercentile_P100(t *testing.T) {
 // ── BuildSnapshot ─────────────────────────────────────────────────────────────
 
 func TestBuildSnapshot_EmptyInputs(t *testing.T) {
-	snap := BuildSnapshot(0, 60, nil, nil)
+	// elapsed=0, durationSec=0 → maxTS=0, so no history points are generated.
+	snap := BuildSnapshot(0, 0, nil, nil)
 	if snap.TotalRequests != 0 || snap.TotalFailures != 0 {
 		t.Errorf("empty snapshot: want 0 requests/failures, got %d/%d", snap.TotalRequests, snap.TotalFailures)
 	}
 	if len(snap.Routes) != 0 || len(snap.History) != 0 {
-		t.Errorf("empty snapshot: expected no routes or history")
+		t.Errorf("empty snapshot: expected no routes or history, got routes=%d history=%d", len(snap.Routes), len(snap.History))
 	}
 }
 
@@ -247,6 +248,7 @@ func TestBuildSnapshot_TotalsAccumulate(t *testing.T) {
 }
 
 func TestBuildSnapshot_HistoryBucket_PreferredTimesUsed(t *testing.T) {
+	// elapsed=0 → maxTS=min(1,60)=1, so only bucket[1] is emitted.
 	buckets := map[int]*HistoryBucketInput{
 		1: {
 			Requests:        10,
@@ -255,7 +257,7 @@ func TestBuildSnapshot_HistoryBucket_PreferredTimesUsed(t *testing.T) {
 			MessageTimesMS:  []float64{50},
 		},
 	}
-	snap := BuildSnapshot(1, 60, nil, buckets)
+	snap := BuildSnapshot(0, 60, nil, buckets)
 	if len(snap.History) != 1 {
 		t.Fatalf("expected 1 history point, got %d", len(snap.History))
 	}
@@ -273,7 +275,7 @@ func TestBuildSnapshot_HistoryBucket_HandshakePercentilesSet(t *testing.T) {
 			HandshakeTimesMS: []float64{100, 200, 300, 400, 500},
 		},
 	}
-	snap := BuildSnapshot(1, 60, nil, buckets)
+	snap := BuildSnapshot(0, 60, nil, buckets)
 	h := snap.History[0]
 	if h.HandshakeP99 == 0 {
 		t.Error("HandshakeP99 should be non-zero")
