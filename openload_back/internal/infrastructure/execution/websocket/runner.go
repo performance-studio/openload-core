@@ -22,7 +22,7 @@ import (
 	infraexec "openload-backend/internal/infrastructure/execution"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
 )
 
 // Runner implements domain/execution.Runner for WebSocket load tests.
@@ -764,48 +764,20 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 		acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
 		return
 	}
-	dialTimeout := infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS)
-	dialCtx := context.WithoutCancel(ctx)
-	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
-	defer cancel()
 
-	dialer := websocket.Dialer{
-		HandshakeTimeout: dialTimeout,
-	}
-
-	// Build request headers from route configuration
-	requestHeaders := make(http.Header)
-	for key, val := range route.Headers {
-		if strVal, ok := val.(string); ok {
-			requestHeaders.Set(key, strVal)
-		}
-	}
-
-	start := time.Now()
-	conn, httpResp, err := dialer.DialContext(dialCtx, targetURL, requestHeaders)
-	dialLatency := float64(time.Since(start).Milliseconds())
-
-	// Capture response headers for error reporting
-	respHeaders := ""
-	if httpResp != nil && httpResp.Header != nil {
-		respHeaders = marshalHeaders(httpResp.Header)
-	}
-
-	if err != nil {
-		acc.recordHandshake(route, dialLatency, false, websocketStatusCode(err, httpResp), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+	conn, dialResp, respHeaders, dialLatency, dialErr := dialWebSocket(ctx, targetURL, route.Headers)
+	if dialErr != nil {
+		acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
 		return
 	}
-	defer conn.Close()
+	defer conn.Close(websocket.StatusNormalClosure, "")
 
 	msg := extractMessageText(route.BodyPayload)
 	msg = applyInjections(msg, vars)
 	if msg != "" {
-		if err := setWriteDeadlineFromContext(conn, ctx, route.TimeoutMS); err != nil {
-			acc.recordMessage(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
-			return
-		}
-		start = time.Now()
-		err = conn.WriteMessage(websocket.TextMessage, []byte(msg))
+		writeCtx := ctxWithWriteDeadline(ctx, route.TimeoutMS)
+		start := time.Now()
+		err = conn.Write(writeCtx, websocket.MessageText, []byte(msg))
 		sendLatency := float64(time.Since(start).Milliseconds())
 
 		if err != nil {
@@ -819,16 +791,9 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 		readTimeout = 5 * time.Second
 	}
 
-	if err := setReadDeadlineFromContext(conn, ctx, readTimeout); err != nil {
-		if msg != "" {
-			acc.recordMessage(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
-		} else {
-			acc.recordHandshake(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
-		}
-		return
-	}
-	start = time.Now()
-	_, data, err := conn.ReadMessage()
+	readCtx := ctxWithReadDeadline(ctx, readTimeout)
+	start := time.Now()
+	_, data, err := conn.Read(readCtx)
 	recvLatency := float64(time.Since(start).Milliseconds())
 
 	if err == nil {
@@ -905,9 +870,10 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 		if !exists || conn == nil {
 			var respHeaders string
 			var dialErr error
-			conn, respHeaders, dialLatency, dialErr = dialWebSocket(ctx, targetURL, route.Headers)
+			var dialResp *http.Response
+			conn, dialResp, respHeaders, dialLatency, dialErr = dialWebSocket(ctx, targetURL, route.Headers)
 			if dialErr != nil {
-				acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, nil), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+				acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
 				// Brief backoff before retrying to avoid tight reconnect loops.
 				select {
 				case <-ctx.Done():
@@ -924,7 +890,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 			return
 		case wsLoopReconnect:
 			if connPool[targetURL] != nil {
-				_ = connPool[targetURL].Close()
+				_ = connPool[targetURL].Close(websocket.StatusGoingAway, "")
 			}
 			delete(connPool, targetURL)
 			continue
@@ -971,38 +937,50 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 			acc.recordHandshake(route, responseTimeMS, false, statusCode, 0, int(activeUsers.Load()), msg, targetURL, "")
 		}
 		if msg != "" {
-			if err := setWriteDeadlineFromContext(conn, ctx, route.TimeoutMS); err != nil {
-				acc.recordMessage(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
-				return wsLoopReconnect
-			}
 			sendStart := time.Now()
-			err := conn.WriteMessage(websocket.TextMessage, []byte(msg))
+			err := conn.Write(ctxWithWriteDeadline(ctx, route.TimeoutMS), websocket.MessageText, []byte(msg))
 			sendLatency := float64(time.Since(sendStart).Milliseconds())
 
 			if err != nil {
+				// Run ended cleanly — discard the in-flight write, don't record as failure.
+				if ctx.Err() != nil {
+					return wsLoopDone
+				}
 				acc.recordMessage(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), msg, targetURL, "")
 				return wsLoopReconnect
 			}
 		}
 
 		// Receive response with timeout
-		if err := setReadDeadlineFromContext(conn, ctx, readTimeout); err != nil {
-			recordReadFailure(0, websocketStatusCode(err, nil))
-			return wsLoopReconnect
-		}
 		recvStart := time.Now()
-		_, data, err := conn.ReadMessage()
+		_, data, err := conn.Read(ctxWithReadDeadline(ctx, readTimeout))
 		recvLatency := float64(time.Since(recvStart).Milliseconds())
 
 		if err != nil {
-			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
+			// Run ended cleanly — context was cancelled while read was in-flight.
+			if ctx.Err() != nil {
+				return wsLoopDone
+			}
+			// Detect close frames from the server (normal or abnormal).
+			// StatusGoingAway (1001) and StatusAbnormalClosure (1006) are expected
+			// on passive/keep-alive routes; anything else is an unexpected close.
+			if code := websocket.CloseStatus(err); code != -1 {
+				if code != websocket.StatusGoingAway && code != websocket.StatusAbnormalClosure {
+					if msg == "" && receivedCount >= 2 {
+						return wsLoopReconnect
+					}
+					recordReadFailure(recvLatency, int(code))
+					return wsLoopReconnect
+				}
+				// Going-away / abnormal closure → silent reconnect for passive routes.
 				if msg == "" && receivedCount >= 2 {
 					return wsLoopReconnect
 				}
-				recordReadFailure(recvLatency, websocketStatusCode(err, nil))
+				recordReadFailure(recvLatency, int(code))
 				return wsLoopReconnect
 			}
-			if strings.Contains(err.Error(), "i/o timeout") {
+			// Read timed out (context deadline exceeded on readCtx).
+			if errors.Is(err, context.DeadlineExceeded) {
 				if msg == "" && receivedCount == 0 {
 					statusCode := route.SLA.ExpectedStatusCode
 					if statusCode == 0 {
@@ -1024,13 +1002,13 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 					acc.recordMessage(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
 				}
 				return wsLoopReconnect
-			} else {
-				if msg == "" && receivedCount >= 2 {
-					return wsLoopReconnect
-				}
-				recordReadFailure(recvLatency, websocketStatusCode(err, nil))
+			}
+			// All other network errors (connection reset, broken pipe, etc.).
+			if msg == "" && receivedCount >= 2 {
 				return wsLoopReconnect
 			}
+			recordReadFailure(recvLatency, websocketStatusCode(err, nil))
+			return wsLoopReconnect
 		} else {
 			// Validate response and record result
 			valid := infraexec.ValidateResponse(route, data)
@@ -1072,52 +1050,63 @@ func routeKey(route domexec.RouteDefinition) string {
 	return route.Method + " " + route.Path
 }
 
-func dialWebSocket(ctx context.Context, targetURL string, routeHeaders map[string]any) (*websocket.Conn, string, float64, error) {
+// dialWebSocket opens a WebSocket connection and returns the conn, the http.Response
+// (non-nil even on error for HTTP-level failures like 429), marshalled response headers,
+// dial latency, and any error.
+func dialWebSocket(ctx context.Context, targetURL string, routeHeaders map[string]any) (*websocket.Conn, *http.Response, string, float64, error) {
 	dialTimeout := infraexec.CalculateRequestTimeout(ctx, 0)
-	dialCtx := context.WithoutCancel(ctx)
-	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
+	dialCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dialTimeout)
 	defer cancel()
 
-	dialer := websocket.Dialer{
-		HandshakeTimeout: dialTimeout,
-	}
-	requestHeaders := make(http.Header)
+	headers := make(http.Header)
 	for key, val := range routeHeaders {
-		requestHeaders.Set(key, fmt.Sprint(val))
+		headers.Set(key, fmt.Sprint(val))
 	}
+
 	start := time.Now()
-	conn, httpResp, err := dialer.DialContext(dialCtx, targetURL, requestHeaders)
+	conn, resp, err := websocket.Dial(dialCtx, targetURL, &websocket.DialOptions{
+		HTTPHeader: headers,
+	})
 	dialLatency := float64(time.Since(start).Milliseconds())
+
 	respHeaders := ""
-	if httpResp != nil && httpResp.Header != nil {
-		respHeaders = marshalHeaders(httpResp.Header)
+	if resp != nil && resp.Header != nil {
+		respHeaders = marshalHeaders(resp.Header)
 	}
-	return conn, respHeaders, dialLatency, err
+	return conn, resp, respHeaders, dialLatency, err
 }
 
 func closeAllConnections(connPool map[string]*websocket.Conn) {
 	for _, conn := range connPool {
 		if conn != nil {
-			conn.Close()
+			conn.Close(websocket.StatusGoingAway, "")
 		}
 	}
 }
 
-func setReadDeadlineFromContext(conn *websocket.Conn, ctx context.Context, readTimeout time.Duration) error {
+// ctxWithReadDeadline returns a context that expires at the earlier of:
+// the parent context deadline and now+readTimeout. The returned context is
+// detached from parent cancellation so a parent cancel does not race with the read;
+// the deadline still naturally stops the read when the run ends.
+func ctxWithReadDeadline(parent context.Context, readTimeout time.Duration) context.Context {
 	deadline := time.Now().Add(readTimeout)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-		deadline = ctxDeadline
+	if d, ok := parent.Deadline(); ok && d.Before(deadline) {
+		deadline = d
 	}
-	return conn.SetReadDeadline(deadline)
+	ctx, _ := context.WithDeadline(context.WithoutCancel(parent), deadline) //nolint:govet
+	return ctx
 }
 
-func setWriteDeadlineFromContext(conn *websocket.Conn, ctx context.Context, timeoutMS int) error {
-	writeTimeout := infraexec.CalculateRequestTimeout(ctx, timeoutMS)
+// ctxWithWriteDeadline returns a context capped at the parent deadline or
+// the per-route write timeout (whichever is sooner).
+func ctxWithWriteDeadline(parent context.Context, timeoutMS int) context.Context {
+	writeTimeout := infraexec.CalculateRequestTimeout(parent, timeoutMS)
 	deadline := time.Now().Add(writeTimeout)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-		deadline = ctxDeadline
+	if d, ok := parent.Deadline(); ok && d.Before(deadline) {
+		deadline = d
 	}
-	return conn.SetWriteDeadline(deadline)
+	ctx, _ := context.WithDeadline(context.WithoutCancel(parent), deadline) //nolint:govet
+	return ctx
 }
 
 func websocketStatusCode(err error, httpResp *http.Response) int {
@@ -1125,29 +1114,27 @@ func websocketStatusCode(err error, httpResp *http.Response) int {
 		if httpResp != nil {
 			return httpResp.StatusCode
 		}
-		return websocket.CloseNormalClosure
+		return int(websocket.StatusNormalClosure)
 	}
 
-	var closeErr *websocket.CloseError
-	if errors.As(err, &closeErr) {
-		return closeErr.Code
+	if code := websocket.CloseStatus(err); code != -1 {
+		return int(code)
 	}
 
 	if httpResp != nil && httpResp.StatusCode > 0 {
 		return httpResp.StatusCode
 	}
 
-	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "i/o timeout") {
-		return websocket.CloseAbnormalClosure
+	if errors.Is(err, context.DeadlineExceeded) {
+		return int(websocket.StatusAbnormalClosure)
 	}
 	if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "unexpected EOF") {
-		return websocket.CloseAbnormalClosure
+		return int(websocket.StatusAbnormalClosure)
 	}
 
 	// All other network-level errors (connection reset, broken pipe, etc.) are
-	// abnormal closures — no WebSocket close frame was received. 1002 is reserved
-	// for actual WebSocket protocol violations sent by the remote endpoint.
-	return websocket.CloseAbnormalClosure
+	// abnormal closures — no WebSocket close frame was received.
+	return int(websocket.StatusAbnormalClosure)
 }
 
 func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPercent int) {

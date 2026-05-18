@@ -41,7 +41,7 @@ def _percentile_key(metric_mode: str, result_filter: str, percentile: str) -> st
 
 
 def _enrich_event(e: dict) -> dict:
-    """Return a copy of e with response_headers_items added (parsed from response_headers JSON)."""
+    """Return a copy of e with response_headers_items and pre-formatted fields added."""
     raw = e.get("response_headers", "")
     items: list[list[str]] = []
     if raw:
@@ -51,7 +51,12 @@ def _enrich_event(e: dict) -> dict:
                 items = [[k, str(v)] for k, v in sorted(parsed.items())]
         except Exception:
             pass
-    return {**e, "response_headers_items": items}
+    return {
+        **e,
+        "response_headers_items": items,
+        # Pre-format here so Reflex templates can render without :.2f on a Var
+        "response_time_ms_str": f"{e.get('response_time_ms', 0):.2f}",
+    }
 
 
 class RunAnalyticsState(rx.State):
@@ -772,10 +777,10 @@ class RunAnalyticsState(rx.State):
         """Delete the run."""
         result = AnalyticsAPIClient.delete_run(self._current_run_id)
         if result.ok:
-            yield rx.toast("Run deleted", duration=3000)
-            yield rx.redirect("/analytics")
+            yield rx.toast.success("Run deleted", duration=3000)
+            yield rx.redirect(self.back_url)
         else:
-            yield rx.toast("Failed to delete run", duration=3000)
+            yield rx.toast.error("Failed to delete run", duration=3000)
 
     def toggle_series(self, series_name: str) -> None:
         """Toggle visibility of a series in the performance chart."""
@@ -987,6 +992,10 @@ class RunAnalyticsState(rx.State):
         self.run_data = None
         self.request_stats = []
         self.error_events = []
+        self.analytics_chart_data = []
+        self.error_events_total = 0
+        self.error_page = 0
+        self.error_logs_page = 0
         self.selected_route = ""
         self.scenario_role_filter = ""
         self.response_time_result_filter = "all"

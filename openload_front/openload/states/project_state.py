@@ -403,7 +403,8 @@ class ProjectState(rx.State):
         if result.ok:
             self.show_edit_dialog = False
             self.show_delete_dialog = False
-            return rx.redirect("/projects")
+            yield rx.toast.success("Project deleted", duration=3000)
+            yield rx.redirect("/projects")
         else:
             self.error_message = result.error
 
@@ -504,7 +505,8 @@ class ProjectState(rx.State):
         self.is_submitting = False
         if result.ok:
             self.show_service_delete_dialog = False
-            return rx.redirect(f"/project/{self.s_project_iid}")
+            yield rx.toast.success("Service deleted", duration=3000)
+            yield rx.redirect(f"/project/{self.s_project_iid}")
         else:
             self.error_message = result.error
 

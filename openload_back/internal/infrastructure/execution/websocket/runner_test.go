@@ -11,7 +11,7 @@ import (
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
 )
 
 // TestRenderBodyTemplate validates template rendering with parameter substitution.

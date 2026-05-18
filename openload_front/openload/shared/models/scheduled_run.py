@@ -60,6 +60,7 @@ class ScheduledRunData(BaseModel):
     project_iid: str = ""
     service_iid: str = ""
     routes: list[dict] = []
+    scenarios: list[dict] = []
     last_run_at: str = ""
     next_run_at: str = ""
     created_at: str = ""

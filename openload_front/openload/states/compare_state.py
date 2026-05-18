@@ -220,7 +220,7 @@ class CompareState(rx.State):
                     date_label = dt.strftime("%d-%m-%y")
                     date_parsed[date_label] = dt
                 except Exception:
-                    pass
+                    logger.debug("Failed to parse date label: %s", created_at)
 
             stats = self.runs_stats.get(run_id, [])
 
@@ -336,6 +336,10 @@ class CompareState(rx.State):
         Supports compact range syntax: ?runs=run_A-run_B,run_C,run_D-run_E
         Ranges are expanded via the backend before fetching data.
         """
+        self.runs_data = {}
+        self.runs_stats = {}
+        self.available_routes = []
+        self.graph_route = "all"
         try:
             url = str(self.router.url)
             runs_param = parse_query_param(url, "runs")

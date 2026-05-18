@@ -12,15 +12,6 @@ def scheduled_run_detail() -> rx.Component:
     """Scheduled run detail page."""
     return base_page(
         rx.vstack(
-            # Auto-redirect to list after deletion or if no run is loaded
-            rx.cond(
-                ScheduledRunsState.is_deleted,
-                rx.script("window.location.href = '/scheduled-runs'"),
-            ),
-            rx.cond(
-                (ScheduledRunsState.error_message != "") & (~ScheduledRunsState.is_loading),
-                rx.script("window.location.href = '/scheduled-runs'"),
-            ),
             # Show spinner while loading
             rx.cond(
                 ScheduledRunsState.is_loading,

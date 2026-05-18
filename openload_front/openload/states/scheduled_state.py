@@ -126,8 +126,9 @@ class ScheduledRunsState(rx.State):
         """Load execution history for a scheduled run."""
         try:
             result = get_scheduled_run_executions(scheduled_run_id)
-            self.related_runs = [r.model_dump() for r in result]
+            self.related_runs = [r.model_dump() for r in result.runs]
         except Exception as e:
+            logger.error(f"Load executions error: {e}", exc_info=True)
             self.error_message = str(e)
             self.related_runs = []
 
@@ -173,25 +174,27 @@ class ScheduledRunsState(rx.State):
             except Exception as e:
                 self.error_message = str(e)
 
-    def delete_current_scheduled_run(self) -> None:
+    def delete_current_scheduled_run(self):
         """Delete the current scheduled run and redirect on success."""
-        if self.current_scheduled_run.scheduled_run_id:
-            self.deletion_in_progress = True
-            sched_id = self.current_scheduled_run.scheduled_run_id
-            try:
-                response = delete_scheduled_run(sched_id)
-                # Only trigger redirect and clear state if deletion succeeded
-                if response.ok:
-                    # Remove from the list too
-                    self.scheduled_runs = [r for r in self.scheduled_runs if r.scheduled_run_id != sched_id]
-                    self.current_scheduled_run = ScheduledRunData()
-                    self.is_deleted = True
-                else:
-                    self.error_message = response.error
-            except Exception as e:
-                self.error_message = str(e)
-            finally:
+        if not self.current_scheduled_run.scheduled_run_id:
+            return
+        self.deletion_in_progress = True
+        sched_id = self.current_scheduled_run.scheduled_run_id
+        try:
+            response = delete_scheduled_run(sched_id)
+            if response.ok:
+                self.scheduled_runs = [r for r in self.scheduled_runs if r.scheduled_run_id != sched_id]
+                self.current_scheduled_run = ScheduledRunData()
                 self.deletion_in_progress = False
+                yield rx.toast.success("Scheduled run deleted", duration=3000)
+                yield rx.redirect("/scheduled-runs")
+                return
+            else:
+                self.error_message = response.error
+        except Exception as e:
+            self.error_message = str(e)
+        finally:
+            self.deletion_in_progress = False
 
     @rx.var
     def _scheduled_run_id_from_params(self) -> str:
@@ -290,15 +293,15 @@ class ScheduledRunsState(rx.State):
 
     def on_mount_edit(self) -> None:
         """On mount for edit scheduled run page — loads data then yields prefill to LoadTestState."""
-        from ..load_test.state import LoadTestState
+        from .load_test_state import LoadTestState
 
+        self.error_message = ""
         sched_id = self._scheduled_run_id_from_params
         if not sched_id:
             return
 
         self.editing_sched_id = sched_id
         self.is_loading = True
-        self.error_message = ""
 
         try:
             run_data = get_scheduled_run(sched_id)
@@ -319,7 +322,7 @@ class ScheduledRunsState(rx.State):
 
     def update_scheduled_run(self) -> None:
         """Delegate update to LoadTestState which owns all form values."""
-        from ..load_test.state import LoadTestState
+        from .load_test_state import LoadTestState
 
         yield LoadTestState.submit_scheduled_run_edit()
 

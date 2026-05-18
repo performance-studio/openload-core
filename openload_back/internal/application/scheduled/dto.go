@@ -1,68 +1,62 @@
 package scheduled
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // CreateScheduledRunRequest is the request to create a scheduled run.
+// Routes and Scenarios are kept as raw JSON so no route fields (extractors,
+// validators, WS-specific fields, etc.) are lost during round-trip.
 type CreateScheduledRunRequest struct {
-	Name            string                   `json:"name"`
-	Kind            string                   `json:"kind"`
-	TargetURL       string                   `json:"target_url"`
-	LoadProfile     string                   `json:"load_profile"`
-	LoadMode        string                   `json:"load_mode"`
-	LoadShape       LoadShapeRequest         `json:"load_shape"`
-	Routes          []RouteDefinitionRequest `json:"routes"`
-	CronExpression  string                   `json:"cron_expression"`
-	ProjectIID      string                   `json:"project_iid,omitempty"`
-	ServiceIID      string                   `json:"service_iid,omitempty"`
-	ProjectID       *uint                    `json:"-"`
-	ServiceID       *uint                    `json:"-"`
+	Name                       string          `json:"name"`
+	Kind                       string          `json:"kind"`
+	TargetURL                  string          `json:"target_url"`
+	LoadProfile                string          `json:"load_profile"`
+	LoadMode                   string          `json:"load_mode"`
+	LoadShape                  LoadShapeRequest `json:"load_shape"`
+	Routes                     json.RawMessage `json:"routes,omitempty"`
+	Scenarios                  json.RawMessage `json:"scenarios,omitempty"`
+	WebSocketFailurePercentage int             `json:"ws_failure_percentage,omitempty"`
+	CronExpression             string          `json:"cron_expression"`
+	ProjectIID                 string          `json:"project_iid,omitempty"`
+	ServiceIID                 string          `json:"service_iid,omitempty"`
+	ProjectID                  *uint           `json:"-"`
+	ServiceID                  *uint           `json:"-"`
 }
 
 type LoadShapeRequest struct {
-	LoadValue       int `json:"load_value"`
-	RampUpSeconds   int `json:"ramp_up_seconds"`
-	DurationSeconds int `json:"duration_seconds"`
-}
-
-type RouteDefinitionRequest struct {
-	Method          string         `json:"method"`
-	Path            string         `json:"path"`
-	Scheme          *string        `json:"scheme,omitempty"`
-	HTTPVersion     *string        `json:"http_version,omitempty"`
-	Headers         map[string]any `json:"headers,omitempty"`
-	QueryParams     map[string]any `json:"query_params,omitempty"`
-	PathParams      map[string]any `json:"path_params,omitempty"`
-	BodyPayload     map[string]any `json:"body_payload,omitempty"`
-	Weight          int            `json:"weight"`
-	SuccessCriteria RouteSuccessCriteriaRequest `json:"success_criteria"`
-}
-
-type RouteSuccessCriteriaRequest struct {
-	ExpectedStatusCode int `json:"expected_status_code"`
-	P99LatencyMS       int `json:"p99_latency_ms"`
+	LoadValue             int `json:"load_value"`
+	RampUpSeconds         int `json:"ramp_up_seconds"`
+	DurationSeconds       int `json:"duration_seconds"`
+	WarmupDurationSeconds int `json:"warmup_duration_seconds,omitempty"`
+	WarmupRPS             int `json:"warmup_rps,omitempty"`
+	WarmupWorkers         int `json:"warmup_workers,omitempty"`
 }
 
 // ScheduledRunResponse is the response for a scheduled run.
 type ScheduledRunResponse struct {
-	ID              uint                     `json:"id"`
-	ScheduledRunID  string                   `json:"scheduled_run_id"`
-	Name            string                   `json:"name"`
-	Kind            string                   `json:"kind"`
-	TargetURL       string                   `json:"target_url"`
-	LoadProfile     string                   `json:"load_profile"`
-	LoadMode        string                   `json:"load_mode"`
-	LoadValue       int                      `json:"load_value"`
-	RampUpSeconds   int                      `json:"ramp_up_seconds"`
-	DurationSeconds int                      `json:"duration_seconds"`
-	CronExpression  string                   `json:"cron_expression"`
-	IsActive        bool                     `json:"is_active"`
-	ProjectIID      string                   `json:"project_iid,omitempty"`
-	ServiceIID      string                   `json:"service_iid,omitempty"`
-	Routes          []map[string]interface{} `json:"routes,omitempty"`
-	LastRunAt       *time.Time               `json:"last_run_at,omitempty"`
-	NextRunAt       *time.Time               `json:"next_run_at,omitempty"`
-	CreatedAt       time.Time                `json:"created_at"`
-	UpdatedAt       time.Time                `json:"updated_at"`
+	ID                         uint                     `json:"id"`
+	ScheduledRunID             string                   `json:"scheduled_run_id"`
+	Name                       string                   `json:"name"`
+	Kind                       string                   `json:"kind"`
+	TargetURL                  string                   `json:"target_url"`
+	LoadProfile                string                   `json:"load_profile"`
+	LoadMode                   string                   `json:"load_mode"`
+	LoadValue                  int                      `json:"load_value"`
+	RampUpSeconds              int                      `json:"ramp_up_seconds"`
+	DurationSeconds            int                      `json:"duration_seconds"`
+	CronExpression             string                   `json:"cron_expression"`
+	IsActive                   bool                     `json:"is_active"`
+	ProjectIID                 string                   `json:"project_iid,omitempty"`
+	ServiceIID                 string                   `json:"service_iid,omitempty"`
+	Routes                     []map[string]interface{} `json:"routes,omitempty"`
+	Scenarios                  []map[string]interface{} `json:"scenarios,omitempty"`
+	WebSocketFailurePercentage int                      `json:"ws_failure_percentage,omitempty"`
+	LastRunAt                  *time.Time               `json:"last_run_at,omitempty"`
+	NextRunAt                  *time.Time               `json:"next_run_at,omitempty"`
+	CreatedAt                  time.Time                `json:"created_at"`
+	UpdatedAt                  time.Time                `json:"updated_at"`
 }
 
 // ListScheduledRunsRequest is the request to list scheduled runs.
@@ -81,15 +75,17 @@ type ToggleScheduledRunRequest struct {
 
 // UpdateScheduledRunRequest is the request to update a scheduled run.
 type UpdateScheduledRunRequest struct {
-	Name           string                    `json:"name"`
-	CronExpression string                    `json:"cron_expression"`
-	TargetURL      string                    `json:"target_url"`
-	LoadProfile    string                    `json:"load_profile"`
-	LoadMode       string                    `json:"load_mode"`
-	LoadShape      LoadShapeRequest          `json:"load_shape"`
-	Routes         []RouteDefinitionRequest  `json:"routes"`
-	ProjectIID     string                    `json:"project_iid,omitempty"`
-	ServiceIID     string                    `json:"service_iid,omitempty"`
-	ProjectID      *uint                     `json:"-"`
-	ServiceID      *uint                     `json:"-"`
+	Name                       string          `json:"name"`
+	CronExpression             string          `json:"cron_expression"`
+	TargetURL                  string          `json:"target_url"`
+	LoadProfile                string          `json:"load_profile"`
+	LoadMode                   string          `json:"load_mode"`
+	LoadShape                  LoadShapeRequest `json:"load_shape"`
+	Routes                     json.RawMessage `json:"routes,omitempty"`
+	Scenarios                  json.RawMessage `json:"scenarios,omitempty"`
+	WebSocketFailurePercentage int             `json:"ws_failure_percentage,omitempty"`
+	ProjectIID                 string          `json:"project_iid,omitempty"`
+	ServiceIID                 string          `json:"service_iid,omitempty"`
+	ProjectID                  *uint           `json:"-"`
+	ServiceID                  *uint           `json:"-"`
 }

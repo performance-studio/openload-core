@@ -359,21 +359,38 @@ def run_info_grid() -> rx.Component:
 
 
 def _error_detail_section(title: str, content: str) -> rx.Component:
-    """Render a single error detail section with syntax highlighting."""
+    """Render a single error detail section."""
     return rx.cond(
         content,
         rx.vstack(
             rx.text(title, size="2", weight="bold"),
-            rx.box(
-                rx.code_block(content, language="json", width="100%"),
+            # rx.el.pre instead of rx.code_block: Prism applies its own
+            # overflow-x:auto and white-space:pre to the inner <pre> which
+            # bypasses any wrapper constraints. rx.el.pre gives us direct control.
+            rx.el.pre(
+                content,
+                font_size="11px",
+                font_family="monospace",
+                white_space="pre-wrap",
+                word_break="break-all",
+                overflow_wrap="break-word",
+                overflow_x="hidden",
+                overflow_y="auto",
+                max_height="200px",
                 width="100%",
                 max_width="100%",
-                overflow_x="auto",
-                max_height="200px",
-                overflow_y="auto",
+                min_width="0",
+                margin="0",
+                padding="0.5rem",
+                box_sizing="border-box",
+                background=rx.color("gray", 3),
+                border_radius="4px",
+                border="1px solid",
+                border_color=rx.color("gray", 5),
             ),
             spacing="1",
             width="100%",
+            min_width="0",
         ),
         rx.vstack(
             rx.text(title, size="2", weight="bold"),
@@ -420,13 +437,17 @@ def _response_headers_table(items: rx.Var[list[list[str]]]) -> rx.Component:
                 ),
                 max_height="200px",
                 overflow_y="auto",
+                overflow_x="auto",
                 width="100%",
+                max_width="100%",
+                min_width="0",
                 border="1px solid",
                 border_color=rx.color("gray", 4),
                 border_radius="4px",
             ),
             spacing="1",
             width="100%",
+            min_width="0",
         ),
         rx.vstack(
             rx.text("Response Headers", size="2", weight="bold"),
@@ -459,7 +480,7 @@ def _error_item(evt: dict[str, Any]) -> rx.Component:
                     title=evt["route_path"],
                 ),
                 rx.badge(evt["status_code"], width="60px", color_scheme="red"),
-                rx.text(f"{evt['response_time_ms']:.2f}ms", size="2", width="80px"),
+                rx.text(evt["response_time_ms_str"], "ms", size="2", width="80px"),
                 spacing="2",
                 width="100%",
                 align="center",
@@ -468,18 +489,29 @@ def _error_item(evt: dict[str, Any]) -> rx.Component:
             padding="0.4rem 0.5rem",
             list_style="none",
         ),
-        rx.vstack(
-            rx.divider(),
-            _error_detail_section("Request Headers", evt["request_headers"]),
-            _error_detail_section("Query Params", evt["query_params"]),
-            _error_detail_section("Request Body", evt["request_body"]),
-            _error_detail_section("Response Body", evt["response_body"]),
-            _response_headers_table(evt["response_headers_items"].to(list[list[str]])),
-            spacing="2",
+        rx.box(
+            rx.vstack(
+                rx.divider(),
+                _error_detail_section("Request Headers", evt["request_headers"]),
+                _error_detail_section("Query Params", evt["query_params"]),
+                _error_detail_section("Request Body", evt["request_body"]),
+                _error_detail_section("Response Body", evt["response_body"]),
+                _response_headers_table(evt["response_headers_items"].to(list[list[str]])),
+                spacing="2",
+                width="100%",
+                min_width="0",
+            ),
             width="100%",
+            max_width="100%",
+            min_width="0",
+            overflow_x="hidden",
             padding="0.5rem",
+            box_sizing="border-box",
         ),
         width="100%",
+        max_width="100%",
+        min_width="0",
+        overflow_x="hidden",
         border_bottom="1px solid",
         border_color=rx.color("gray", 4),
     )
@@ -531,13 +563,18 @@ def failure_logs_section() -> rx.Component:
                         rx.foreach(RunAnalyticsState.error_events, _error_item),
                         spacing="0",
                         width="100%",
+                        max_width="100%",
+                        min_width="0",
                     ),
                     height="500px",
                     overflow_y="auto",
+                    overflow_x="hidden",
                     border="1px solid",
                     border_color=rx.color("gray", 4),
                     border_radius="0.25rem",
                     width="100%",
+                    max_width="100%",
+                    min_width="0",
                 ),
                 # Pagination buttons (not scrollable)
                 rx.hstack(

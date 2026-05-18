@@ -7,7 +7,7 @@ from ...states import ScheduledRunsState
 from .common import scheduled_run_card
 
 
-@rx.page(route="/scheduled-runs", title="Scheduled Runs")
+@rx.page(route="/scheduled-runs", title="Scheduled Runs", on_load=ScheduledRunsState.on_mount_list)
 def scheduled_runs() -> rx.Component:
     """Scheduled runs list page."""
     return base_page(
@@ -137,6 +137,5 @@ def scheduled_runs() -> rx.Component:
             height="100vh",
             spacing="0",
             overflow="hidden",
-            on_mount=ScheduledRunsState.on_mount_list,
         )
     )

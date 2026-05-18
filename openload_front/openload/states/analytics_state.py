@@ -74,6 +74,7 @@ class AnalyticsState(rx.State):
 
     def on_mount(self):
         """Load runs and projects on mount."""
+        self.error_message = ""
         # Load projects for select (cached)
         try:
             projects = get_projects()

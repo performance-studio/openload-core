@@ -180,6 +180,9 @@ class LoadTestState(GrpcRouteState):
             self.projects_list = []
 
     def on_mount_combined(self):
+        self.submission_error = False
+        self.submission_message = ""
+        self.last_response = ""
         self._load_projects()
         self.load_datasets()
         warnings = self.on_mount_prefill()  # must run after datasets are loaded so dataset_id can be restored
@@ -935,6 +938,38 @@ class LoadTestState(GrpcRouteState):
 
         self.close_import_dialog()
 
+    def _reset_all(self) -> None:
+        """Reset all form state to defaults (called after successful submission)."""
+        self.active_tab = "http"
+        self.test_name = ""
+        self.target_url = ""
+        self.set_load_profile("smoke")
+        self.http_routes = [default_route()]
+        self.ws_routes = [default_ws_route()]
+        self.grpc_routes = [default_grpc_route()]
+        self.scenarios = []
+        self.active_scenario_id = "main"
+        self.editing_scenario_id = ""
+        self.editing_scenario_label = ""
+        self.enable_warmup = False
+        self.warmup_duration_seconds = "0"
+        self.warmup_rps = ""
+        self.warmup_workers = ""
+        self.run_type = "single"
+        self.cron_expression = ""
+        self.cron_valid = True
+        self.is_editing_scheduled_run = False
+        self.editing_sched_id = ""
+        self.selected_project_iid = ""
+        self.selected_service_iid = ""
+        self.submission_error = False
+        self.submission_message = ""
+        self.last_response = ""
+        self.is_submitting = False
+        self.paste_dialog_open = False
+        self.paste_payload_text = ""
+        self.paste_payload_error = ""
+
     def reset_http_form(self) -> None:
         self.test_name = ""
         self.target_url = ""
@@ -1558,6 +1593,7 @@ class LoadTestState(GrpcRouteState):
         # Validate numeric fields before sending
         field_errors = self._validate_numeric_fields()
         if field_errors:
+            self.submission_error = True
             for msg in field_errors:
                 yield rx.toast.error(msg, duration=5000)
             self.is_submitting = False
@@ -1591,7 +1627,9 @@ class LoadTestState(GrpcRouteState):
             response = self._create_scheduled_run(payload)
             scheduled_run_id = (response.data or {}).get("scheduled_run_id")
             if response.ok and scheduled_run_id:
-                self.submission_message = f"Scheduled run created: {scheduled_run_id}"
+                self._reset_all()
+                yield rx.redirect("/scheduled-runs")
+                return
             else:
                 error = response.error or "Unknown error"
                 if "already exists" in error:
@@ -1600,22 +1638,23 @@ class LoadTestState(GrpcRouteState):
                     )
                 else:
                     self.submission_message = f"Scheduled run creation failed: {error}"
+                self.is_submitting = False
+                self.submission_error = True
+                self.last_response = json.dumps(response.data or {}, indent=2, ensure_ascii=True)
         else:
             response = MutationResponse.model_validate(create_run_safe(payload))
             run_id = (response.data or {}).get("run_id")
             if response.ok and run_id:
-                self.submission_message = f"Run request created for {run_id}."
-                self.is_submitting = False
+                self._reset_all()
                 yield rx.redirect(f"/analytics/run?run_id={run_id}")
                 return
             else:
                 error = response.error or "Unknown error"
                 self.submission_message = f"Run request failed: {error}"
+                self.is_submitting = False
+                self.submission_error = True
+                self.last_response = json.dumps(response.data or {}, indent=2, ensure_ascii=True)
                 yield rx.toast.error(f"Run failed: {error}", duration=6000)
-
-        self.is_submitting = False
-        self.submission_error = not response.ok
-        self.last_response = json.dumps(response.data or {}, indent=2, ensure_ascii=True)
 
     def _create_scheduled_run(self, payload: dict) -> MutationResponse:
         try:
@@ -1629,21 +1668,15 @@ class LoadTestState(GrpcRouteState):
             self.submission_message = "No scheduled run ID — cannot save."
             return
 
-        payload = {
-            "name": self.test_name or "Untitled load test",
-            "target_url": self.target_url,
-            "load_profile": self.load_profile,
-            "load_mode": self.load_mode,
-            "load_shape": {
-                "load_value": int(self.load_value or "0"),
-                "ramp_up_seconds": int(self.ramp_up_seconds or "0"),
-                "duration_seconds": int(self.duration_seconds or "0"),
-            },
-            "cron_expression": self.cron_expression,
-            "routes": self.get_serialized_routes(),
-            "project_iid": self.selected_project_iid or "",
-            "service_iid": self.selected_service_iid or "",
-        }
+        # Use the full payload builder (includes scenarios, routes, all fields)
+        if self.active_tab == "websocket":
+            payload = deepcopy(self.ws_payload)
+        elif self.active_tab == "grpc":
+            payload = deepcopy(self.grpc_payload)
+        else:
+            payload = deepcopy(self.http_payload)
+
+        payload["cron_expression"] = self.cron_expression
 
         try:
             response = update_scheduled_run(self.editing_sched_id, payload)
@@ -1684,7 +1717,7 @@ class LoadTestState(GrpcRouteState):
             if service_iid:
                 self.selected_service_iid = service_iid
         except Exception:
-            pass
+            logger.debug("on_mount_prefill: failed to parse URL params", exc_info=True)
         return []
 
     def _load_ws_route_config(self, route_config: dict) -> WebSocketRouteConfig:
@@ -1997,33 +2030,34 @@ class LoadTestState(GrpcRouteState):
                 warnings.append("The dataset attached to this run no longer exists — dataset cleared.")
 
         except Exception:
-            pass
+            logger.warning("_check_prefill_warnings failed", exc_info=True)
         return warnings
 
     def prefill_from_scheduled_run(self, run_data: dict) -> None:
         try:
             self.is_editing_scheduled_run = True
             self.editing_sched_id = run_data.get("scheduled_run_id", "")
-            self._load_projects()
-
-            self.test_name = run_data.get("name", "")
-            self.target_url = run_data.get("target_url", "")
-            self.active_tab = run_data.get("kind", "http")
-            self.load_profile = run_data.get("load_profile", "smoke")
-            self.load_mode = run_data.get("load_mode", "workers")
-            self.load_value = str(run_data.get("load_value", "10"))
-            self.ramp_up_seconds = str(run_data.get("ramp_up_seconds", "10"))
-            self.duration_seconds = str(run_data.get("duration_seconds", "60"))
             self.run_type = "scheduled"
             self.cron_expression = run_data.get("cron_expression", "")
+            self._load_projects()
 
-            routes = run_data.get("routes", [])
-            if routes and self.active_tab == "http":
-                http_routes = []
-                for route_config in routes:
-                    route = self._load_route_config(route_config)
-                    http_routes.append(route)
-                self.http_routes = http_routes
+            # Build a config dict in _apply_config_dict format so routes,
+            # scenarios, warmup and all other fields are loaded correctly.
+            config = {
+                "name": run_data.get("name", ""),
+                "kind": run_data.get("kind", "http"),
+                "target_url": run_data.get("target_url", ""),
+                "load_profile": run_data.get("load_profile", "smoke"),
+                "load_mode": run_data.get("load_mode", "workers"),
+                "load_shape": {
+                    "load_value": run_data.get("load_value", 10),
+                    "ramp_up_seconds": run_data.get("ramp_up_seconds", 10),
+                    "duration_seconds": run_data.get("duration_seconds", 60),
+                },
+                "routes": run_data.get("routes", []),
+                "scenarios": run_data.get("scenarios", []),
+            }
+            self._apply_config_dict(config)
 
             project_iid = run_data.get("project_iid", "")
             service_iid = run_data.get("service_iid", "")
@@ -2031,8 +2065,8 @@ class LoadTestState(GrpcRouteState):
                 self.on_select_project(project_iid)
             if service_iid:
                 self.selected_service_iid = service_iid
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"prefill_from_scheduled_run error: {e}", exc_info=True)
 
     def open_paste_dialog(self):
         self.paste_dialog_open = True

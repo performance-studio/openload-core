@@ -198,6 +198,7 @@ class ScheduledRunEntity(BaseModel):
     load_value: int = 0
     load_shape: dict = {}
     routes: list[dict] = []
+    scenarios: list[dict] = []
     project_iid: str = ""
     service_iid: str = ""
     is_active: bool = True
