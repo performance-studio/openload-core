@@ -79,9 +79,23 @@ func TestResolveTemplates_RandomInt_InRange(t *testing.T) {
 		if err != nil {
 			t.Fatalf("random_int returned non-integer %q: %v", out, err)
 		}
-		if v < 10 || v >= 20 {
-			t.Errorf("random_int %d out of [10,20)", v)
+		if v < 10 || v > 20 {
+			t.Errorf("random_int %d out of [10,20]", v)
 		}
+	}
+}
+
+func TestResolveTemplates_RandomInt_InclusiveUpperBound(t *testing.T) {
+	seenMax := false
+	for i := 0; i < 2000; i++ {
+		out := ResolveTemplates("{{random_int:10:20}}", noVars())
+		if out == "20" {
+			seenMax = true
+			break
+		}
+	}
+	if !seenMax {
+		t.Fatalf("random_int never produced upper bound 20")
 	}
 }
 
@@ -91,8 +105,8 @@ func TestResolveTemplates_RandomInt_Defaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("random_int (defaults) returned non-integer %q", out)
 	}
-	if v < 0 || v >= 100 {
-		t.Errorf("random_int default %d out of [0,100)", v)
+	if v < 0 || v > 100 {
+		t.Errorf("random_int default %d out of [0,100]", v)
 	}
 }
 

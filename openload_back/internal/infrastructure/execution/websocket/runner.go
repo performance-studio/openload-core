@@ -765,7 +765,7 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 		return
 	}
 
-	conn, dialResp, respHeaders, dialLatency, dialErr := dialWebSocket(ctx, targetURL, route.Headers)
+	conn, dialResp, respHeaders, dialLatency, dialErr := dialWebSocket(ctx, targetURL, route, noRotateIdx)
 	if dialErr != nil {
 		acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
 		return
@@ -844,6 +844,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 		}
 
 		targetURL := fixedTargetURL
+		dialRotateIdx := noRotateIdx
 		if route.RotateOnReconnect {
 			var err error
 			// Advance a single per-route counter once so every query/path param
@@ -852,6 +853,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 			routeRotateKey := route.Method + " " + route.Path + "|rotate"
 			rotActual, _ := acc.rotateCounters.LoadOrStore(routeRotateKey, new(atomic.Int64))
 			rotateIdx := rotActual.(*atomic.Int64).Add(1) - 1
+			dialRotateIdx = rotateIdx
 			targetURL, err = buildWebSocketRouteURL(baseURL, route, rotateIdx)
 			if err != nil {
 				acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
@@ -871,7 +873,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 			var respHeaders string
 			var dialErr error
 			var dialResp *http.Response
-			conn, dialResp, respHeaders, dialLatency, dialErr = dialWebSocket(ctx, targetURL, route.Headers)
+			conn, dialResp, respHeaders, dialLatency, dialErr = dialWebSocket(ctx, targetURL, route, dialRotateIdx)
 			if dialErr != nil {
 				acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
 				// Brief backoff before retrying to avoid tight reconnect loops.
@@ -918,9 +920,17 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 	}
 	receivedCount := 0
 
+	// Determine close frame code/reason for this route.
+	closeCode := websocket.StatusNormalClosure
+	if route.CloseCode > 0 {
+		closeCode = websocket.StatusCode(route.CloseCode)
+	}
+	closeReason := route.CloseReason
+
 	for time.Now().Before(endTime) {
 		select {
 		case <-ctx.Done():
+			_ = conn.Close(closeCode, closeReason)
 			return wsLoopDone
 		default:
 		}
@@ -944,6 +954,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 			if err != nil {
 				// Run ended cleanly — discard the in-flight write, don't record as failure.
 				if ctx.Err() != nil {
+					_ = conn.Close(closeCode, closeReason)
 					return wsLoopDone
 				}
 				acc.recordMessage(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), msg, targetURL, "")
@@ -959,6 +970,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 		if err != nil {
 			// Run ended cleanly — context was cancelled while read was in-flight.
 			if ctx.Err() != nil {
+				_ = conn.Close(closeCode, closeReason)
 				return wsLoopDone
 			}
 			// Detect close frames from the server (normal or abnormal).
@@ -991,11 +1003,13 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 					// instead of read-timeout duration so response-time charts stay meaningful.
 					acc.recordHandshake(route, dialLatency, true, statusCode, 0, int(activeUsers.Load()), msg, targetURL, "")
 					if ctx.Err() != nil {
+						_ = conn.Close(closeCode, closeReason)
 						return wsLoopDone
 					}
 					return wsLoopReconnect
 				}
 				if msg == "" && ctx.Err() != nil {
+					_ = conn.Close(closeCode, closeReason)
 					return wsLoopDone
 				}
 				if msg != "" {
@@ -1035,12 +1049,14 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 		if messageInterval > 0 {
 			select {
 			case <-ctx.Done():
+				_ = conn.Close(closeCode, closeReason)
 				return wsLoopDone
 			case <-time.After(messageInterval):
 			}
 		}
 	}
 
+	_ = conn.Close(closeCode, closeReason)
 	return wsLoopDone
 }
 
@@ -1053,14 +1069,15 @@ func routeKey(route domexec.RouteDefinition) string {
 // dialWebSocket opens a WebSocket connection and returns the conn, the http.Response
 // (non-nil even on error for HTTP-level failures like 429), marshalled response headers,
 // dial latency, and any error.
-func dialWebSocket(ctx context.Context, targetURL string, routeHeaders map[string]any) (*websocket.Conn, *http.Response, string, float64, error) {
+func dialWebSocket(ctx context.Context, targetURL string, route domexec.RouteDefinition, rotateIdx int64) (*websocket.Conn, *http.Response, string, float64, error) {
 	dialTimeout := infraexec.CalculateRequestTimeout(ctx, 0)
 	dialCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dialTimeout)
 	defer cancel()
 
 	headers := make(http.Header)
-	for key, val := range routeHeaders {
-		headers.Set(key, fmt.Sprint(val))
+	for key, val := range route.Headers {
+		stableKey := route.Method + " " + route.Path + "|header|" + key
+		headers.Set(key, resolveHeaderValue(val, stableKey, rotateIdx))
 	}
 
 	start := time.Now()
@@ -1079,7 +1096,7 @@ func dialWebSocket(ctx context.Context, targetURL string, routeHeaders map[strin
 func closeAllConnections(connPool map[string]*websocket.Conn) {
 	for _, conn := range connPool {
 		if conn != nil {
-			conn.Close(websocket.StatusGoingAway, "")
+			_ = conn.Close(websocket.StatusNormalClosure, "")
 		}
 	}
 }
@@ -1190,6 +1207,52 @@ func applyInjections(msg string, vars map[string]string) string {
 		msg = strings.ReplaceAll(msg, "$"+key, val)
 	}
 	return msg
+}
+
+func resolveHeaderValue(val any, stableKey string, rotateIdx int64) string {
+	m, ok := val.(map[string]any)
+	if !ok {
+		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
+	}
+
+	rawValues, hasValues := m["values"]
+	if !hasValues {
+		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
+	}
+
+	var values []string
+	switch v := rawValues.(type) {
+	case []any:
+		for _, item := range v {
+			values = append(values, fmt.Sprint(item))
+		}
+	case []string:
+		values = v
+	}
+	if len(values) == 0 {
+		return ""
+	}
+	if len(values) == 1 {
+		return domexec.ResolveTemplates(values[0], nil)
+	}
+
+	strategy, _ := m["strategy"].(string)
+	selected := values[0]
+	switch strategy {
+	case "random":
+		selected = values[rand.Intn(len(values))]
+	case "round-robin":
+		if rotateIdx >= 0 {
+			selected = values[int(rotateIdx)%len(values)]
+			break
+		}
+		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
+		counter := actual.(*atomic.Int64)
+		idx := int(counter.Add(1)-1) % len(values)
+		selected = values[idx]
+	}
+
+	return domexec.ResolveTemplates(selected, nil)
 }
 
 
@@ -1304,7 +1367,8 @@ var roundRobinCounters sync.Map
 func resolveParamValue(val any, stableKey string, rotateIdx int64) string {
 	m, ok := val.(map[string]any)
 	if !ok {
-		return fmt.Sprint(autoDetectType(fmt.Sprint(val)))
+		raw := fmt.Sprint(autoDetectType(fmt.Sprint(val)))
+		return domexec.ResolveTemplates(raw, nil)
 	}
 
 	rawValues, hasValues := m["values"]
@@ -1325,23 +1389,25 @@ func resolveParamValue(val any, stableKey string, rotateIdx int64) string {
 		return ""
 	}
 	if len(values) == 1 {
-		return values[0]
+		return domexec.ResolveTemplates(values[0], nil)
 	}
 
 	strategy, _ := m["strategy"].(string)
+	selected := values[0]
 	switch strategy {
 	case "random":
-		return values[rand.Intn(len(values))]
+		selected = values[rand.Intn(len(values))]
 	case "round-robin":
 		if rotateIdx >= 0 {
 			// Use externally-provided index so all params in one URL-build share the same slot.
-			return values[int(rotateIdx)%len(values)]
+			selected = values[int(rotateIdx)%len(values)]
+			break
 		}
 		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
 		counter := actual.(*atomic.Int64)
 		idx := int(counter.Add(1)-1) % len(values)
-		return values[idx]
-	default:
-		return values[0]
+		selected = values[idx]
 	}
+
+	return domexec.ResolveTemplates(selected, nil)
 }

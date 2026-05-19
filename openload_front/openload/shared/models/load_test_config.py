@@ -113,6 +113,8 @@ class WebSocketRouteConfig(BaseModel):
     p99_latency_ms: str = "5000"
     timeout_ms: str = "0"
     rotate_on_reconnect: bool = False
+    close_code: str = "1000"
+    close_reason: str = ""
     extractors: list[ExtractorConfig] = Field(default_factory=list)
     injections: list[InjectionConfig] = Field(default_factory=list)
     dataset_injections: list[InjectionConfig] = Field(default_factory=list)

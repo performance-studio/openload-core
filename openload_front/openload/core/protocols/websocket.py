@@ -12,6 +12,31 @@ EXTRACTOR_SOURCE_OPTIONS = ["body", "header", "status"]
 INJECTION_INTO_OPTIONS = ["path", "query", "header", "body"]
 VALIDATOR_TYPE_OPTIONS = ["exact", "regex", "jsonpath"]
 
+# Valid WebSocket close status codes (wire-sendable per RFC 6455 + IANA registry).
+WS_CLOSE_CODE_OPTIONS = [
+    "1000", "1001", "1002", "1003",
+    "1007", "1008", "1009", "1010",
+    "1011", "1012", "1013", "1014",
+]
+
+_WS_CLOSE_CODE_TOOLTIP = (
+    "Supported WebSocket close codes:\n"
+    "1000 – Normal Closure\n"
+    "1001 – Going Away\n"
+    "1002 – Protocol Error\n"
+    "1003 – Unsupported Data\n"
+    "1007 – Invalid Frame Payload Data\n"
+    "1008 – Policy Violation\n"
+    "1009 – Message Too Big\n"
+    "1010 – Mandatory Extension\n"
+    "1011 – Internal Error\n"
+    "1012 – Service Restart\n"
+    "1013 – Try Again Later\n"
+    "1014 – Bad Gateway\n"
+    "3000–3999 – Library / framework range\n"
+    "4000–4999 – Private / application range"
+)
+
 
 def _update_ws_route(index: int, field: str):
     return lambda value: LoadTestState.update_active_ws_route(index, field, value)  # type: ignore[reportCallIssue]
@@ -209,6 +234,53 @@ class WebSocketProtocol(ProtocolPlugin):
                         ),
                         rx.text(
                             "How long to wait for each server message before timing out.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="2",
+                        align="start",
+                        width="100%",
+                    ),
+                    columns="2",
+                    spacing="4",
+                    width="100%",
+                ),
+                rx.grid(
+                    rx.vstack(
+                        rx.hstack(
+                            rx.text("Close Code", size="3", weight="bold"),
+                            rx.tooltip(
+                                rx.icon("info", size=14, color=rx.color("gray", 10)),
+                                content=_WS_CLOSE_CODE_TOOLTIP,
+                            ),
+                            spacing="1",
+                            align="center",
+                        ),
+                        rx.select(
+                            WS_CLOSE_CODE_OPTIONS,
+                            value=route.close_code,
+                            on_change=_update_ws_route(index, "close_code"),
+                            width="100%",
+                        ),
+                        rx.text(
+                            "Status code sent in the close frame at test end.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="2",
+                        align="start",
+                        width="100%",
+                    ),
+                    rx.vstack(
+                        rx.text("Close Reason", size="3", weight="bold"),
+                        rx.input(
+                            placeholder="(empty)",
+                            value=route.close_reason,
+                            on_change=_update_ws_route(index, "close_reason"),
+                            width="100%",
+                        ),
+                        rx.text(
+                            "Optional reason text in the close frame (max 123 bytes).",
                             size="2",
                             color=rx.color("gray", 11),
                         ),

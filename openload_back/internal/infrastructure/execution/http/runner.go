@@ -917,7 +917,8 @@ func executeSetupRouteWithMetrics(
 	}
 
 	for key, value := range route.Headers {
-		req.Header.Set(key, fmt.Sprint(value))
+		stableKey := route.Method + " " + route.Path + "|header|" + key
+		req.Header.Set(key, resolveHeaderValue(value, stableKey))
 	}
 	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -1043,7 +1044,8 @@ func executeRouteRequest(
 	}
 
 	for key, value := range route.Headers {
-		req.Header.Set(key, fmt.Sprint(value))
+		stableKey := route.Method + " " + route.Path + "|header|" + key
+		req.Header.Set(key, resolveHeaderValue(value, stableKey))
 	}
 	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -1345,7 +1347,8 @@ func resolveParamValue(val any, stableKey string) string {
 	m, ok := val.(map[string]any)
 	if !ok {
 		// Plain value — auto-detect type then convert to string for URL use
-		return fmt.Sprint(autoDetectType(fmt.Sprint(val)))
+		raw := fmt.Sprint(autoDetectType(fmt.Sprint(val)))
+		return domexec.ResolveTemplates(raw, nil)
 	}
 
 	rawValues, hasValues := m["values"]
@@ -1366,21 +1369,64 @@ func resolveParamValue(val any, stableKey string) string {
 		return ""
 	}
 	if len(values) == 1 {
-		return values[0]
+		return domexec.ResolveTemplates(values[0], nil)
 	}
 
 	strategy, _ := m["strategy"].(string)
+	selected := values[0]
 	switch strategy {
 	case "random":
-		return values[rand.Intn(len(values))]
+		selected = values[rand.Intn(len(values))]
 	case "round-robin":
 		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
 		counter := actual.(*atomic.Int64)
 		idx := int(counter.Add(1)-1) % len(values)
-		return values[idx]
-	default: // "single" or anything else
-		return values[0]
+		selected = values[idx]
 	}
+
+	return domexec.ResolveTemplates(selected, nil)
+}
+
+func resolveHeaderValue(val any, stableKey string) string {
+	m, ok := val.(map[string]any)
+	if !ok {
+		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
+	}
+
+	rawValues, hasValues := m["values"]
+	if !hasValues {
+		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
+	}
+
+	var values []string
+	switch v := rawValues.(type) {
+	case []any:
+		for _, item := range v {
+			values = append(values, fmt.Sprint(item))
+		}
+	case []string:
+		values = v
+	}
+	if len(values) == 0 {
+		return ""
+	}
+	if len(values) == 1 {
+		return domexec.ResolveTemplates(values[0], nil)
+	}
+
+	strategy, _ := m["strategy"].(string)
+	selected := values[0]
+	switch strategy {
+	case "random":
+		selected = values[rand.Intn(len(values))]
+	case "round-robin":
+		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
+		counter := actual.(*atomic.Int64)
+		idx := int(counter.Add(1)-1) % len(values)
+		selected = values[idx]
+	}
+
+	return domexec.ResolveTemplates(selected, nil)
 }
 
 func routeKey(route domexec.RouteDefinition) string {

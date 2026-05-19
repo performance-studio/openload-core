@@ -19,7 +19,7 @@ var templateRegex = regexp.MustCompile(`\{\{([^}]+)\}\}`)
 //	{{uuid}}                        random UUID
 //	{{timestamp}}                   current Unix timestamp (seconds)
 //	{{iso_date}}                    current UTC date as YYYY-MM-DD
-//	{{random_int:min:max}}          random integer in [min, max)
+	//	{{random_int:min:max}}          random integer in [min, max]
 //	{{random_string:n}}             n-char random alphanumeric string
 //	{{random_email}}                random email like xxxxxxxx@example.com
 //	{{time:now:unix}}               current Unix timestamp
@@ -57,10 +57,10 @@ func ResolveTemplates(s string, vars map[string]string) string {
 					maxVal = v
 				}
 			}
-			if maxVal <= minVal {
-				maxVal = minVal + 1
+			if maxVal < minVal {
+				maxVal = minVal
 			}
-			return strconv.Itoa(minVal + rand.Intn(maxVal-minVal))
+			return strconv.Itoa(minVal + rand.Intn(maxVal-minVal+1))
 		case "random_string":
 			n := 8
 			if len(parts) >= 2 {

@@ -48,10 +48,10 @@ func (uc *UseCase) resolveTemplates(s string, vars map[string]string) string {
 				fmt.Sscanf(parts[1], "%d", &minVal)
 				fmt.Sscanf(parts[2], "%d", &maxVal)
 			}
-			if maxVal <= minVal {
-				maxVal = minVal + 1
+			if maxVal < minVal {
+				maxVal = minVal
 			}
-			return strconv.Itoa(minVal + rand.Intn(maxVal-minVal))
+			return strconv.Itoa(minVal + rand.Intn(maxVal-minVal+1))
 		case "random_string":
 			n := 8
 			if len(parts) >= 2 {

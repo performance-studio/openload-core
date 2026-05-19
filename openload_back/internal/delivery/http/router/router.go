@@ -2,10 +2,13 @@ package router
 
 import (
 	"openload-backend/internal/delivery/http/handlers"
+	"openload-backend/internal/delivery/http/openapi"
+
 	"github.com/gofiber/fiber/v3"
 )
 
 func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler) {
+	openapi.Register(app)
 	app.Get("/health", analytics.Health)
 
 	v1 := app.Group("/api/v1")

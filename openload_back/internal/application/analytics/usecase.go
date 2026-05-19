@@ -845,6 +845,8 @@ func buildRouteDefinition(r RouteDefinitionRequest) (domexec.RouteDefinition, er
 		ReadTimeoutMS:     r.ReadTimeoutMS,
 		TimeoutMS:         r.TimeoutMS,
 		RotateOnReconnect: r.RotateOnReconnect,
+		CloseCode:         r.CloseCode,
+		CloseReason:       r.CloseReason,
 		SLA: domexec.RouteSLA{
 			ExpectedStatusCode: r.SuccessCriteria.ExpectedStatusCode,
 			P99LatencyMS:       r.SuccessCriteria.P99LatencyMS,

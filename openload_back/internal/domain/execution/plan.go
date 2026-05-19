@@ -81,6 +81,8 @@ type RouteDefinition struct {
 	ReadTimeoutMS      int         // WebSocket: timeout waiting for server response (ms); 0 = 5000
 	TimeoutMS          int         // HTTP/gRPC: request timeout in milliseconds; 0 = use default (10s)
 	RotateOnReconnect  bool        // WebSocket: re-resolve round-robin params on every reconnect (token rotation)
+	CloseCode          int         // WebSocket: close frame status code (0 = 1000 Normal Closure)
+	CloseReason        string      // WebSocket: close frame reason text (max 123 bytes)
 }
 
 type BodyParam struct {

@@ -146,6 +146,20 @@ func TestResolveTemplates_RandomInt(t *testing.T) {
 	}
 }
 
+func TestResolveTemplates_RandomInt_InclusiveUpperBound(t *testing.T) {
+	uc := &UseCase{}
+	seenMax := false
+	for i := 0; i < 2000; i++ {
+		if uc.resolveTemplates("{{random_int:1:10}}", nil) == "10" {
+			seenMax = true
+			break
+		}
+	}
+	if !seenMax {
+		t.Fatalf("random_int never produced upper bound 10")
+	}
+}
+
 func TestResolveTemplates_RandomString(t *testing.T) {
 	uc := &UseCase{}
 	result := uc.resolveTemplates("{{random_string:5}}", nil)
