@@ -1,4 +1,4 @@
-package execution
+﻿package execution
 
 import (
 	"regexp"
@@ -8,13 +8,14 @@ import (
 	"time"
 )
 
-// ── helpers ──────────────────────────────────────────────────────────────────
+// â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func noVars() map[string]string { return map[string]string{} }
 
-// ── passthrough ───────────────────────────────────────────────────────────────
+// â”€â”€ passthrough â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_NoPlaceholder(t *testing.T) {
+	t.Parallel()
 	in := "hello world"
 	if got := ResolveTemplates(in, noVars()); got != in {
 		t.Errorf("want %q, got %q", in, got)
@@ -22,14 +23,16 @@ func TestResolveTemplates_NoPlaceholder(t *testing.T) {
 }
 
 func TestResolveTemplates_Empty(t *testing.T) {
+	t.Parallel()
 	if got := ResolveTemplates("", noVars()); got != "" {
 		t.Errorf("want empty, got %q", got)
 	}
 }
 
-// ── uuid ──────────────────────────────────────────────────────────────────────
+// â”€â”€ uuid â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_UUID(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{uuid}}", noVars())
 	// 8-4-4-4-12 hex with dashes
 	uuidRe := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{8}[0-9a-f]{4}$`)
@@ -39,6 +42,7 @@ func TestResolveTemplates_UUID(t *testing.T) {
 }
 
 func TestResolveTemplates_UUID_Unique(t *testing.T) {
+	t.Parallel()
 	a := ResolveTemplates("{{uuid}}", noVars())
 	b := ResolveTemplates("{{uuid}}", noVars())
 	if a == b {
@@ -46,9 +50,10 @@ func TestResolveTemplates_UUID_Unique(t *testing.T) {
 	}
 }
 
-// ── timestamp / iso_date ──────────────────────────────────────────────────────
+// â”€â”€ timestamp / iso_date â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_Timestamp(t *testing.T) {
+	t.Parallel()
 	before := time.Now().Unix()
 	out := ResolveTemplates("{{timestamp}}", noVars())
 	after := time.Now().Unix()
@@ -63,6 +68,7 @@ func TestResolveTemplates_Timestamp(t *testing.T) {
 }
 
 func TestResolveTemplates_ISODate(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{iso_date}}", noVars())
 	_, err := time.Parse("2006-01-02", out)
 	if err != nil {
@@ -70,9 +76,10 @@ func TestResolveTemplates_ISODate(t *testing.T) {
 	}
 }
 
-// ── random_int ────────────────────────────────────────────────────────────────
+// â”€â”€ random_int â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_RandomInt_InRange(t *testing.T) {
+	t.Parallel()
 	for range 100 {
 		out := ResolveTemplates("{{random_int:10:20}}", noVars())
 		v, err := strconv.Atoi(out)
@@ -86,6 +93,7 @@ func TestResolveTemplates_RandomInt_InRange(t *testing.T) {
 }
 
 func TestResolveTemplates_RandomInt_InclusiveUpperBound(t *testing.T) {
+	t.Parallel()
 	seenMax := false
 	for i := 0; i < 2000; i++ {
 		out := ResolveTemplates("{{random_int:10:20}}", noVars())
@@ -100,6 +108,7 @@ func TestResolveTemplates_RandomInt_InclusiveUpperBound(t *testing.T) {
 }
 
 func TestResolveTemplates_RandomInt_Defaults(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{random_int}}", noVars())
 	v, err := strconv.Atoi(out)
 	if err != nil {
@@ -111,6 +120,7 @@ func TestResolveTemplates_RandomInt_Defaults(t *testing.T) {
 }
 
 func TestResolveTemplates_RandomInt_InvertedRange(t *testing.T) {
+	t.Parallel()
 	// When max <= min the implementation bumps max to min+1, so output == min.
 	out := ResolveTemplates("{{random_int:5:5}}", noVars())
 	if out != "5" {
@@ -118,9 +128,10 @@ func TestResolveTemplates_RandomInt_InvertedRange(t *testing.T) {
 	}
 }
 
-// ── random_string ─────────────────────────────────────────────────────────────
+// â”€â”€ random_string â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_RandomString_Length(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{1, 8, 16, 64} {
 		out := ResolveTemplates("{{random_string:"+strconv.Itoa(n)+"}}", noVars())
 		if len(out) != n {
@@ -130,6 +141,7 @@ func TestResolveTemplates_RandomString_Length(t *testing.T) {
 }
 
 func TestResolveTemplates_RandomString_DefaultLength(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{random_string}}", noVars())
 	if len(out) != 8 {
 		t.Errorf("random_string default length want 8, got %d", len(out))
@@ -137,6 +149,7 @@ func TestResolveTemplates_RandomString_DefaultLength(t *testing.T) {
 }
 
 func TestResolveTemplates_RandomString_AlphanumericOnly(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{random_string:32}}", noVars())
 	alphanumRe := regexp.MustCompile(`^[a-z0-9]+$`)
 	if !alphanumRe.MatchString(out) {
@@ -144,9 +157,10 @@ func TestResolveTemplates_RandomString_AlphanumericOnly(t *testing.T) {
 	}
 }
 
-// ── random_email ──────────────────────────────────────────────────────────────
+// â”€â”€ random_email â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_RandomEmail(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{random_email}}", noVars())
 	if !strings.HasSuffix(out, "@example.com") {
 		t.Errorf("random_email %q does not end with @example.com", out)
@@ -157,9 +171,10 @@ func TestResolveTemplates_RandomEmail(t *testing.T) {
 	}
 }
 
-// ── {{time:now:unix}} ─────────────────────────────────────────────────────────
+// â”€â”€ {{time:now:unix}} â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_TimeNowUnix(t *testing.T) {
+	t.Parallel()
 	before := time.Now().Unix()
 	out := ResolveTemplates("{{time:now:unix}}", noVars())
 	after := time.Now().Unix()
@@ -173,9 +188,10 @@ func TestResolveTemplates_TimeNowUnix(t *testing.T) {
 	}
 }
 
-// ── {{time:now:human}} ────────────────────────────────────────────────────────
+// â”€â”€ {{time:now:human}} â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_TimeNowHuman_RFC3339(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{time:now:human}}", noVars())
 	parsed, err := time.Parse(time.RFC3339, out)
 	if err != nil {
@@ -189,9 +205,10 @@ func TestResolveTemplates_TimeNowHuman_RFC3339(t *testing.T) {
 	}
 }
 
-// ── {{time:DD-MM-YYYY:unix}} ──────────────────────────────────────────────────
+// â”€â”€ {{time:DD-MM-YYYY:unix}} â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_TimeSpecificDate_Unix(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{time:01-01-2000:unix}}", noVars())
 	v, err := strconv.ParseInt(out, 10, 64)
 	if err != nil {
@@ -204,6 +221,7 @@ func TestResolveTemplates_TimeSpecificDate_Unix(t *testing.T) {
 }
 
 func TestResolveTemplates_TimeSpecificDate_Human(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{time:01-01-2000:human}}", noVars())
 	parsed, err := time.Parse(time.RFC3339, out)
 	if err != nil {
@@ -214,9 +232,10 @@ func TestResolveTemplates_TimeSpecificDate_Human(t *testing.T) {
 	}
 }
 
-// ── {{time:DATE1:DATE2:unix}} ─────────────────────────────────────────────────
+// â”€â”€ {{time:DATE1:DATE2:unix}} â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_TimeRange_Unix_InBounds(t *testing.T) {
+	t.Parallel()
 	from, _ := time.Parse("02-01-2006", "01-01-2020")
 	to, _ := time.Parse("02-01-2006", "31-12-2020")
 
@@ -233,6 +252,7 @@ func TestResolveTemplates_TimeRange_Unix_InBounds(t *testing.T) {
 }
 
 func TestResolveTemplates_TimeRange_Human_InBounds(t *testing.T) {
+	t.Parallel()
 	from, _ := time.Parse("02-01-2006", "01-01-2020")
 	to, _ := time.Parse("02-01-2006", "31-12-2020")
 
@@ -246,9 +266,10 @@ func TestResolveTemplates_TimeRange_Human_InBounds(t *testing.T) {
 	}
 }
 
-// ── vars lookup ───────────────────────────────────────────────────────────────
+// â”€â”€ vars lookup â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_VarLookup(t *testing.T) {
+	t.Parallel()
 	vars := map[string]string{"token": "abc123"}
 	out := ResolveTemplates("Bearer {{token}}", vars)
 	if out != "Bearer abc123" {
@@ -257,6 +278,7 @@ func TestResolveTemplates_VarLookup(t *testing.T) {
 }
 
 func TestResolveTemplates_VarLookup_Missing_Preserved(t *testing.T) {
+	t.Parallel()
 	out := ResolveTemplates("{{missing}}", noVars())
 	// Unknown placeholders that aren't a built-in are left intact.
 	if out != "{{missing}}" {
@@ -264,9 +286,10 @@ func TestResolveTemplates_VarLookup_Missing_Preserved(t *testing.T) {
 	}
 }
 
-// ── multiple placeholders ─────────────────────────────────────────────────────
+// â”€â”€ multiple placeholders â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveTemplates_MultiplePlaceholders(t *testing.T) {
+	t.Parallel()
 	vars := map[string]string{"user": "alice"}
 	out := ResolveTemplates("{{user}}-{{random_string:4}}", vars)
 	if !strings.HasPrefix(out, "alice-") || len(out) != len("alice-")+4 {
@@ -274,9 +297,10 @@ func TestResolveTemplates_MultiplePlaceholders(t *testing.T) {
 	}
 }
 
-// ── ResolveRouteTemplates ─────────────────────────────────────────────────────
+// â”€â”€ ResolveRouteTemplates â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveRouteTemplates_Path(t *testing.T) {
+	t.Parallel()
 	route := RouteDefinition{
 		Path: "/users/{{uuid}}",
 	}
@@ -288,6 +312,7 @@ func TestResolveRouteTemplates_Path(t *testing.T) {
 }
 
 func TestResolveRouteTemplates_Headers(t *testing.T) {
+	t.Parallel()
 	route := RouteDefinition{
 		Path:    "/",
 		Headers: map[string]any{"X-Request-ID": "{{uuid}}"},
@@ -301,6 +326,7 @@ func TestResolveRouteTemplates_Headers(t *testing.T) {
 }
 
 func TestResolveRouteTemplates_QueryParams(t *testing.T) {
+	t.Parallel()
 	route := RouteDefinition{
 		Path:        "/search",
 		QueryParams: map[string]any{"ts": "{{timestamp}}"},
@@ -313,6 +339,7 @@ func TestResolveRouteTemplates_QueryParams(t *testing.T) {
 }
 
 func TestResolveRouteTemplates_BodyPayload(t *testing.T) {
+	t.Parallel()
 	route := RouteDefinition{
 		Path:        "/",
 		BodyPayload: map[string]any{"id": "{{uuid}}"},
@@ -326,6 +353,7 @@ func TestResolveRouteTemplates_BodyPayload(t *testing.T) {
 }
 
 func TestResolveRouteTemplates_BodyTemplate(t *testing.T) {
+	t.Parallel()
 	route := RouteDefinition{
 		Path:         "/",
 		BodyTemplate: `{"ts":"{{timestamp}}"}`,
@@ -337,6 +365,7 @@ func TestResolveRouteTemplates_BodyTemplate(t *testing.T) {
 }
 
 func TestResolveRouteTemplates_NonStringHeaderPreserved(t *testing.T) {
+	t.Parallel()
 	route := RouteDefinition{
 		Path:    "/",
 		Headers: map[string]any{"Retry-Count": 3},

@@ -58,6 +58,10 @@ func (s *analyticsRepoStub) DeleteRun(runID string) error {
 	return nil
 }
 
+func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+	return nil, nil
+}
+
 func (s *analyticsRepoStub) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
 	return nil, nil
 }
@@ -106,6 +110,10 @@ func (s *timeSeriesRepoStub) GetRunErrorEventsCount(runID string) (int, error) {
 }
 
 func (s *timeSeriesRepoStub) DeleteRunData(runID string) error {
+	return nil
+}
+
+func (s *timeSeriesRepoStub) DeleteRunDataBatch(runIDs []string) error {
 	return nil
 }
 
@@ -213,4 +221,69 @@ func TestCreateRunDraftRejectsInvalidURL(t *testing.T) {
 	if errMsg != "target_url must be an absolute URL" {
 		t.Fatalf("validation error = %q", errMsg)
 	}
+}
+
+// TestNormalizeRunStatus_CaseInsensitive verifies that normalizeRunStatus treats
+// a non-empty status (including legacy lowercase "running") as authoritative and
+// does not overwrite it.
+func TestNormalizeRunStatus_CaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"running", "running"},   // legacy lowercase — must be preserved as-is
+		{"RUNNING", "RUNNING"},   // uppercase — preserved
+		{"completed", "completed"}, // any non-empty value is kept
+		{"", domanalytics.RunStatusQueued}, // empty with no requests → queued
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.input, func(t *testing.T) {
+			t.Parallel()
+			run := &domanalytics.Run{Status: tc.input}
+			normalizeRunStatus(run)
+			if run.Status != tc.want {
+				t.Errorf("normalizeRunStatus(%q) = %q, want %q", tc.input, run.Status, tc.want)
+			}
+		})
+	}
+}
+
+// TestGetRunProgress_LowercaseRunningStatus verifies the EqualFold check treats
+// a legacy lowercase "running" status as an active run.
+func TestGetRunProgress_LowercaseRunningStatus(t *testing.T) {
+	t.Parallel()
+
+	repo := &runningStatusRepoStub{status: "running"}
+	tsRepo := &timeSeriesRepoStub{}
+	runners := infraexec.NewRegistry()
+	contextManager := infraexec.NewRunContextManager()
+	progressRegistry := infraexec.NewProgressRegistry()
+	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil)
+
+	progress, err := usecase.GetRunProgress("test-run-id")
+	if err != nil {
+		t.Fatalf("GetRunProgress returned error: %v", err)
+	}
+	// The returned status should be normalized to the canonical RunStatusRunning constant.
+	if progress.Status != domanalytics.RunStatusRunning {
+		t.Errorf("status = %q, want %q", progress.Status, domanalytics.RunStatusRunning)
+	}
+}
+
+// runningStatusRepoStub returns a stub run with the given status for GetRun.
+type runningStatusRepoStub struct {
+	analyticsRepoStub
+	status string
+}
+
+func (s *runningStatusRepoStub) GetRun(runID string) (*domanalytics.Run, error) {
+	return &domanalytics.Run{
+		RunID:           runID,
+		Status:          s.status,
+		DurationSeconds: 60,
+	}, nil
 }

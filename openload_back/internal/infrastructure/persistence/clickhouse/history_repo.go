@@ -239,6 +239,15 @@ func (r *HistoryRepository) CreateHistory(runID string, history []domanalytics.H
 	return r.db.Create(&rows).Error
 }
 
+const maxErrorEventFieldBytes = 4 * 1024 // 4 KB cap per field to keep ClickHouse row sizes bounded
+
+func truncateField(s string) string {
+	if len(s) <= maxErrorEventFieldBytes {
+		return s
+	}
+	return s[:maxErrorEventFieldBytes]
+}
+
 func (r *HistoryRepository) CreateErrorEvents(runID string, events []domanalytics.ErrorEvent) error {
 	if len(events) == 0 {
 		return nil
@@ -252,11 +261,11 @@ func (r *HistoryRepository) CreateErrorEvents(runID string, events []domanalytic
 			RoutePath:       e.RoutePath,
 			StatusCode:      int32(e.StatusCode),
 			ResponseTimeMS:  e.ResponseTimeMS,
-			RequestHeaders:  e.RequestHeaders,
+			RequestHeaders:  truncateField(e.RequestHeaders),
 			QueryParams:     e.QueryParams,
 			RequestBody:     e.RequestBody,
-			ResponseBody:    e.ResponseBody,
-			ResponseHeaders: e.ResponseHeaders,
+			ResponseBody:    truncateField(e.ResponseBody),
+			ResponseHeaders: truncateField(e.ResponseHeaders),
 		}
 	}
 	return r.db.Create(&rows).Error
@@ -319,12 +328,23 @@ func (r *HistoryRepository) GetRunErrorEventsCount(runID string) (int, error) {
 }
 
 func (r *HistoryRepository) DeleteRunData(runID string) error {
-	// Delete from history_data
 	if err := r.db.Where("run_id = ?", runID).Delete(&historyRow{}).Error; err != nil {
 		return err
 	}
-	// Delete from error_events
 	if err := r.db.Where("run_id = ?", runID).Delete(&errorEventRow{}).Error; err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *HistoryRepository) DeleteRunDataBatch(runIDs []string) error {
+	if len(runIDs) == 0 {
+		return nil
+	}
+	if err := r.db.Where("run_id IN ?", runIDs).Delete(&historyRow{}).Error; err != nil {
+		return err
+	}
+	if err := r.db.Where("run_id IN ?", runIDs).Delete(&errorEventRow{}).Error; err != nil {
 		return err
 	}
 	return nil

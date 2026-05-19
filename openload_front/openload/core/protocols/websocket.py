@@ -32,9 +32,7 @@ _WS_CLOSE_CODE_TOOLTIP = (
     "1011 – Internal Error\n"
     "1012 – Service Restart\n"
     "1013 – Try Again Later\n"
-    "1014 – Bad Gateway\n"
-    "3000–3999 – Library / framework range\n"
-    "4000–4999 – Private / application range"
+    "1014 – Bad Gateway"
 )
 
 
@@ -295,9 +293,7 @@ class WebSocketProtocol(ProtocolPlugin):
                 rx.hstack(
                     rx.checkbox(
                         checked=route.rotate_on_reconnect,
-                        on_change=lambda value: LoadTestState.update_active_ws_route_bool(
-                            index, "rotate_on_reconnect", value
-                        ),  # type: ignore[reportCallIssue]
+                        on_change=LoadTestState.update_active_ws_route_bool(index, "rotate_on_reconnect"),  # type: ignore[reportCallIssue]
                     ),
                     rx.vstack(
                         rx.text("Rotate token on reconnect", size="3", weight="bold"),

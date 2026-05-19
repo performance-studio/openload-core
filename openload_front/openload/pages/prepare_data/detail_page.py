@@ -74,8 +74,8 @@ def prepare_data_detail_page() -> rx.Component:
                                         spacing="1",
                                     ),
                                     rx.vstack(
-                                        rx.text("Iteration", size="2", weight="bold", color=rx.color("gray", 10)),
-                                        rx.text(PrepareDataState.current_dataset.version.to_string(), size="2"),
+                                        rx.text("Version", size="2", weight="bold", color=rx.color("gray", 10)),
+                                        rx.text("v" + PrepareDataState.current_dataset.version.to_string(), size="2"),
                                         spacing="1",
                                     ),
                                     rx.vstack(
@@ -271,14 +271,28 @@ def prepare_data_detail_page() -> rx.Component:
                                             rx.table.row(
                                                 rx.table.column_header_cell("Method"),
                                                 rx.table.column_header_cell("Path"),
+                                                rx.table.column_header_cell("Extra Config"),
                                             ),
                                         ),
                                         rx.table.body(
                                             rx.foreach(
                                                 PrepareDataState.current_dataset.routes,
                                                 lambda route: rx.table.row(
-                                                    rx.table.cell(route["method"]),
-                                                    rx.table.cell(route["path"]),
+                                                    rx.table.cell(
+                                                        rx.badge(route["method"], variant="soft"),
+                                                    ),
+                                                    rx.table.cell(
+                                                        rx.text(route["path"], font_family="monospace", size="2"),
+                                                    ),
+                                                    rx.table.cell(
+                                                        rx.cond(
+                                                            (route.get("headers", "") != "")
+                                                            | (route.get("body", "") != "")
+                                                            | (route.get("timeout_ms", 0) != 0),
+                                                            rx.badge("Yes", color_scheme="blue", variant="soft"),
+                                                            rx.text("—", size="2", color=rx.color("gray", 10)),
+                                                        ),
+                                                    ),
                                                 ),
                                             ),
                                         ),

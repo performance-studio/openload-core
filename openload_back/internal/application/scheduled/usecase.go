@@ -166,12 +166,8 @@ func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID st
 		return fmt.Errorf("scheduled run not found")
 	}
 
-	// Cascade-delete all execution runs linked to this scheduled run
-	if executions, err := uc.analyticsUC.GetScheduledRunExecutions(scheduledRunID); err == nil {
-		for _, run := range executions {
-			_ = uc.analyticsUC.DeleteRun(run.RunID)
-		}
-	}
+	// Cascade-delete all execution runs linked to this scheduled run in bulk.
+	_ = uc.analyticsUC.BulkDeleteScheduledRunExecutions(scheduledRunID)
 
 	return uc.scheduledRepo.Delete(ctx, sr.ID)
 }
@@ -252,12 +248,6 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 	return entityToResponse(sr), nil
 }
 
-// Helper functions
-
-func resolveProjectService(uc *UseCase, projectIID, serviceIID string, projectID, serviceID **uint) (string, string, error) {
-	return uc.resolveProjectService(projectIID, serviceIID, projectID, serviceID)
-}
-
 func (uc *UseCase) resolveProjectService(projectIID, serviceIID string, projectID, serviceID **uint) (string, string, error) {
 	if projectIID == "" {
 		return "", "", nil
@@ -301,15 +291,17 @@ func buildConfigJSON(kind, name, targetURL, loadProfile, loadMode string,
 	}
 	if len(routes) > 0 {
 		var r interface{}
-		if err := json.Unmarshal(routes, &r); err == nil {
-			configMap["routes"] = r
+		if err := json.Unmarshal(routes, &r); err != nil {
+			return nil, fmt.Errorf("invalid routes JSON: %w", err)
 		}
+		configMap["routes"] = r
 	}
 	if len(scenarios) > 0 {
 		var s interface{}
-		if err := json.Unmarshal(scenarios, &s); err == nil {
-			configMap["scenarios"] = s
+		if err := json.Unmarshal(scenarios, &s); err != nil {
+			return nil, fmt.Errorf("invalid scenarios JSON: %w", err)
 		}
+		configMap["scenarios"] = s
 	}
 	return json.Marshal(configMap)
 }

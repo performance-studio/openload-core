@@ -8,9 +8,10 @@ import (
 	domexec "openload-backend/internal/domain/execution"
 )
 
-// ── PreferredLatencyTimes ─────────────────────────────────────────────────────
+// -- PreferredLatencyTimes ----------------------------------------------------
 
 func TestPreferredLatencyTimes_MessageFirst(t *testing.T) {
+	t.Parallel()
 	msg := []float64{1, 2, 3}
 	hs := []float64{4, 5, 6}
 	resp := []float64{7, 8, 9}
@@ -21,6 +22,7 @@ func TestPreferredLatencyTimes_MessageFirst(t *testing.T) {
 }
 
 func TestPreferredLatencyTimes_HandshakeFallback(t *testing.T) {
+	t.Parallel()
 	hs := []float64{4, 5, 6}
 	resp := []float64{7, 8, 9}
 	got := PreferredLatencyTimes(nil, hs, resp)
@@ -30,6 +32,7 @@ func TestPreferredLatencyTimes_HandshakeFallback(t *testing.T) {
 }
 
 func TestPreferredLatencyTimes_ResponseFallback(t *testing.T) {
+	t.Parallel()
 	resp := []float64{7, 8, 9}
 	got := PreferredLatencyTimes(nil, nil, resp)
 	if &got[0] != &resp[0] {
@@ -38,6 +41,7 @@ func TestPreferredLatencyTimes_ResponseFallback(t *testing.T) {
 }
 
 func TestPreferredLatencyTimes_AllEmpty(t *testing.T) {
+	t.Parallel()
 	got := PreferredLatencyTimes(nil, nil, nil)
 	if got != nil {
 		t.Errorf("all empty: want nil, got %v", got)
@@ -45,6 +49,7 @@ func TestPreferredLatencyTimes_AllEmpty(t *testing.T) {
 }
 
 func TestPreferredLatencyTimes_EmptyMessageSkipped(t *testing.T) {
+	t.Parallel()
 	msg := []float64{}
 	hs := []float64{10}
 	got := PreferredLatencyTimes(msg, hs, nil)
@@ -54,6 +59,7 @@ func TestPreferredLatencyTimes_EmptyMessageSkipped(t *testing.T) {
 }
 
 func TestPreferredLatencyTimes_EmptyHandshakeSkipped(t *testing.T) {
+	t.Parallel()
 	resp := []float64{42}
 	got := PreferredLatencyTimes(nil, []float64{}, resp)
 	if len(got) != 1 || got[0] != 42 {
@@ -61,13 +67,15 @@ func TestPreferredLatencyTimes_EmptyHandshakeSkipped(t *testing.T) {
 	}
 }
 
-// ── ReservoirSample ───────────────────────────────────────────────────────────
+// -- Reservoir ----------------------------------------------------------------
 
-func TestReservoirSample_FillPhase(t *testing.T) {
-	var buf []float64
+func TestReservoir_FillPhase(t *testing.T) {
+	t.Parallel()
+	r := NewReservoir(5)
 	for i := 1; i <= 5; i++ {
-		buf = ReservoirSample(buf, float64(i), i, 5)
+		r.Add(float64(i))
 	}
+	buf := r.Data()
 	if len(buf) != 5 {
 		t.Errorf("fill phase: want len 5, got %d", len(buf))
 	}
@@ -78,40 +86,43 @@ func TestReservoirSample_FillPhase(t *testing.T) {
 	}
 }
 
-func TestReservoirSample_DoesNotExceedMaxSize(t *testing.T) {
+func TestReservoir_DoesNotExceedMaxSize(t *testing.T) {
+	t.Parallel()
 	const max = 100
-	var buf []float64
+	r := NewReservoir(max)
 	for i := 1; i <= 10_000; i++ {
-		buf = ReservoirSample(buf, float64(i), i, max)
+		r.Add(float64(i))
 	}
-	if len(buf) != max {
-		t.Errorf("reservoir exceeded max: want %d, got %d", max, len(buf))
+	if len(r.Data()) != max {
+		t.Errorf("reservoir exceeded max: want %d, got %d", max, len(r.Data()))
 	}
 }
 
-func TestReservoirSample_AllValuesInRange(t *testing.T) {
+func TestReservoir_AllValuesInRange(t *testing.T) {
+	t.Parallel()
 	const max = 50
-	var buf []float64
+	r := NewReservoir(max)
 	for i := 1; i <= 1000; i++ {
-		buf = ReservoirSample(buf, float64(i), i, max)
+		r.Add(float64(i))
 	}
-	for _, v := range buf {
+	for _, v := range r.Data() {
 		if v < 1 || v > 1000 {
 			t.Errorf("reservoir contains out-of-range value %v", v)
 		}
 	}
 }
 
-func TestReservoirSample_ApproximateUniformDistribution(t *testing.T) {
+func TestReservoir_ApproximateUniformDistribution(t *testing.T) {
+	t.Parallel()
 	// With N=10000 inputs and reservoir size 1000, the mean of sampled values
 	// should be close to 5000.5 (midpoint). Allow 10% relative error.
 	const N = 10_000
 	const max = 1_000
-	var buf []float64
+	r := NewReservoir(max)
 	for i := 1; i <= N; i++ {
-		buf = ReservoirSample(buf, float64(i), i, max)
+		r.Add(float64(i))
 	}
-
+	buf := r.Data()
 	sum := 0.0
 	for _, v := range buf {
 		sum += v
@@ -119,44 +130,50 @@ func TestReservoirSample_ApproximateUniformDistribution(t *testing.T) {
 	mean := sum / float64(len(buf))
 	expected := float64(N+1) / 2
 	tolerance := expected * 0.10
-
 	if math.Abs(mean-expected) > tolerance {
 		t.Errorf("reservoir mean %v deviates >10%% from expected %v", mean, expected)
 	}
 }
 
-func TestReservoirSample_SingleElement(t *testing.T) {
-	buf := ReservoirSample(nil, 99.9, 1, 10)
+func TestReservoir_SingleElement(t *testing.T) {
+	t.Parallel()
+	r := NewReservoir(10)
+	r.Add(99.9)
+	buf := r.Data()
 	if len(buf) != 1 || buf[0] != 99.9 {
 		t.Errorf("single sample: want [99.9], got %v", buf)
 	}
 }
 
-func TestReservoirSample_MaxSizeOne(t *testing.T) {
-	var buf []float64
+func TestReservoir_MaxSizeOne(t *testing.T) {
+	t.Parallel()
+	r := NewReservoir(1)
 	for i := 1; i <= 100; i++ {
-		buf = ReservoirSample(buf, float64(i), i, 1)
+		r.Add(float64(i))
 	}
-	if len(buf) != 1 {
-		t.Errorf("max=1 reservoir should always have exactly 1 element, got %d", len(buf))
+	if len(r.Data()) != 1 {
+		t.Errorf("max=1 reservoir should always have exactly 1 element, got %d", len(r.Data()))
 	}
 }
 
-// ── Percentile (regression guard) ────────────────────────────────────────────
+// -- Percentile (regression guard) --------------------------------------------
 
 func TestPercentile_Empty(t *testing.T) {
+	t.Parallel()
 	if v := Percentile(nil, 99); v != 0 {
 		t.Errorf("empty: want 0, got %v", v)
 	}
 }
 
 func TestPercentile_Single(t *testing.T) {
+	t.Parallel()
 	if v := Percentile([]float64{42}, 99); v != 42 {
 		t.Errorf("single: want 42, got %v", v)
 	}
 }
 
 func TestPercentile_P50(t *testing.T) {
+	t.Parallel()
 	data := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 	p50 := Percentile(data, 50)
 	if p50 < 4 || p50 > 6 {
@@ -165,6 +182,7 @@ func TestPercentile_P50(t *testing.T) {
 }
 
 func TestPercentile_P100(t *testing.T) {
+	t.Parallel()
 	data := []float64{3, 1, 4, 1, 5, 9, 2, 6}
 	sorted := append([]float64(nil), data...)
 	sort.Float64s(sorted)
@@ -174,10 +192,11 @@ func TestPercentile_P100(t *testing.T) {
 	}
 }
 
-// ── BuildSnapshot ─────────────────────────────────────────────────────────────
+// -- BuildSnapshot ------------------------------------------------------------
 
 func TestBuildSnapshot_EmptyInputs(t *testing.T) {
-	// elapsed=0, durationSec=0 → maxTS=0, so no history points are generated.
+	t.Parallel()
+	// elapsed=0, durationSec=0 -> maxTS=0, so no history points are generated.
 	snap := BuildSnapshot(0, 0, nil, nil)
 	if snap.TotalRequests != 0 || snap.TotalFailures != 0 {
 		t.Errorf("empty snapshot: want 0 requests/failures, got %d/%d", snap.TotalRequests, snap.TotalFailures)
@@ -188,6 +207,7 @@ func TestBuildSnapshot_EmptyInputs(t *testing.T) {
 }
 
 func TestBuildSnapshot_RouteP99_UsesPreferredTimes(t *testing.T) {
+	t.Parallel()
 	// Message times should be preferred over response times for the live P99.
 	routes := []RouteSnapshotInput{
 		{
@@ -216,6 +236,7 @@ func TestBuildSnapshot_RouteP99_UsesPreferredTimes(t *testing.T) {
 }
 
 func TestBuildSnapshot_RouteP99_HandshakeTimesExposed(t *testing.T) {
+	t.Parallel()
 	routes := []RouteSnapshotInput{
 		{
 			Method:           "WS",
@@ -234,6 +255,7 @@ func TestBuildSnapshot_RouteP99_HandshakeTimesExposed(t *testing.T) {
 }
 
 func TestBuildSnapshot_TotalsAccumulate(t *testing.T) {
+	t.Parallel()
 	routes := []RouteSnapshotInput{
 		{Method: "GET", Path: "/a", Requests: 100, Failures: 5},
 		{Method: "GET", Path: "/b", Requests: 200, Failures: 10},
@@ -248,7 +270,8 @@ func TestBuildSnapshot_TotalsAccumulate(t *testing.T) {
 }
 
 func TestBuildSnapshot_HistoryBucket_PreferredTimesUsed(t *testing.T) {
-	// elapsed=0 → maxTS=min(1,60)=1, so only bucket[1] is emitted.
+	t.Parallel()
+	// elapsed=0 -> maxTS=min(1,60)=1, so only bucket[1] is emitted.
 	buckets := map[int]*HistoryBucketInput{
 		1: {
 			Requests:        10,
@@ -269,6 +292,7 @@ func TestBuildSnapshot_HistoryBucket_PreferredTimesUsed(t *testing.T) {
 }
 
 func TestBuildSnapshot_HistoryBucket_HandshakePercentilesSet(t *testing.T) {
+	t.Parallel()
 	buckets := map[int]*HistoryBucketInput{
 		1: {
 			Requests:         5,
@@ -286,6 +310,7 @@ func TestBuildSnapshot_HistoryBucket_HandshakePercentilesSet(t *testing.T) {
 }
 
 func TestBuildSnapshot_RouteHTTP_FallsBackToResponseTimes(t *testing.T) {
+	t.Parallel()
 	// HTTP routes have no message/handshake times; response times must be used.
 	routes := []RouteSnapshotInput{
 		{
@@ -303,6 +328,7 @@ func TestBuildSnapshot_RouteHTTP_FallsBackToResponseTimes(t *testing.T) {
 
 // Verify BuildSnapshot does not mutate the caller's slices (Percentile copies internally).
 func TestBuildSnapshot_DoesNotMutateInputSlices(t *testing.T) {
+	t.Parallel()
 	times := []float64{30, 10, 20}
 	original := append([]float64(nil), times...)
 	routes := []RouteSnapshotInput{

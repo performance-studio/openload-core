@@ -1,4 +1,4 @@
-package websocket
+﻿package websocket
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 
 // TestRenderBodyTemplate validates template rendering with parameter substitution.
 func TestRenderBodyTemplate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		template  string
@@ -45,7 +46,7 @@ func TestRenderBodyTemplate(t *testing.T) {
 			params: []domexec.BodyParam{
 				{Name: "name", Values: []string{"alice", "bob"}},
 			},
-			iteration: 2, // 2 % 2 = 0 → alice
+			iteration: 2, // 2 % 2 = 0 â†’ alice
 			wantBody:  `{"user":"alice"}`,
 		},
 		{
@@ -87,8 +88,9 @@ func TestRenderBodyTemplate(t *testing.T) {
 	}
 }
 
-// TestHTTPStatusCodeMapping validates error → HTTP status code mapping.
+// TestHTTPStatusCodeMapping validates error â†’ HTTP status code mapping.
 func TestHTTPStatusCodeMapping(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		err      error
@@ -108,13 +110,13 @@ func TestHTTPStatusCodeMapping(t *testing.T) {
 			wantCode: 200,
 		},
 		{
-			name:     "deadline exceeded → 504",
+			name:     "deadline exceeded â†’ 504",
 			err:      context.DeadlineExceeded,
 			resp:     nil,
 			wantCode: 504,
 		},
 		{
-			name:     "connection refused → 502",
+			name:     "connection refused â†’ 502",
 			err:      &errTest{msg: "connection refused"},
 			resp:     nil,
 			wantCode: 502,
@@ -133,6 +135,7 @@ func TestHTTPStatusCodeMapping(t *testing.T) {
 
 // TestBuildScenarioHTTPBody validates scenario HTTP body construction.
 func TestBuildScenarioHTTPBody(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		route       domexec.RouteDefinition
@@ -187,6 +190,7 @@ func TestBuildScenarioHTTPBody(t *testing.T) {
 
 // TestRouteAccumulatorNilInitialization validates that nil route accumulators are lazily created.
 func TestRouteAccumulatorNilInitialization(t *testing.T) {
+	t.Parallel()
 	acc := newRunAccumulator([]domexec.RouteDefinition{}, []domexec.Scenario{}, 1, 1, 1)
 
 	// Record a route not in initial list (dynamic route)
@@ -210,6 +214,7 @@ func TestRouteAccumulatorNilInitialization(t *testing.T) {
 
 // TestWaitWithHardStop validates the graceful shutdown helper.
 func TestWaitWithHardStop(t *testing.T) {
+	t.Parallel()
 	t.Run("waits until WaitGroup is done", func(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Add(1)
@@ -251,6 +256,7 @@ func TestWaitWithHardStop(t *testing.T) {
 
 // TestCloseAllConnections_NilPool validates that closeAllConnections handles a nil/empty pool.
 func TestCloseAllConnections_NilPool(t *testing.T) {
+	t.Parallel()
 	// Should not panic on empty pool
 	closeAllConnections(map[string]*websocket.Conn{})
 	// Should not panic on nil map
@@ -259,6 +265,7 @@ func TestCloseAllConnections_NilPool(t *testing.T) {
 
 // TestCloseAllConnections_NilConnDoesNotPanic validates that nil entries in the pool are skipped.
 func TestCloseAllConnections_NilConnDoesNotPanic(t *testing.T) {
+	t.Parallel()
 	pool := map[string]*websocket.Conn{
 		"ws://example.com": nil,
 	}
@@ -266,9 +273,10 @@ func TestCloseAllConnections_NilConnDoesNotPanic(t *testing.T) {
 	closeAllConnections(pool)
 }
 
-// ── applyWebSocketStatus ─────────────────────────────────────────────────────
+// â”€â”€ applyWebSocketStatus â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestApplyWebSocketStatus_EmptyStatus_BecomesCompleted(t *testing.T) {
+	t.Parallel()
 	r := New(infraexec.NewProgressRegistry())
 	result := &domexec.Result{}
 	r.applyWebSocketStatus(result, 10)
@@ -278,6 +286,7 @@ func TestApplyWebSocketStatus_EmptyStatus_BecomesCompleted(t *testing.T) {
 }
 
 func TestApplyWebSocketStatus_ZeroRequests_Failed(t *testing.T) {
+	t.Parallel()
 	r := New(infraexec.NewProgressRegistry())
 	result := &domexec.Result{
 		Routes: []domexec.RouteResult{{Requests: 0, Failures: 0}},
@@ -289,6 +298,7 @@ func TestApplyWebSocketStatus_ZeroRequests_Failed(t *testing.T) {
 }
 
 func TestApplyWebSocketStatus_BelowThreshold_Completed(t *testing.T) {
+	t.Parallel()
 	r := New(infraexec.NewProgressRegistry())
 	result := &domexec.Result{
 		Routes: []domexec.RouteResult{{Requests: 100, Failures: 5}}, // 5% failures, threshold 10%
@@ -300,6 +310,7 @@ func TestApplyWebSocketStatus_BelowThreshold_Completed(t *testing.T) {
 }
 
 func TestApplyWebSocketStatus_AboveThreshold_CompletedWithErrors(t *testing.T) {
+	t.Parallel()
 	r := New(infraexec.NewProgressRegistry())
 	result := &domexec.Result{
 		Routes: []domexec.RouteResult{{Requests: 100, Failures: 20}}, // 20% failures, threshold 10%
@@ -311,6 +322,7 @@ func TestApplyWebSocketStatus_AboveThreshold_CompletedWithErrors(t *testing.T) {
 }
 
 func TestApplyWebSocketStatus_ExactlyAtThreshold_Completed(t *testing.T) {
+	t.Parallel()
 	r := New(infraexec.NewProgressRegistry())
 	result := &domexec.Result{
 		Routes: []domexec.RouteResult{{Requests: 100, Failures: 10}}, // 10% failures = threshold, not strictly >
@@ -322,6 +334,7 @@ func TestApplyWebSocketStatus_ExactlyAtThreshold_Completed(t *testing.T) {
 }
 
 func TestApplyWebSocketStatus_NoRoutes_PreservesStatus(t *testing.T) {
+	t.Parallel()
 	r := New(infraexec.NewProgressRegistry())
 	result := &domexec.Result{Status: domanalytics.RunStatusCompleted}
 	r.applyWebSocketStatus(result, 10)

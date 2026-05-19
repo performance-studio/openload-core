@@ -44,12 +44,14 @@ class ScheduledRunsState(rx.State):
     related_runs: list[dict] = []
     execution_sort_by: str = "created_at"  # Field to sort by
     execution_sort_order: str = "desc"  # "asc" or "desc"
+    execution_sort_combined: str = "Date ↓"  # Combined sort label for UI
 
     # UI state
     is_loading: bool = False
     error_message: str = ""
     deletion_in_progress: bool = False
     is_deleted: bool = False
+    show_delete_confirm: bool = False
 
     def set_search_query(self, value: str) -> None:
         """Set search query."""
@@ -174,10 +176,19 @@ class ScheduledRunsState(rx.State):
             except Exception as e:
                 self.error_message = str(e)
 
+    def open_delete_confirm(self) -> None:
+        """Open the delete confirmation dialog."""
+        self.show_delete_confirm = True
+
+    def close_delete_confirm(self) -> None:
+        """Close the delete confirmation dialog."""
+        self.show_delete_confirm = False
+
     def delete_current_scheduled_run(self):
         """Delete the current scheduled run and redirect on success."""
         if not self.current_scheduled_run.scheduled_run_id:
             return
+        self.show_delete_confirm = False
         self.deletion_in_progress = True
         sched_id = self.current_scheduled_run.scheduled_run_id
         try:
@@ -251,6 +262,25 @@ class ScheduledRunsState(rx.State):
     def set_execution_sort_order(self, order: str) -> None:
         """Set execution history sort order."""
         self.execution_sort_order = order
+
+    _SORT_COMBINED_MAP: dict[str, tuple[str, str]] = {
+        "Date ↓": ("created_at", "desc"),
+        "Date ↑": ("created_at", "asc"),
+        "Requests ↓": ("total_requests", "desc"),
+        "Requests ↑": ("total_requests", "asc"),
+        "Avg Time ↓": ("avg_time", "desc"),
+        "Avg Time ↑": ("avg_time", "asc"),
+        "Status ↓": ("status", "desc"),
+        "Status ↑": ("status", "asc"),
+    }
+
+    def set_execution_sort_combined(self, value: str) -> None:
+        """Set combined sort label and update field/order accordingly."""
+        self.execution_sort_combined = value
+        if value in self._SORT_COMBINED_MAP:
+            field, order = self._SORT_COMBINED_MAP[value]
+            self.execution_sort_by = field
+            self.execution_sort_order = order
 
     @rx.var
     def detail_page_back_url_encoded(self) -> str:

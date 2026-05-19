@@ -48,7 +48,7 @@ def performance_chart_controls() -> rx.Component:
         rx.dropdown_menu.trigger(
             rx.button(
                 rx.icon("settings", size=20),
-                rx.text("Chart Options"),
+                rx.text("Performance Options"),
                 size="2",
             )
         ),
@@ -74,8 +74,8 @@ def performance_chart_controls() -> rx.Component:
                 rx.divider(),
                 rx.text("Graph Type", size="2", weight="bold"),
                 rx.radio_group(
-                    ["basis", "step"],
-                    value=RunAnalyticsState.chart_type,
+                    ["Smooth", "Step"],
+                    value=RunAnalyticsState.chart_type_label,
                     on_change=RunAnalyticsState.set_chart_type,
                 ),
                 spacing="3",
@@ -93,7 +93,7 @@ def response_time_chart_controls() -> rx.Component:
         rx.dropdown_menu.trigger(
             rx.button(
                 rx.icon("settings", size=20),
-                rx.text("Chart Options"),
+                rx.text("Latency Options"),
                 size="2",
             )
         ),
@@ -135,8 +135,8 @@ def response_time_chart_controls() -> rx.Component:
                 rx.divider(),
                 rx.text("Graph Type", size="2", weight="bold"),
                 rx.radio_group(
-                    ["basis", "step"],
-                    value=RunAnalyticsState.response_time_chart_type,
+                    ["Smooth", "Step"],
+                    value=RunAnalyticsState.response_time_chart_type_label,
                     on_change=RunAnalyticsState.set_response_time_chart_type,
                 ),
                 rx.cond(
@@ -150,8 +150,8 @@ def response_time_chart_controls() -> rx.Component:
                             color=rx.color("gray", 10),
                         ),
                         rx.radio_group(
-                            ["auto", "message", "handshake"],
-                            value=RunAnalyticsState.response_time_metric_mode,
+                            ["Auto (combined)", "Messages only", "Handshake only"],
+                            value=RunAnalyticsState.response_time_metric_mode_label,
                             on_change=RunAnalyticsState.set_response_time_metric_mode,
                         ),
                     ),
@@ -260,15 +260,6 @@ def run_info_grid() -> rx.Component:
                 info_stat(
                     "Max",
                     RunAnalyticsState.max_time_formatted + "ms",
-                ),
-                rx.vstack(
-                    rx.text("Unit", size="2", color=rx.color("gray", 11)),
-                    rx.text(
-                        "ms",
-                        size="4",
-                        weight="bold",
-                        color=rx.color("gray", 11),
-                    ),
                 ),
                 columns="4",
                 spacing="4",
@@ -488,6 +479,7 @@ def _error_item(evt: dict[str, Any]) -> rx.Component:
             cursor="pointer",
             padding="0.4rem 0.5rem",
             list_style="none",
+            aria_label=evt["aria_label"],
         ),
         rx.box(
             rx.vstack(
@@ -529,8 +521,8 @@ def failure_logs_section() -> rx.Component:
                 rx.foreach(
                     RunAnalyticsState.error_status_items,
                     lambda item: rx.hstack(
-                        rx.text(f"HTTP {item[0]}: ", size="2", weight="bold"),
-                        rx.text(f"{item[1]} failures", size="2"),
+                        rx.text(item[0], ": ", size="2", weight="bold"),
+                        rx.text(item[1], " failures", size="2"),
                         spacing="2",
                     ),
                 ),
@@ -587,8 +579,9 @@ def failure_logs_section() -> rx.Component:
                         disabled=~RunAnalyticsState.has_prev_error_page,
                     ),
                     rx.text(
+                        "Page ",
                         RunAnalyticsState.error_page + 1,
-                        " / ",
+                        " of ",
                         RunAnalyticsState.error_page_count,
                         size="2",
                         color=rx.color("gray", 11),
@@ -653,63 +646,108 @@ def request_stats_section() -> rx.Component:
                 width="100%",
                 align="center",
             ),
-            rx.foreach(
-                RunAnalyticsState.filtered_request_stats,
-                lambda stat: rx.vstack(
-                    rx.grid(
-                        rx.text(stat.type, size="3", weight="bold"),
-                        rx.text(
-                            stat.name,
-                            size="2",
-                            color=rx.color("gray", 11),
+            rx.box(
+                rx.table.root(
+                    rx.table.header(
+                        rx.table.row(
+                            rx.table.column_header_cell("Type"),
+                            rx.table.column_header_cell("Route"),
+                            rx.table.column_header_cell("Phase"),
+                            rx.table.column_header_cell("Requests"),
+                            rx.table.column_header_cell("Failures"),
+                            rx.table.column_header_cell("Median"),
+                            rx.table.column_header_cell("Avg"),
+                            rx.table.column_header_cell("Min"),
+                            rx.table.column_header_cell("Max"),
+                            rx.table.column_header_cell("p95"),
+                            rx.table.column_header_cell("p99"),
                         ),
-                        rx.cond(
-                            stat.scenario_role != "",
-                            rx.text(
-                                "Phase: ",
-                                stat.scenario_role,
-                                size="2",
-                                color=rx.color("gray", 11),
-                            ),
-                            rx.text(
-                                "Phase: main",
-                                size="2",
-                                color=rx.color("gray", 11),
-                            ),
-                        ),
-                        rx.text(f"Requests: {stat.requests}", size="2"),
-                        rx.text(f"Failures: {stat.failures}", size="2"),
-                        rx.text(f"Median: {stat.median:.2f}ms", size="2"),
-                        rx.text(f"Avg: {stat.avg:.2f}ms", size="2"),
-                        rx.text(f"Min: {stat.min:.2f}ms", size="2"),
-                        rx.text(f"Max: {stat.max:.2f}ms", size="2"),
-                        rx.text(f"p95: {stat.p95:.2f}ms", size="2"),
-                        rx.text(f"p99: {stat.p99:.2f}ms", size="2"),
-                        columns="4",
-                        spacing="2",
-                        width="100%",
                     ),
-                    rx.cond(
-                        stat.type == "WS",
-                        rx.grid(
-                            rx.text(f"Handshakes: {stat.handshake_count}", size="2"),
-                            rx.text(f"Handshake p95: {stat.handshake_p95:.2f}ms", size="2"),
-                            rx.text(f"Handshake p99: {stat.handshake_p99:.2f}ms", size="2"),
-                            rx.text(f"Handshake avg: {stat.handshake_avg:.2f}ms", size="2"),
-                            rx.text(f"Messages: {stat.message_count}", size="2"),
-                            rx.text(f"Message p95: {stat.message_p95:.2f}ms", size="2"),
-                            rx.text(f"Message p99: {stat.message_p99:.2f}ms", size="2"),
-                            rx.text(f"Message avg: {stat.message_avg:.2f}ms", size="2"),
-                            columns="4",
-                            spacing="2",
+                    rx.table.body(
+                        rx.foreach(
+                            RunAnalyticsState.filtered_request_stats,
+                            lambda stat: rx.table.row(
+                                rx.table.cell(rx.badge(stat.type, variant="soft")),
+                                rx.table.cell(
+                                    rx.text(stat.name, size="2", font_family="monospace"),
+                                ),
+                                rx.table.cell(
+                                    rx.cond(
+                                        stat.scenario_role != "",
+                                        rx.text(stat.scenario_role, size="2"),
+                                        rx.text("main", size="2"),
+                                    )
+                                ),
+                                rx.table.cell(rx.text(stat.requests.to_string(), size="2")),
+                                rx.table.cell(rx.text(stat.failures.to_string(), size="2")),
+                                rx.table.cell(rx.text(stat.median.to_string(), "ms", size="2")),
+                                rx.table.cell(rx.text(stat.avg.to_string(), "ms", size="2")),
+                                rx.table.cell(rx.text(stat.min.to_string(), "ms", size="2")),
+                                rx.table.cell(rx.text(stat.max.to_string(), "ms", size="2")),
+                                rx.table.cell(rx.text(stat.p95.to_string(), "ms", size="2")),
+                                rx.table.cell(rx.text(stat.p99.to_string(), "ms", size="2")),
+                            ),
+                        ),
+                    ),
+                    width="100%",
+                    size="2",
+                    variant="surface",
+                ),
+                width="100%",
+                overflow_x="auto",
+            ),
+            rx.cond(
+                RunAnalyticsState.has_websocket_stats,
+                rx.vstack(
+                    rx.text("WebSocket Details", size="3", weight="bold", color=rx.color("gray", 11)),
+                    rx.box(
+                        rx.table.root(
+                            rx.table.header(
+                                rx.table.row(
+                                    rx.table.column_header_cell("Route"),
+                                    rx.table.column_header_cell("Handshakes"),
+                                    rx.table.column_header_cell("HS Avg"),
+                                    rx.table.column_header_cell("HS p95"),
+                                    rx.table.column_header_cell("HS p99"),
+                                    rx.table.column_header_cell("Messages"),
+                                    rx.table.column_header_cell("Msg Avg"),
+                                    rx.table.column_header_cell("Msg p95"),
+                                    rx.table.column_header_cell("Msg p99"),
+                                ),
+                            ),
+                            rx.table.body(
+                                rx.foreach(
+                                    RunAnalyticsState.filtered_request_stats,
+                                    lambda stat: rx.cond(
+                                        stat.type == "WS",
+                                        rx.table.row(
+                                            rx.table.cell(
+                                                rx.text(stat.name, size="2", font_family="monospace"),
+                                            ),
+                                            rx.table.cell(rx.text(stat.handshake_count.to_string(), size="2")),
+                                            rx.table.cell(rx.text(stat.handshake_avg.to_string(), "ms", size="2")),
+                                            rx.table.cell(rx.text(stat.handshake_p95.to_string(), "ms", size="2")),
+                                            rx.table.cell(rx.text(stat.handshake_p99.to_string(), "ms", size="2")),
+                                            rx.table.cell(rx.text(stat.message_count.to_string(), size="2")),
+                                            rx.table.cell(rx.text(stat.message_avg.to_string(), "ms", size="2")),
+                                            rx.table.cell(rx.text(stat.message_p95.to_string(), "ms", size="2")),
+                                            rx.table.cell(rx.text(stat.message_p99.to_string(), "ms", size="2")),
+                                        ),
+                                        rx.table.row(),
+                                    ),
+                                ),
+                            ),
                             width="100%",
+                            size="2",
+                            variant="surface",
                         ),
-                        rx.box(),
+                        width="100%",
+                        overflow_x="auto",
                     ),
-                    rx.divider(),
-                    spacing="3",
+                    spacing="2",
                     width="100%",
                 ),
+                rx.box(),
             ),
             spacing="4",
             width="100%",
@@ -757,27 +795,31 @@ def run_analytics_loaded_view() -> rx.Component:
                     ),
                     protocol_badge(RunAnalyticsState.run_data.kind),
                     rx.spacer(),
-                    rx.cond(
-                        RunAnalyticsState.run_data.status == "running",
-                        rx.hstack(
-                            rx.button(
-                                rx.icon("refresh-cw", size=16),
-                                "Refresh",
-                                size="2",
-                                on_click=RunAnalyticsState.refresh_progress,
-                            ),
-                            rx.text("Live:", size="2", color_scheme="gray"),
-                            rx.select(
-                                ["1s", "5s", "15s", "30s", "60s", "Off"],
-                                value=RunAnalyticsState.poll_interval_value,
-                                on_change=RunAnalyticsState.set_poll_interval,
-                                size="1",
-                                width="80px",
-                            ),
-                            spacing="2",
-                            align="center",
+                    rx.hstack(
+                        rx.button(
+                            rx.icon("refresh-cw", size=16),
+                            "Refresh",
+                            size="2",
+                            on_click=RunAnalyticsState.refresh_progress,
                         ),
-                        rx.box(),
+                        rx.cond(
+                            RunAnalyticsState.run_data.status == "running",
+                            rx.hstack(
+                                rx.text("Live:", size="2", color_scheme="gray"),
+                                rx.select(
+                                    ["1s", "5s", "15s", "30s", "60s", "Off"],
+                                    value=RunAnalyticsState.poll_interval_value,
+                                    on_change=RunAnalyticsState.set_poll_interval,
+                                    size="1",
+                                    width="80px",
+                                ),
+                                spacing="2",
+                                align="center",
+                            ),
+                            rx.box(),
+                        ),
+                        spacing="2",
+                        align="center",
                     ),
                     width="100%",
                     align="center",
@@ -796,6 +838,13 @@ def run_analytics_loaded_view() -> rx.Component:
             failure_logs_section(),
             width="100%",
         ),
+        rx.hstack(
+            rx.text("Route Filter:", size="2", color=rx.color("gray", 11)),
+            route_filter_dropdown(),
+            spacing="2",
+            align="center",
+            width="100%",
+        ),
         rx.card(
             rx.vstack(
                 rx.hstack(
@@ -808,11 +857,7 @@ def run_analytics_loaded_view() -> rx.Component:
                         ),
                         spacing="1",
                     ),
-                    rx.hstack(
-                        route_filter_dropdown(),
-                        performance_chart_controls(),
-                        spacing="2",
-                    ),
+                    performance_chart_controls(),
                     justify="between",
                     width="100%",
                     align="start",
@@ -840,11 +885,7 @@ def run_analytics_loaded_view() -> rx.Component:
                         ),
                         spacing="1",
                     ),
-                    rx.hstack(
-                        route_filter_dropdown(),
-                        response_time_chart_controls(),
-                        spacing="2",
-                    ),
+                    response_time_chart_controls(),
                     justify="between",
                     width="100%",
                     align="start",
@@ -875,8 +916,7 @@ def run_analytics_loaded_view() -> rx.Component:
                 ),
                 rx.text(
                     "Full configuration stored by the backend when this run was created "
-                    "(includes name, target URL, load shape, routes, and SLA criteria). "
-                    "Scenario variable extraction/injection will appear here after the backend Phase 2 update.",
+                    "(includes name, target URL, load shape, routes, and SLA criteria).",
                     size="2",
                     color=rx.color("gray", 11),
                 ),
@@ -923,8 +963,12 @@ def run_analytics_loaded_view() -> rx.Component:
             position="sticky",
             bottom="1rem",
             z_index="40",
-            padding_left="1rem",
-            padding_top="1rem",
+            padding="0.5rem 1rem",
+            background=rx.color("gray", 1),
+            border_radius="0.5rem",
+            box_shadow="0 2px 8px rgba(0,0,0,0.12)",
+            display="inline-block",
+            align_self="start",
         ),
         spacing="6",
         width="100%",

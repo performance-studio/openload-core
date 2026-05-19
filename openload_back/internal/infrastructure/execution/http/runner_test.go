@@ -1,4 +1,4 @@
-package http
+﻿package http
 
 import (
 	"context"
@@ -75,15 +75,17 @@ func TestExecuteHTTPRun(t *testing.T) {
 	}
 }
 
-// ── networkStatusCode ────────────────────────────────────────────────────────
+// â”€â”€ networkStatusCode â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestNetworkStatusCode_Nil(t *testing.T) {
+	t.Parallel()
 	if got := networkStatusCode(nil); got != 0 {
 		t.Errorf("nil error: want 0, got %d", got)
 	}
 }
 
 func TestNetworkStatusCode_ConnectionRefused(t *testing.T) {
+	t.Parallel()
 	err := fmt.Errorf("dial tcp: connection refused")
 	if got := networkStatusCode(err); got != 502 {
 		t.Errorf("connection refused: want 502, got %d", got)
@@ -91,6 +93,7 @@ func TestNetworkStatusCode_ConnectionRefused(t *testing.T) {
 }
 
 func TestNetworkStatusCode_NoSuchHost(t *testing.T) {
+	t.Parallel()
 	err := fmt.Errorf("dial tcp: no such host")
 	if got := networkStatusCode(err); got != 502 {
 		t.Errorf("no such host: want 502, got %d", got)
@@ -98,6 +101,7 @@ func TestNetworkStatusCode_NoSuchHost(t *testing.T) {
 }
 
 func TestNetworkStatusCode_Dial(t *testing.T) {
+	t.Parallel()
 	err := fmt.Errorf("dial tcp 127.0.0.1:9999: connect: connection refused")
 	if got := networkStatusCode(err); got != 502 {
 		t.Errorf("dial error: want 502, got %d", got)
@@ -105,6 +109,7 @@ func TestNetworkStatusCode_Dial(t *testing.T) {
 }
 
 func TestNetworkStatusCode_Timeout(t *testing.T) {
+	t.Parallel()
 	err := fmt.Errorf("context deadline exceeded (Client.Timeout exceeded while awaiting headers)")
 	if got := networkStatusCode(err); got != 504 {
 		t.Errorf("timeout: want 504, got %d", got)
@@ -112,6 +117,7 @@ func TestNetworkStatusCode_Timeout(t *testing.T) {
 }
 
 func TestNetworkStatusCode_IOTimeout(t *testing.T) {
+	t.Parallel()
 	err := fmt.Errorf("read tcp: i/o timeout")
 	if got := networkStatusCode(err); got != 504 {
 		t.Errorf("i/o timeout: want 504, got %d", got)
@@ -119,13 +125,14 @@ func TestNetworkStatusCode_IOTimeout(t *testing.T) {
 }
 
 func TestNetworkStatusCode_UnknownError(t *testing.T) {
+	t.Parallel()
 	err := fmt.Errorf("some unexpected transport error")
 	if got := networkStatusCode(err); got != 502 {
 		t.Errorf("unknown error: want default 502, got %d", got)
 	}
 }
 
-// ── BodyTemplate raw-bytes fallback ──────────────────────────────────────────
+// â”€â”€ BodyTemplate raw-bytes fallback â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // TestSetupRoute_BodyTemplate_JSONObject verifies that a JSON-object BodyTemplate
 // is parsed into BodyPayload and sent as the request body.

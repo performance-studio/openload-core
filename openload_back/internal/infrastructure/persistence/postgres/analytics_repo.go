@@ -178,6 +178,27 @@ func (r *AnalyticsRepository) DeleteRun(runID string) error {
 	return r.db.Where("run_id = ?", runID).Delete(&domanalytics.Run{}).Error
 }
 
+func (r *AnalyticsRepository) DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+	var runIDs []string
+	if err := r.db.Model(&domanalytics.Run{}).
+		Where("scheduled_run_id = ?", scheduledRunID).
+		Pluck("run_id", &runIDs).Error; err != nil {
+		return nil, err
+	}
+	if len(runIDs) == 0 {
+		return nil, nil
+	}
+	// Bulk delete request_stats then runs in two queries instead of 2*N.
+	if err := r.db.Where("run_id IN (SELECT id FROM runs WHERE scheduled_run_id = ?)", scheduledRunID).
+		Delete(&domanalytics.RequestStat{}).Error; err != nil {
+		return nil, err
+	}
+	if err := r.db.Where("scheduled_run_id = ?", scheduledRunID).Delete(&domanalytics.Run{}).Error; err != nil {
+		return nil, err
+	}
+	return runIDs, nil
+}
+
 func (r *AnalyticsRepository) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
 	var runIDs []string
 	if err := r.db.Model(&domanalytics.Run{}).

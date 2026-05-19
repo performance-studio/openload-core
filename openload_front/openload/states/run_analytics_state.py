@@ -51,11 +51,15 @@ def _enrich_event(e: dict) -> dict:
                 items = [[k, str(v)] for k, v in sorted(parsed.items())]
         except Exception:
             pass
+    method = e.get("route_method", "")
+    path = e.get("route_path", "")
+    code = e.get("status_code", "")
     return {
         **e,
         "response_headers_items": items,
         # Pre-format here so Reflex templates can render without :.2f on a Var
         "response_time_ms_str": f"{e.get('response_time_ms', 0):.2f}",
+        "aria_label": f"{method} {path} {code}",
     }
 
 
@@ -421,8 +425,22 @@ class RunAnalyticsState(rx.State):
             self.response_time_result_filter = value
 
     def set_response_time_metric_mode(self, value: str) -> None:
-        if value in ("auto", "message", "handshake"):
-            self.response_time_metric_mode = value
+        _map = {
+            "auto": "auto",
+            "message": "message",
+            "handshake": "handshake",
+            "Auto (combined)": "auto",
+            "Messages only": "message",
+            "Handshake only": "handshake",
+        }
+        if value in _map:
+            self.response_time_metric_mode = _map[value]
+
+    @rx.var
+    def response_time_metric_mode_label(self) -> str:
+        """Display label for the latency mode radio group."""
+        _map = {"auto": "Auto (combined)", "message": "Messages only", "handshake": "Handshake only"}
+        return _map.get(self.response_time_metric_mode, "Auto (combined)")
 
     @rx.var
     def is_run_live(self) -> bool:
@@ -449,6 +467,11 @@ class RunAnalyticsState(rx.State):
         if self.run_data is not None and self.run_data.kind.lower() == "ws":
             return True
         return any((s.type or "").upper() == "WS" for s in (self.request_stats or []))
+
+    @rx.var
+    def has_websocket_stats(self) -> bool:
+        """True when any filtered route stat is a WebSocket route."""
+        return any((s.type or "").upper() == "WS" for s in self.filtered_request_stats)
 
     @rx.var
     def response_time_metric_mode_effective(self) -> str:
@@ -793,14 +816,26 @@ class RunAnalyticsState(rx.State):
             self.response_time_series[series_name] = not self.response_time_series[series_name]
 
     def set_chart_type(self, chart_type: str) -> None:
-        """Set the performance chart interpolation type (basis or step)."""
-        if chart_type in ["basis", "step"]:
-            self.chart_type = chart_type
+        """Set the performance chart interpolation type."""
+        _map = {"Smooth": "basis", "Step": "step", "basis": "basis", "step": "step"}
+        if chart_type in _map:
+            self.chart_type = _map[chart_type]
 
     def set_response_time_chart_type(self, chart_type: str) -> None:
-        """Set the response time chart interpolation type (basis or step)."""
-        if chart_type in ["basis", "step"]:
-            self.response_time_chart_type = chart_type
+        """Set the response time chart interpolation type."""
+        _map = {"Smooth": "basis", "Step": "step", "basis": "basis", "step": "step"}
+        if chart_type in _map:
+            self.response_time_chart_type = _map[chart_type]
+
+    @rx.var
+    def chart_type_label(self) -> str:
+        """Display label for the performance chart type radio group."""
+        return "Smooth" if self.chart_type == "basis" else "Step"
+
+    @rx.var
+    def response_time_chart_type_label(self) -> str:
+        """Display label for the response time chart type radio group."""
+        return "Smooth" if self.response_time_chart_type == "basis" else "Step"
 
     def set_selected_route(self, route: str) -> None:
         self.selected_route = route

@@ -153,7 +153,7 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 
 	// For stub runners or still-active runs without a SnapshotProvider,
 	// return minimal progress based on Postgres state.
-	if run.Status == domanalytics.RunStatusRunning {
+	if strings.EqualFold(run.Status, domanalytics.RunStatusRunning) {
 		elapsedSec := 0
 		// StartedAt may be nil if the run never started successfully.
 		if run.StartedAt != nil {
@@ -476,6 +476,19 @@ func (u *Usecase) DeleteRun(runID string) error {
 		return err
 	}
 	return u.repo.DeleteRun(runID)
+}
+
+// BulkDeleteScheduledRunExecutions deletes all execution runs for a scheduled run in two DB
+// round-trips (one Postgres bulk DELETE, one ClickHouse bulk DELETE) instead of 2*N.
+func (u *Usecase) BulkDeleteScheduledRunExecutions(scheduledRunID string) error {
+	runIDs, err := u.repo.DeleteRunsByScheduledRunID(scheduledRunID)
+	if err != nil {
+		return err
+	}
+	if len(runIDs) == 0 {
+		return nil
+	}
+	return u.tsRepo.DeleteRunDataBatch(runIDs)
 }
 
 func (u *Usecase) CountRuns() (int64, error) {

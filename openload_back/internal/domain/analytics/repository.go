@@ -35,6 +35,7 @@ type Repository interface {
 	CreateRequestStats(stats []RequestStat) error
 	CountRuns() (int64, error)
 	DeleteRun(runID string) error
+	DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error)
 	GetRunsByScheduledRunID(scheduledRunID string) ([]string, error)
 }
 
@@ -48,4 +49,5 @@ type TimeSeriesRepository interface {
 	GetRunErrorEventsPaginated(runID string, offset, limit int) ([]ErrorEvent, error)
 	GetRunErrorEventsCount(runID string) (int, error)
 	DeleteRunData(runID string) error
+	DeleteRunDataBatch(runIDs []string) error
 }

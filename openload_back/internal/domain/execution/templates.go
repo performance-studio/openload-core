@@ -1,14 +1,36 @@
 package execution
 
 import (
+	"fmt"
 	"math/rand"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
-
-	"openload-backend/pkg/randutil"
 )
+
+// generateUUID returns a random UUID-shaped identifier using math/rand.
+// Values are synthetic test data, not security tokens.
+func generateUUID() string {
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%08x%04x",
+		rand.Uint32(),
+		rand.Uint32()>>16,
+		rand.Uint32()>>16,
+		rand.Uint32()>>16,
+		rand.Uint32(),
+		rand.Uint32()>>16,
+	)
+}
+
+// randomAlphaString returns an n-character random alphanumeric string.
+func randomAlphaString(n int) string {
+	const charset = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = charset[rand.Intn(len(charset))]
+	}
+	return string(b)
+}
 
 var templateRegex = regexp.MustCompile(`\{\{([^}]+)\}\}`)
 
@@ -42,7 +64,7 @@ func ResolveTemplates(s string, vars map[string]string) string {
 		parts := strings.Split(inner, ":")
 		switch parts[0] {
 		case "uuid":
-			return randutil.GenerateUUID()
+			return generateUUID()
 		case "timestamp":
 			return strconv.FormatInt(time.Now().Unix(), 10)
 		case "iso_date":
@@ -71,9 +93,9 @@ func ResolveTemplates(s string, vars map[string]string) string {
 					n = v
 				}
 			}
-			return randutil.RandomAlphaString(n)
+			return randomAlphaString(n)
 		case "random_email":
-			return randutil.RandomAlphaString(8) + "@example.com"
+			return randomAlphaString(8) + "@example.com"
 		case "time":
 			return resolveTimeTemplate(parts[1:])
 		default:

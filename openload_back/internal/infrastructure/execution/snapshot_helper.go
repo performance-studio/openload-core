@@ -6,18 +6,35 @@ import (
 	domexec "openload-backend/internal/domain/execution"
 )
 
-// ReservoirSample implements Algorithm R (Vitter).
-// n is the 1-based ordinal of the current sample (total count including this one).
-// Callers must increment their counter before calling so n is always ≥ 1.
-func ReservoirSample(buf []float64, v float64, n, maxSize int) []float64 {
-	if n <= maxSize {
-		return append(buf, v)
+// Reservoir is a fixed-capacity sample that implements Algorithm R (Vitter).
+// It owns its call counter so callers do not need to manage n externally.
+type Reservoir struct {
+	data    []float64
+	n       int
+	maxSize int
+}
+
+// NewReservoir allocates a Reservoir with the given maximum capacity.
+func NewReservoir(maxSize int) *Reservoir {
+	return &Reservoir{data: make([]float64, 0, maxSize), maxSize: maxSize}
+}
+
+// Add records one observation into the reservoir.
+func (r *Reservoir) Add(v float64) {
+	r.n++
+	if r.n <= r.maxSize {
+		r.data = append(r.data, v)
+		return
 	}
-	j := rand.Intn(n)
-	if j < maxSize {
-		buf[j] = v
+	j := rand.Intn(r.n)
+	if j < r.maxSize {
+		r.data[j] = v
 	}
-	return buf
+}
+
+// Data returns the sampled observations (length ≤ maxSize).
+func (r *Reservoir) Data() []float64 {
+	return r.data
 }
 
 // RouteSnapshotInput holds a copy of route metrics for snapshot computation.
