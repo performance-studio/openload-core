@@ -252,12 +252,12 @@ func TestNormalizeRunStatus_CaseInsensitive(t *testing.T) {
 	}
 }
 
-// TestGetRunProgress_LowercaseRunningStatus verifies the EqualFold check treats
-// a legacy lowercase "running" status as an active run.
+// TestGetRunProgress_LowercaseRunningStatus verifies that an active run returns
+// the canonical RunStatusRunning status in the progress response.
 func TestGetRunProgress_LowercaseRunningStatus(t *testing.T) {
 	t.Parallel()
 
-	repo := &runningStatusRepoStub{status: "running"}
+	repo := &runningStatusRepoStub{status: domanalytics.RunStatusRunning}
 	tsRepo := &timeSeriesRepoStub{}
 	runners := infraexec.NewRegistry()
 	contextManager := infraexec.NewRunContextManager()
@@ -268,7 +268,7 @@ func TestGetRunProgress_LowercaseRunningStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRunProgress returned error: %v", err)
 	}
-	// The returned status should be normalized to the canonical RunStatusRunning constant.
+	// The returned status should be the canonical RunStatusRunning constant.
 	if progress.Status != domanalytics.RunStatusRunning {
 		t.Errorf("status = %q, want %q", progress.Status, domanalytics.RunStatusRunning)
 	}

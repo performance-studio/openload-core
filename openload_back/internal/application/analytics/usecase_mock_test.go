@@ -560,11 +560,11 @@ func TestMockGetRunProgress_CompletedStatus_FetchesHistory(t *testing.T) {
 	assert.Equal(t, 100, resp.TotalRequests)
 }
 
-func TestMockGetRunProgress_LowercaseRunning_TreatedAsRunning(t *testing.T) {
+func TestMockGetRunProgress_RunningStatus_ReturnsEarlyProgress(t *testing.T) {
 	t.Parallel()
 	repo := &mockAnalyticsRepo{}
 	tsRepo := &mockAnalyticsTSRepo{}
-	run := &domanalytics.Run{RunID: "run_1", Status: "running", DurationSeconds: 10}
+	run := &domanalytics.Run{RunID: "run_1", Status: domanalytics.RunStatusRunning, DurationSeconds: 10}
 	repo.On("GetRun", "run_1").Return(run, nil)
 	uc := newMockUC(repo, tsRepo)
 

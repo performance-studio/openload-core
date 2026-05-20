@@ -153,7 +153,7 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 
 	// For stub runners or still-active runs without a SnapshotProvider,
 	// return minimal progress based on Postgres state.
-	if strings.EqualFold(run.Status, domanalytics.RunStatusRunning) {
+	if run.Status == domanalytics.RunStatusRunning {
 		elapsedSec := 0
 		// StartedAt may be nil if the run never started successfully.
 		if run.StartedAt != nil {

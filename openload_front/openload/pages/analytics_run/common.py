@@ -795,15 +795,15 @@ def run_analytics_loaded_view() -> rx.Component:
                     ),
                     protocol_badge(RunAnalyticsState.run_data.kind),
                     rx.spacer(),
-                    rx.hstack(
-                        rx.button(
-                            rx.icon("refresh-cw", size=16),
-                            "Refresh",
-                            size="2",
-                            on_click=RunAnalyticsState.refresh_progress,
-                        ),
-                        rx.cond(
-                            RunAnalyticsState.run_data.status == "running",
+                    rx.cond(
+                        RunAnalyticsState.run_data.status == "running",
+                        rx.hstack(
+                            rx.button(
+                                rx.icon("refresh-cw", size=16),
+                                "Refresh",
+                                size="2",
+                                on_click=RunAnalyticsState.refresh_progress,
+                            ),
                             rx.hstack(
                                 rx.text("Live:", size="2", color_scheme="gray"),
                                 rx.select(
@@ -816,10 +816,10 @@ def run_analytics_loaded_view() -> rx.Component:
                                 spacing="2",
                                 align="center",
                             ),
-                            rx.box(),
+                            spacing="2",
+                            align="center",
                         ),
-                        spacing="2",
-                        align="center",
+                        rx.box(),
                     ),
                     width="100%",
                     align="center",

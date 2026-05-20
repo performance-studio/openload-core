@@ -35,46 +35,57 @@ func (r *ProjectRepository) GetProject(iid string) (*domproj.Project, error) {
 }
 
 func (r *ProjectRepository) CreateProject(project *domproj.Project) error {
-	return r.db.Create(project).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return tx.Create(project).Error
+	})
 }
 
 func (r *ProjectRepository) UpdateProject(iid string, updates *domproj.Project) (*domproj.Project, error) {
-	var project domproj.Project
-	if err := r.db.Where("iid = ?", iid).First(&project).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, domproj.ErrNotFound
+	var result *domproj.Project
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var project domproj.Project
+		if err := tx.Where("iid = ?", iid).First(&project).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domproj.ErrNotFound
+			}
+			return err
 		}
+
+		fields := map[string]interface{}{
+			"name":        updates.Name,
+			"description": updates.Description,
+			"meta_json":   updates.MetaJSON,
+		}
+		if updates.IID != "" {
+			fields["iid"] = updates.IID
+		}
+		if err := tx.Model(&project).Updates(fields).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Where("id = ?", project.ID).First(&project).Error; err != nil {
+			return err
+		}
+		result = &project
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-
-	fields := map[string]interface{}{
-		"name":        updates.Name,
-		"description": updates.Description,
-		"meta_json":   updates.MetaJSON,
-	}
-	if updates.IID != "" {
-		fields["iid"] = updates.IID
-	}
-	if err := r.db.Model(&project).Updates(fields).Error; err != nil {
-		return nil, err
-	}
-
-	if err := r.db.Where("id = ?", project.ID).First(&project).Error; err != nil {
-		return nil, err
-	}
-
-	return &project, nil
+	return result, nil
 }
 
 func (r *ProjectRepository) DeleteProject(iid string) error {
-	result := r.db.Where("iid = ?", iid).Delete(&domproj.Project{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return domproj.ErrNotFound
-	}
-	return nil
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("iid = ?", iid).Delete(&domproj.Project{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return domproj.ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (r *ProjectRepository) ListProjectsPaginated(page, pageSize int) ([]domproj.Project, int64, error) {
@@ -141,48 +152,59 @@ func (r *ProjectRepository) GetService(projectID uint, iid string) (*domproj.Ser
 }
 
 func (r *ProjectRepository) CreateService(service *domproj.Service) error {
-	return r.db.Create(service).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return tx.Create(service).Error
+	})
 }
 
 func (r *ProjectRepository) UpdateService(projectID uint, serviceIID string, updates *domproj.Service) (*domproj.Service, error) {
-	var service domproj.Service
-	if err := r.db.Where("project_id = ? AND iid = ?", projectID, serviceIID).First(&service).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, domproj.ErrServiceNotFound
+	var result *domproj.Service
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var service domproj.Service
+		if err := tx.Where("project_id = ? AND iid = ?", projectID, serviceIID).First(&service).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domproj.ErrServiceNotFound
+			}
+			return err
 		}
+
+		fields := map[string]interface{}{
+			"name":              updates.Name,
+			"description":       updates.Description,
+			"protocol":          updates.Protocol,
+			"http_base_url":     updates.HTTPBaseURL,
+			"grpc_base_url":     updates.GRPCBaseURL,
+			"http_urls_json":    updates.HTTPURLsJSON,
+			"grpc_methods_json": updates.GRPCMethodsJSON,
+		}
+		if updates.IID != "" {
+			fields["iid"] = updates.IID
+		}
+		if err := tx.Model(&service).Updates(fields).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Where("id = ?", service.ID).First(&service).Error; err != nil {
+			return err
+		}
+		result = &service
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-
-	fields := map[string]interface{}{
-		"name":              updates.Name,
-		"description":       updates.Description,
-		"protocol":          updates.Protocol,
-		"http_base_url":     updates.HTTPBaseURL,
-		"grpc_base_url":     updates.GRPCBaseURL,
-		"http_urls_json":    updates.HTTPURLsJSON,
-		"grpc_methods_json": updates.GRPCMethodsJSON,
-	}
-	if updates.IID != "" {
-		fields["iid"] = updates.IID
-	}
-	if err := r.db.Model(&service).Updates(fields).Error; err != nil {
-		return nil, err
-	}
-
-	if err := r.db.Where("id = ?", service.ID).First(&service).Error; err != nil {
-		return nil, err
-	}
-
-	return &service, nil
+	return result, nil
 }
 
 func (r *ProjectRepository) DeleteService(projectID uint, serviceIID string) error {
-	result := r.db.Where("project_id = ? AND iid = ?", projectID, serviceIID).Delete(&domproj.Service{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return domproj.ErrServiceNotFound
-	}
-	return nil
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("project_id = ? AND iid = ?", projectID, serviceIID).Delete(&domproj.Service{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return domproj.ErrServiceNotFound
+		}
+		return nil
+	})
 }

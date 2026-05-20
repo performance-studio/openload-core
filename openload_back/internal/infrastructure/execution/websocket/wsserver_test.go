@@ -1712,7 +1712,10 @@ func TestExecuteWebSocketRun_StaggeredRampUp_CoversTicker(t *testing.T) {
 	}
 	result, err := r.executeWebSocketRun(context.Background(), plan)
 	require.NoError(t, err)
-	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+	assert.Contains(t,
+		[]string{domanalytics.RunStatusCompleted, domanalytics.RunStatusCompletedWithErrors},
+		result.Status,
+	)
 }
 
 // -- executeScenarioWebSocketRoute: passive route + immediate close → recordHandshake

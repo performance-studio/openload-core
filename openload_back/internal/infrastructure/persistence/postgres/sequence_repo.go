@@ -20,7 +20,9 @@ func NewSequenceRepository(db *gorm.DB) domseq.Repository {
 
 // Create creates a new sequence.
 func (r *SequenceRepository) Create(ctx context.Context, seq *domseq.Sequence) error {
-	return r.db.WithContext(ctx).Create(seq).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Create(seq).Error
+	})
 }
 
 // GetByID retrieves a sequence by ID.
@@ -74,18 +76,21 @@ func (r *SequenceRepository) List(ctx context.Context, filter *domseq.ListFilter
 
 // Update updates an existing sequence.
 func (r *SequenceRepository) Update(ctx context.Context, seq *domseq.Sequence) error {
-	return r.db.WithContext(ctx).Model(seq).Save(seq).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Model(seq).Save(seq).Error
+	})
 }
 
 // Delete soft-deletes a sequence.
 func (r *SequenceRepository) Delete(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).Model(&domseq.Sequence{}).Where("id = ?", id).Delete(&domseq.Sequence{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Model(&domseq.Sequence{}).Where("id = ?", id).Delete(&domseq.Sequence{}).Error
+	})
 }
 
 // --- Private helpers ---
 
 func (r *SequenceRepository) populateIIDs(ctx context.Context, sequences []domseq.Sequence) {
-	// Collect unique project and service IDs
 	projectIDs := make([]uint, 0)
 	serviceIDs := make([]uint, 0)
 	projectIDMap := make(map[uint]bool)
@@ -102,7 +107,6 @@ func (r *SequenceRepository) populateIIDs(ctx context.Context, sequences []domse
 		}
 	}
 
-	// Batch fetch projects and services
 	projectsByID := make(map[uint]domproj.Project)
 	servicesByID := make(map[uint]domproj.Service)
 
@@ -122,7 +126,6 @@ func (r *SequenceRepository) populateIIDs(ctx context.Context, sequences []domse
 		}
 	}
 
-	// Populate IIDs
 	for i := range sequences {
 		if sequences[i].ProjectID != nil {
 			if proj, ok := projectsByID[*sequences[i].ProjectID]; ok {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -169,7 +168,7 @@ func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID st
 
 	// Cascade-delete all execution runs linked to this scheduled run in bulk.
 	if err := uc.analyticsUC.BulkDeleteScheduledRunExecutions(scheduledRunID); err != nil {
-		log.Printf("scheduled: failed to bulk-delete execution runs for %s: %v", scheduledRunID, err)
+		return fmt.Errorf("failed to delete execution runs for scheduled run %s: %w", scheduledRunID, err)
 	}
 
 	return uc.scheduledRepo.Delete(ctx, sr.ID)
@@ -292,14 +291,14 @@ func buildConfigJSON(kind, name, targetURL, loadProfile, loadMode string,
 	if wsFail > 0 {
 		configMap["ws_failure_percentage"] = wsFail
 	}
-	if len(routes) > 0 {
+	if len(routes) > 0 && string(routes) != "null" {
 		var r interface{}
 		if err := json.Unmarshal(routes, &r); err != nil {
 			return nil, fmt.Errorf("invalid routes JSON: %w", err)
 		}
 		configMap["routes"] = r
 	}
-	if len(scenarios) > 0 {
+	if len(scenarios) > 0 && string(scenarios) != "null" {
 		var s interface{}
 		if err := json.Unmarshal(scenarios, &s); err != nil {
 			return nil, fmt.Errorf("invalid scenarios JSON: %w", err)

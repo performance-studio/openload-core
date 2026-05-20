@@ -21,7 +21,9 @@ func NewDatasetRepository(db *gorm.DB) domdataset.Repository {
 }
 
 func (r *DatasetRepository) Create(ctx context.Context, ds *domdataset.Dataset) error {
-	return r.db.WithContext(ctx).Create(ds).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Create(ds).Error
+	})
 }
 
 func (r *DatasetRepository) GetByID(ctx context.Context, id uint) (*domdataset.Dataset, error) {
@@ -80,11 +82,15 @@ func (r *DatasetRepository) List(ctx context.Context, filter *domdataset.ListFil
 }
 
 func (r *DatasetRepository) Update(ctx context.Context, ds *domdataset.Dataset) error {
-	return r.db.WithContext(ctx).Save(ds).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Save(ds).Error
+	})
 }
 
 func (r *DatasetRepository) Delete(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).Model(&domdataset.Dataset{}).Where("id = ?", id).Delete(&domdataset.Dataset{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Model(&domdataset.Dataset{}).Where("id = ?", id).Delete(&domdataset.Dataset{}).Error
+	})
 }
 
 func (r *DatasetRepository) populateIIDs(ctx context.Context, ds *domdataset.Dataset) {
