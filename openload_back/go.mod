@@ -5,9 +5,11 @@ go 1.25.0
 require (
 	github.com/PaesslerAG/jsonpath v0.1.1
 	github.com/coder/websocket v1.8.14
+	github.com/gofiber/contrib/v3/swaggerui v1.0.6
 	github.com/gofiber/fiber/v3 v3.2.0
 	github.com/jhump/protoreflect v1.16.0
 	github.com/robfig/cron/v3 v3.0.0
+	github.com/stretchr/testify v1.11.1
 	golang.org/x/time v0.3.0
 	google.golang.org/grpc v1.68.0
 	gorm.io/driver/clickhouse v0.6.0
@@ -22,6 +24,7 @@ require (
 	github.com/andybalholm/brotli v1.2.1 // indirect
 	github.com/bufbuild/protocompile v0.10.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/go-faster/city v1.0.1 // indirect
 	github.com/go-faster/errors v0.6.1 // indirect
 	github.com/go-openapi/analysis v0.25.0 // indirect
@@ -44,7 +47,6 @@ require (
 	github.com/go-openapi/swag/yamlutils v0.26.0 // indirect
 	github.com/go-openapi/validate v0.25.2 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
-	github.com/gofiber/contrib/v3/swaggerui v1.0.6 // indirect
 	github.com/gofiber/schema v1.7.1 // indirect
 	github.com/gofiber/utils/v2 v2.0.5 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
@@ -64,8 +66,10 @@ require (
 	github.com/philhofer/fwd v1.2.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.18 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
+	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/segmentio/asm v1.2.0 // indirect
 	github.com/shopspring/decimal v1.3.1 // indirect
+	github.com/stretchr/objx v0.5.2 // indirect
 	github.com/tinylib/msgp v1.6.4 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasthttp v1.71.0 // indirect

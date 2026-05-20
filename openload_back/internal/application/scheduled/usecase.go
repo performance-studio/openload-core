@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -167,7 +168,9 @@ func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID st
 	}
 
 	// Cascade-delete all execution runs linked to this scheduled run in bulk.
-	_ = uc.analyticsUC.BulkDeleteScheduledRunExecutions(scheduledRunID)
+	if err := uc.analyticsUC.BulkDeleteScheduledRunExecutions(scheduledRunID); err != nil {
+		log.Printf("scheduled: failed to bulk-delete execution runs for %s: %v", scheduledRunID, err)
+	}
 
 	return uc.scheduledRepo.Delete(ctx, sr.ID)
 }

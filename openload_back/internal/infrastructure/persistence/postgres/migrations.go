@@ -53,5 +53,23 @@ func Migrate(db *gorm.DB) error {
 			return err
 		}
 	}
+
+	// Data migration: normalize run status values to uppercase.
+	// Status constants were changed from lowercase to uppercase in the domain layer.
+	// This is idempotent — rows already uppercase are unaffected by the WHERE clause.
+	statusMigrations := []string{
+		`UPDATE runs SET status = 'QUEUED'               WHERE status = 'queued'`,
+		`UPDATE runs SET status = 'RUNNING'              WHERE status = 'running'`,
+		`UPDATE runs SET status = 'COMPLETED'            WHERE status = 'completed'`,
+		`UPDATE runs SET status = 'COMPLETED_WITH_ERRORS' WHERE status = 'completed_with_errors'`,
+		`UPDATE runs SET status = 'FAILED'               WHERE status = 'failed'`,
+		`UPDATE runs SET status = 'STOPPED'              WHERE status = 'stopped'`,
+	}
+	for _, dml := range statusMigrations {
+		if err := db.Exec(dml).Error; err != nil {
+			return err
+		}
+	}
+
 	return nil
 }

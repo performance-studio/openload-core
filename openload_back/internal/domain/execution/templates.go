@@ -9,14 +9,21 @@ import (
 	"time"
 )
 
-// generateUUID returns a random UUID-shaped identifier using math/rand.
-// Values are synthetic test data, not security tokens.
+// generateUUID returns a random v4 UUID (RFC 4122) using math/rand.
+// Values are synthetic test data, not security tokens; math/rand is sufficient.
 func generateUUID() string {
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%08x%04x",
+	// time_low (32 bits) | time_mid (16 bits)
+	// time_hi_and_version: upper nibble = 0x4 (version 4)
+	// clock_seq_hi_and_reserved: upper two bits = 0b10 (variant 1)
+	// clock_seq_low (8 bits) | node (48 bits)
+	timeHiVer := (rand.Uint32()>>16)&0x0fff | 0x4000
+	clockSeqHi := (rand.Uint32()>>24)&0x3f | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%02x%02x-%08x%04x",
 		rand.Uint32(),
 		rand.Uint32()>>16,
-		rand.Uint32()>>16,
-		rand.Uint32()>>16,
+		timeHiVer,
+		clockSeqHi,
+		rand.Uint32()>>24,
 		rand.Uint32(),
 		rand.Uint32()>>16,
 	)
@@ -41,7 +48,7 @@ var templateRegex = regexp.MustCompile(`\{\{([^}]+)\}\}`)
 //	{{uuid}}                        random UUID
 //	{{timestamp}}                   current Unix timestamp (seconds)
 //	{{iso_date}}                    current UTC date as YYYY-MM-DD
-	//	{{random_int:min:max}}          random integer in [min, max]
+//	{{random_int:min:max}}          random integer in [min, max]
 //	{{random_string:n}}             n-char random alphanumeric string
 //	{{random_email}}                random email like xxxxxxxx@example.com
 //	{{time:now:unix}}               current Unix timestamp

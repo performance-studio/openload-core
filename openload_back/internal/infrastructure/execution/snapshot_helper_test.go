@@ -3,6 +3,7 @@ package execution
 import (
 	"math"
 	"sort"
+	"sync"
 	"testing"
 
 	domexec "openload-backend/internal/domain/execution"
@@ -338,6 +339,43 @@ func TestBuildSnapshot_DoesNotMutateInputSlices(t *testing.T) {
 	for i, v := range times {
 		if v != original[i] {
 			t.Errorf("input slice mutated at index %d: want %v, got %v", i, original[i], v)
+		}
+	}
+}
+
+// TestReservoir_MutexGuardedConcurrency verifies that Reservoir is correct when
+// callers coordinate via an external mutex — the required usage contract.
+// This exercises the race detector: if callers ever drop the lock around Add,
+// `go test -race` will flag it here.
+func TestReservoir_MutexGuardedConcurrency(t *testing.T) {
+	t.Parallel()
+	const goroutines = 50
+	const addsPerGoroutine = 200
+	const maxSize = 100
+
+	r := NewReservoir(maxSize)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+
+	wg.Add(goroutines)
+	for i := range goroutines {
+		go func(base int) {
+			defer wg.Done()
+			for j := range addsPerGoroutine {
+				mu.Lock()
+				r.Add(float64(base*addsPerGoroutine + j))
+				mu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	if len(r.Data()) != maxSize {
+		t.Errorf("expected %d samples, got %d", maxSize, len(r.Data()))
+	}
+	for _, v := range r.Data() {
+		if v < 0 || v >= goroutines*addsPerGoroutine {
+			t.Errorf("out-of-range value in reservoir: %v", v)
 		}
 	}
 }

@@ -39,6 +39,15 @@ func TestResolveTemplates_UUID(t *testing.T) {
 	if !uuidRe.MatchString(out) {
 		t.Errorf("UUID %q does not match expected pattern", out)
 	}
+	// RFC 4122 version 4: 3rd group must start with '4'
+	if out[14] != '4' {
+		t.Errorf("UUID %q: expected version nibble '4' at index 14, got %c", out, out[14])
+	}
+	// RFC 4122 variant 1: 4th group first nibble must be 8, 9, a, or b
+	variant := out[19]
+	if variant != '8' && variant != '9' && variant != 'a' && variant != 'b' {
+		t.Errorf("UUID %q: expected variant nibble 8/9/a/b at index 19, got %c", out, variant)
+	}
 }
 
 func TestResolveTemplates_UUID_Unique(t *testing.T) {

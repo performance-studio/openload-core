@@ -19,6 +19,17 @@ from .compare_selection_state import CompareSelectionState
 
 logger = logging.getLogger(__name__)
 
+_SORT_COMBINED_MAP: dict[str, tuple[str, str]] = {
+    "Date ↓": ("created_at", "desc"),
+    "Date ↑": ("created_at", "asc"),
+    "Requests ↓": ("total_requests", "desc"),
+    "Requests ↑": ("total_requests", "asc"),
+    "Avg Time ↓": ("avg_time", "desc"),
+    "Avg Time ↑": ("avg_time", "asc"),
+    "Status ↓": ("status", "desc"),
+    "Status ↑": ("status", "asc"),
+}
+
 
 class ScheduledRunsState(rx.State):
     """State for scheduled runs feature."""
@@ -263,22 +274,11 @@ class ScheduledRunsState(rx.State):
         """Set execution history sort order."""
         self.execution_sort_order = order
 
-    _SORT_COMBINED_MAP: dict[str, tuple[str, str]] = {
-        "Date ↓": ("created_at", "desc"),
-        "Date ↑": ("created_at", "asc"),
-        "Requests ↓": ("total_requests", "desc"),
-        "Requests ↑": ("total_requests", "asc"),
-        "Avg Time ↓": ("avg_time", "desc"),
-        "Avg Time ↑": ("avg_time", "asc"),
-        "Status ↓": ("status", "desc"),
-        "Status ↑": ("status", "asc"),
-    }
-
     def set_execution_sort_combined(self, value: str) -> None:
         """Set combined sort label and update field/order accordingly."""
         self.execution_sort_combined = value
-        if value in self._SORT_COMBINED_MAP:
-            field, order = self._SORT_COMBINED_MAP[value]
+        if value in _SORT_COMBINED_MAP:
+            field, order = _SORT_COMBINED_MAP[value]
             self.execution_sort_by = field
             self.execution_sort_order = order
 

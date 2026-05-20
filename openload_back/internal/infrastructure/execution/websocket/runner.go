@@ -183,33 +183,22 @@ func marshalHeaders(h http.Header) string {
 	return string(b)
 }
 
-func (a *runAccumulator) recordHandshake(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, extras ...string) {
-	requestBody, actualURL, actualHeaders, responseBody, responseHeaders := unpackRecordExtras(extras)
-	a.recordWithKind(route, responseTimeMS, success, statusCode, contentLength, activeUsers, requestBody, actualURL, actualHeaders, responseBody, responseHeaders, true)
+// recordOpts carries the optional named fields for recordHandshake / recordMessage.
+// Using a struct instead of variadic strings prevents positional argument mistakes.
+type recordOpts struct {
+	RequestBody     string
+	ActualURL       string
+	ActualHeaders   string
+	ResponseBody    string
+	ResponseHeaders string
 }
 
-func (a *runAccumulator) recordMessage(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, extras ...string) {
-	requestBody, actualURL, actualHeaders, responseBody, responseHeaders := unpackRecordExtras(extras)
-	a.recordWithKind(route, responseTimeMS, success, statusCode, contentLength, activeUsers, requestBody, actualURL, actualHeaders, responseBody, responseHeaders, false)
+func (a *runAccumulator) recordHandshake(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, opts recordOpts) {
+	a.recordWithKind(route, responseTimeMS, success, statusCode, contentLength, activeUsers, opts.RequestBody, opts.ActualURL, opts.ActualHeaders, opts.ResponseBody, opts.ResponseHeaders, true)
 }
 
-func unpackRecordExtras(extras []string) (requestBody, actualURL, actualHeaders, responseBody, responseHeaders string) {
-	if len(extras) > 0 {
-		requestBody = extras[0]
-	}
-	if len(extras) > 1 {
-		actualURL = extras[1]
-	}
-	if len(extras) > 2 {
-		actualHeaders = extras[2]
-	}
-	if len(extras) > 3 {
-		responseBody = extras[3]
-	}
-	if len(extras) > 4 {
-		responseHeaders = extras[4]
-	}
-	return requestBody, actualURL, actualHeaders, responseBody, responseHeaders
+func (a *runAccumulator) recordMessage(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, opts recordOpts) {
+	a.recordWithKind(route, responseTimeMS, success, statusCode, contentLength, activeUsers, opts.RequestBody, opts.ActualURL, opts.ActualHeaders, opts.ResponseBody, opts.ResponseHeaders, false)
 }
 
 func (a *runAccumulator) recordWithKind(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, requestBody, actualURL, actualHeaders, responseBody, responseHeaders string, isHandshake bool) {
@@ -641,12 +630,12 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 	route = domexec.ApplyInjections(route, vars)
 	targetURL, err := buildRouteURL(baseURL, route, noRotateIdx)
 	if err != nil {
-		acc.recordMessage(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+		acc.recordMessage(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 		return
 	}
 	bodyBytes, requestBody, err := buildScenarioHTTPBody(route, 0)
 	if err != nil {
-		acc.recordMessage(route, 0, false, http.StatusBadRequest, 0, int(activeUsers.Load()), "", targetURL, "")
+		acc.recordMessage(route, 0, false, http.StatusBadRequest, 0, int(activeUsers.Load()), recordOpts{ActualURL: targetURL})
 		return
 	}
 	reqCtx := context.WithoutCancel(ctx)
@@ -656,7 +645,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 	start := time.Now()
 	req, err := http.NewRequestWithContext(reqCtx, route.Method, targetURL, bytes.NewReader(bodyBytes))
 	if err != nil {
-		acc.recordMessage(route, 0, false, 0, 0, int(activeUsers.Load()), requestBody, targetURL, "")
+		acc.recordMessage(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{RequestBody: requestBody, ActualURL: targetURL})
 		return
 	}
 	for key, value := range route.Headers {
@@ -670,7 +659,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 	resp, err := client.Do(req)
 	elapsed := float64(time.Since(start).Milliseconds())
 	if err != nil || resp == nil {
-		acc.recordMessage(route, elapsed, false, httpStatusCode(err, resp), 0, int(activeUsers.Load()), requestBody, targetURL, actualHeaders)
+		acc.recordMessage(route, elapsed, false, httpStatusCode(err, resp), 0, int(activeUsers.Load()), recordOpts{RequestBody: requestBody, ActualURL: targetURL, ActualHeaders: actualHeaders})
 		return
 	}
 	defer resp.Body.Close()
@@ -692,7 +681,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 		responseBody = string(body)
 		responseHeaders = marshalHeaders(resp.Header)
 	}
-	acc.recordMessage(route, elapsed, success, resp.StatusCode, len(body), int(activeUsers.Load()), requestBody, targetURL, actualHeaders, responseBody, responseHeaders)
+	acc.recordMessage(route, elapsed, success, resp.StatusCode, len(body), int(activeUsers.Load()), recordOpts{RequestBody: requestBody, ActualURL: targetURL, ActualHeaders: actualHeaders, ResponseBody: responseBody, ResponseHeaders: responseHeaders})
 }
 
 func buildScenarioHTTPBody(route domexec.RouteDefinition, iterationCount int) ([]byte, string, error) {
@@ -767,13 +756,13 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
 	targetURL, err := buildWebSocketRouteURL(baseURL, route, noRotateIdx)
 	if err != nil {
-		acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+		acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 		return
 	}
 
 	conn, dialResp, respHeaders, dialLatency, dialErr := dialWebSocket(ctx, targetURL, route, noRotateIdx)
 	if dialErr != nil {
-		acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+		acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), recordOpts{ActualURL: targetURL, ActualHeaders: respHeaders})
 		return
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
@@ -788,7 +777,7 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 		sendLatency := float64(time.Since(start).Milliseconds())
 
 		if err != nil {
-			acc.recordMessage(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), msg, targetURL, respHeaders)
+			acc.recordMessage(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: respHeaders})
 			return
 		}
 	}
@@ -814,12 +803,12 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 				}
 			}
 		}
-		acc.recordMessage(route, recvLatency, true, 200, len(data), int(activeUsers.Load()), msg, targetURL, respHeaders)
+		acc.recordMessage(route, recvLatency, true, 200, len(data), int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: respHeaders})
 	} else {
 		if msg != "" {
-			acc.recordMessage(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
+			acc.recordMessage(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: respHeaders})
 		} else {
-			acc.recordHandshake(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
+			acc.recordHandshake(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: respHeaders})
 		}
 	}
 }
@@ -834,7 +823,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 		var err error
 		fixedTargetURL, err = buildWebSocketRouteURL(baseURL, route, noRotateIdx)
 		if err != nil {
-			acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+			acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 			return
 		}
 	}
@@ -864,7 +853,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 			dialRotateIdx = rotateIdx
 			targetURL, err = buildWebSocketRouteURL(baseURL, route, rotateIdx)
 			if err != nil {
-				acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+				acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 				select {
 				case <-ctx.Done():
 					return
@@ -883,7 +872,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 			var dialResp *http.Response
 			conn, dialResp, respHeaders, dialLatency, dialErr = dialWebSocket(ctx, targetURL, route, dialRotateIdx)
 			if dialErr != nil {
-				acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+				acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), recordOpts{ActualURL: targetURL, ActualHeaders: respHeaders})
 				// Brief backoff before retrying to avoid tight reconnect loops.
 				select {
 				case <-ctx.Done():
@@ -950,10 +939,10 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 		msg = applyInjections(msg, vars)
 		recordReadFailure := func(responseTimeMS float64, statusCode int) {
 			if msg != "" || receivedCount > 0 {
-				acc.recordMessage(route, responseTimeMS, false, statusCode, 0, int(activeUsers.Load()), msg, targetURL, "")
+				acc.recordMessage(route, responseTimeMS, false, statusCode, 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL})
 				return
 			}
-			acc.recordHandshake(route, responseTimeMS, false, statusCode, 0, int(activeUsers.Load()), msg, targetURL, "")
+			acc.recordHandshake(route, responseTimeMS, false, statusCode, 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL})
 		}
 		if msg != "" {
 			writeCtx, writeCancel := ctxWithWriteDeadline(ctx, route.TimeoutMS)
@@ -968,7 +957,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 					_ = conn.Close(closeCode, closeReason)
 					return wsLoopDone
 				}
-				acc.recordMessage(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), msg, targetURL, "")
+				acc.recordMessage(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL})
 				return wsLoopReconnect
 			}
 		}
@@ -1015,7 +1004,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 					// Only record the handshake on a fresh connection — pool-reused connections
 					// have dialLatency==0 and would skew the handshake distribution.
 					if isNewConn {
-						acc.recordHandshake(route, dialLatency, true, statusCode, 0, int(activeUsers.Load()), msg, targetURL, "")
+						acc.recordHandshake(route, dialLatency, true, statusCode, 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL})
 					}
 					if ctx.Err() != nil {
 						_ = conn.Close(closeCode, closeReason)
@@ -1028,7 +1017,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 					return wsLoopDone
 				}
 				if msg != "" {
-					acc.recordMessage(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
+					acc.recordMessage(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL})
 				}
 				return wsLoopReconnect
 			}
@@ -1045,7 +1034,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 			if !valid {
 				responseBody = string(data)
 			}
-			acc.recordMessage(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()), msg, targetURL, "", responseBody)
+			acc.recordMessage(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ResponseBody: responseBody})
 			receivedCount++
 
 			// Extract variables from response

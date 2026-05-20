@@ -8,6 +8,10 @@ import (
 
 // Reservoir is a fixed-capacity sample that implements Algorithm R (Vitter).
 // It owns its call counter so callers do not need to manage n externally.
+//
+// Reservoir is NOT goroutine-safe. Callers must hold an external lock (e.g.,
+// runAccumulator.mu) for the full duration of each Add call. All production
+// call sites in runAccumulator.recordWithKind satisfy this invariant.
 type Reservoir struct {
 	data    []float64
 	n       int
