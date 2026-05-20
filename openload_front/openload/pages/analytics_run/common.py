@@ -665,27 +665,27 @@ def request_stats_section() -> rx.Component:
                     ),
                     rx.table.body(
                         rx.foreach(
-                            RunAnalyticsState.filtered_request_stats,
+                            RunAnalyticsState.formatted_request_stats,
                             lambda stat: rx.table.row(
-                                rx.table.cell(rx.badge(stat.type, variant="soft")),
+                                rx.table.cell(rx.badge(stat["type"], variant="soft")),
                                 rx.table.cell(
-                                    rx.text(stat.name, size="2", font_family="monospace"),
+                                    rx.text(stat["name"], size="2", font_family="monospace"),
                                 ),
                                 rx.table.cell(
                                     rx.cond(
-                                        stat.scenario_role != "",
-                                        rx.text(stat.scenario_role, size="2"),
+                                        stat["scenario_role"] != "",
+                                        rx.text(stat["scenario_role"], size="2"),
                                         rx.text("main", size="2"),
                                     )
                                 ),
-                                rx.table.cell(rx.text(stat.requests.to_string(), size="2")),
-                                rx.table.cell(rx.text(stat.failures.to_string(), size="2")),
-                                rx.table.cell(rx.text(stat.median.to_string(), "ms", size="2")),
-                                rx.table.cell(rx.text(stat.avg.to_string(), "ms", size="2")),
-                                rx.table.cell(rx.text(stat.min.to_string(), "ms", size="2")),
-                                rx.table.cell(rx.text(stat.max.to_string(), "ms", size="2")),
-                                rx.table.cell(rx.text(stat.p95.to_string(), "ms", size="2")),
-                                rx.table.cell(rx.text(stat.p99.to_string(), "ms", size="2")),
+                                rx.table.cell(rx.text(stat["requests"], size="2")),
+                                rx.table.cell(rx.text(stat["failures"], size="2")),
+                                rx.table.cell(rx.text(stat["median"], "ms", size="2")),
+                                rx.table.cell(rx.text(stat["avg"], "ms", size="2")),
+                                rx.table.cell(rx.text(stat["min"], "ms", size="2")),
+                                rx.table.cell(rx.text(stat["max"], "ms", size="2")),
+                                rx.table.cell(rx.text(stat["p95"], "ms", size="2")),
+                                rx.table.cell(rx.text(stat["p99"], "ms", size="2")),
                             ),
                         ),
                     ),
@@ -717,21 +717,21 @@ def request_stats_section() -> rx.Component:
                             ),
                             rx.table.body(
                                 rx.foreach(
-                                    RunAnalyticsState.filtered_request_stats,
+                                    RunAnalyticsState.formatted_request_stats,
                                     lambda stat: rx.cond(
-                                        stat.type == "WS",
+                                        stat["type"] == "WS",
                                         rx.table.row(
                                             rx.table.cell(
-                                                rx.text(stat.name, size="2", font_family="monospace"),
+                                                rx.text(stat["name"], size="2", font_family="monospace"),
                                             ),
-                                            rx.table.cell(rx.text(stat.handshake_count.to_string(), size="2")),
-                                            rx.table.cell(rx.text(stat.handshake_avg.to_string(), "ms", size="2")),
-                                            rx.table.cell(rx.text(stat.handshake_p95.to_string(), "ms", size="2")),
-                                            rx.table.cell(rx.text(stat.handshake_p99.to_string(), "ms", size="2")),
-                                            rx.table.cell(rx.text(stat.message_count.to_string(), size="2")),
-                                            rx.table.cell(rx.text(stat.message_avg.to_string(), "ms", size="2")),
-                                            rx.table.cell(rx.text(stat.message_p95.to_string(), "ms", size="2")),
-                                            rx.table.cell(rx.text(stat.message_p99.to_string(), "ms", size="2")),
+                                            rx.table.cell(rx.text(stat["handshake_count"], size="2")),
+                                            rx.table.cell(rx.text(stat["handshake_avg"], "ms", size="2")),
+                                            rx.table.cell(rx.text(stat["handshake_p95"], "ms", size="2")),
+                                            rx.table.cell(rx.text(stat["handshake_p99"], "ms", size="2")),
+                                            rx.table.cell(rx.text(stat["message_count"], size="2")),
+                                            rx.table.cell(rx.text(stat["message_avg"], "ms", size="2")),
+                                            rx.table.cell(rx.text(stat["message_p95"], "ms", size="2")),
+                                            rx.table.cell(rx.text(stat["message_p99"], "ms", size="2")),
                                         ),
                                         rx.table.row(),
                                     ),

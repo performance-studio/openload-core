@@ -463,6 +463,34 @@ class RunAnalyticsState(rx.State):
         return [s for s in self.request_stats if s.scenario_role == self.scenario_role_filter]
 
     @rx.var
+    def formatted_request_stats(self) -> list[dict]:
+        """filtered_request_stats with float latency fields pre-formatted to 2 decimal places."""
+        result = []
+        for s in self.filtered_request_stats:
+            result.append({
+                "type": s.type,
+                "name": s.name,
+                "scenario_role": s.scenario_role or "",
+                "requests": str(s.requests),
+                "failures": str(s.failures),
+                "median": f"{s.median:.2f}",
+                "avg": f"{s.avg:.2f}",
+                "min": f"{s.min:.2f}",
+                "max": f"{s.max:.2f}",
+                "p95": f"{s.p95:.2f}",
+                "p99": f"{s.p99:.2f}",
+                "handshake_count": str(s.handshake_count),
+                "handshake_avg": f"{s.handshake_avg:.2f}",
+                "handshake_p95": f"{s.handshake_p95:.2f}",
+                "handshake_p99": f"{s.handshake_p99:.2f}",
+                "message_count": str(s.message_count),
+                "message_avg": f"{s.message_avg:.2f}",
+                "message_p95": f"{s.message_p95:.2f}",
+                "message_p99": f"{s.message_p99:.2f}",
+            })
+        return result
+
+    @rx.var
     def is_websocket_run(self) -> bool:
         if self.run_data is not None and self.run_data.kind.lower() == "ws":
             return True

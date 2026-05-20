@@ -151,10 +151,7 @@ func marshalRequestHeaders(h http.Header) string {
 	for key := range h {
 		flat[key] = h.Get(key)
 	}
-	b, err := json.Marshal(flat)
-	if err != nil {
-		return ""
-	}
+	b, _ := json.Marshal(flat)
 	return string(b)
 }
 
@@ -187,9 +184,6 @@ func (a *runAccumulator) record(
 	// Round up to nearest 1s bucket
 	ts := math.Floor(elapsed) + 1
 	maxTS := float64(a.durationSec)
-	if ts < 1 {
-		ts = 1
-	}
 	if ts > maxTS {
 		ts = maxTS
 	}
@@ -290,9 +284,6 @@ func (a *runAccumulator) recordWithRole(
 	elapsed := time.Since(a.startedAt).Seconds()
 	ts := math.Floor(elapsed) + 1
 	maxTS := float64(a.durationSec)
-	if ts < 1 {
-		ts = 1
-	}
 	if ts > maxTS {
 		ts = maxTS
 	}
@@ -447,7 +438,9 @@ func (a *runAccumulator) finalize() domexec.Result {
 			SLA:                 metrics.SLA,
 		})
 
-		routeSLAPassed := metrics.Requests > 0 && metrics.Failures == 0 && p99 <= float64(metrics.SLA.P99LatencyMS)
+		// P99LatencyMS==0 means no latency SLA is set; skip the latency check (only failures matter).
+		latencyOK := metrics.SLA.P99LatencyMS == 0 || p99 <= float64(metrics.SLA.P99LatencyMS)
+		routeSLAPassed := metrics.Requests > 0 && metrics.Failures == 0 && latencyOK
 		if routeSLAPassed {
 			slaPassed++
 		} else {
@@ -594,9 +587,6 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 		numWorkers = loadValue
 		if numWorkers > 100 {
 			numWorkers = 100
-		}
-		if numWorkers < 1 {
-			numWorkers = 1
 		}
 		initialWorkers = numWorkers
 	} else {
@@ -1282,7 +1272,7 @@ func (c weightedRouteChooser) Next() domexec.RouteDefinition {
 		}
 	}
 
-	return c.routes[len(c.routes)-1]
+	panic("unreachable: pick is always < totalWeight")
 }
 
 func workerStartDelay(index int, workers int, rampUpSec int) time.Duration {

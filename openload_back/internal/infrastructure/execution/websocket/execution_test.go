@@ -352,7 +352,7 @@ func TestExecuteWebSocketRun_MultipleWorkers_AllComplete(t *testing.T) {
 
 	result, err := r.executeWebSocketRun(context.Background(), plan)
 	require.NoError(t, err)
-	assert.NotEmpty(t, result.Status)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
 }
 
 // -- Execute (top-level) ------------------------------------------------------
@@ -391,5 +391,5 @@ func TestExecute_WebSocketKind_WithHTTPScenariosOnly_ReturnsResult(t *testing.T)
 
 	result, err := r.Execute(context.Background(), plan)
 	require.NoError(t, err)
-	assert.NotEmpty(t, result.Status)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
 }

@@ -116,6 +116,13 @@ func TestAutoDetectType_Float(t *testing.T) {
 	}
 }
 
+func TestAutoDetectType_False(t *testing.T) {
+	t.Parallel()
+	if got := autoDetectType("false"); got != false {
+		t.Errorf("want false (bool), got %v (%T)", got, got)
+	}
+}
+
 func TestAutoDetectType_String(t *testing.T) {
 	t.Parallel()
 	if got := autoDetectType("world"); got != "world" {
@@ -127,7 +134,7 @@ func TestAutoDetectType_String(t *testing.T) {
 
 func TestExtractMessageText_NilPayload_Empty(t *testing.T) {
 	t.Parallel()
-	if got := extractMessageText(nil); got != "" {
+	if got := extractMessageText(nil, "k", noRotateIdx); got != "" {
 		t.Errorf("nil: want '', got %q", got)
 	}
 }
@@ -135,7 +142,7 @@ func TestExtractMessageText_NilPayload_Empty(t *testing.T) {
 func TestExtractMessageText_MapWithTextBody(t *testing.T) {
 	t.Parallel()
 	payload := map[string]interface{}{"text_body": "hello ws"}
-	if got := extractMessageText(payload); got != "hello ws" {
+	if got := extractMessageText(payload, "k", noRotateIdx); got != "hello ws" {
 		t.Errorf("want 'hello ws', got %q", got)
 	}
 }
@@ -143,7 +150,7 @@ func TestExtractMessageText_MapWithTextBody(t *testing.T) {
 func TestExtractMessageText_MapWithoutTextBody_StringifiesMap(t *testing.T) {
 	t.Parallel()
 	payload := map[string]interface{}{"other": "field"}
-	got := extractMessageText(payload)
+	got := extractMessageText(payload, "k", noRotateIdx)
 	// Should produce some non-empty representation via fmt.Sprintf
 	if got == "" {
 		t.Error("map without text_body: want non-empty string")
@@ -152,9 +159,23 @@ func TestExtractMessageText_MapWithoutTextBody_StringifiesMap(t *testing.T) {
 
 func TestExtractMessageText_PlainString(t *testing.T) {
 	t.Parallel()
-	if got := extractMessageText("raw message"); got != "raw message" {
+	if got := extractMessageText("raw message", "k", noRotateIdx); got != "raw message" {
 		t.Errorf("want 'raw message', got %q", got)
 	}
+}
+
+func TestExtractMessageText_RoundRobinTextBody_RotatesWithIndex(t *testing.T) {
+	t.Parallel()
+	payload := map[string]interface{}{
+		"text_body": map[string]interface{}{
+			"values":   []interface{}{"alpha", "beta"},
+			"strategy": "round-robin",
+		},
+	}
+	got0 := extractMessageText(payload, "rr-test", 0)
+	got1 := extractMessageText(payload, "rr-test", 1)
+	assert.Equal(t, "alpha", got0)
+	assert.Equal(t, "beta", got1)
 }
 
 // -- applyInjections (local WS package version) -------------------------------
@@ -385,6 +406,24 @@ func TestResolveParamValue_StringSlice_Values(t *testing.T) {
 	}
 	got := resolveParamValue(val, "str-slice-key", 0)
 	assert.Equal(t, "x", got)
+}
+
+func TestResolveParamValue_NoStrategy_ReturnsFirstValue(t *testing.T) {
+	t.Parallel()
+	// No "strategy" key → switch default case → returns values[0].
+	val := map[string]any{
+		"values": []any{"alpha", "beta", "gamma"},
+	}
+	got := resolveParamValue(val, "no-strat-key", noRotateIdx)
+	assert.Equal(t, "alpha", got)
+}
+
+func TestResolveParamValue_NoValuesKey_ReturnsMapString(t *testing.T) {
+	t.Parallel()
+	// Map without "values" key → returns fmt.Sprint(val).
+	val := map[string]any{"other": "field"}
+	got := resolveParamValue(val, "key", noRotateIdx)
+	assert.NotEmpty(t, got)
 }
 
 // -- buildRouteURL (extra branches) ------------------------------------------
@@ -661,4 +700,73 @@ func TestBuildWebSocketRouteURL_EmptyScheme_DefaultsToWS(t *testing.T) {
 	got, err := buildWebSocketRouteURL("example.com", route, noRotateIdx)
 	require.NoError(t, err)
 	assert.Contains(t, got, "ws")
+}
+
+func TestBuildWebSocketRouteURL_InvalidURL_ReturnsError(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{Method: "WS", Path: "/"}
+	_, err := buildWebSocketRouteURL("http://\x00invalid", route, noRotateIdx)
+	assert.Error(t, err)
+}
+
+// -- buildRouteURL error path --------------------------------------------------
+
+func TestBuildRouteURL_InvalidURL_ReturnsError(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{Method: "WS", Path: "/"}
+	_, err := buildRouteURL("http://\x00invalid", route, noRotateIdx)
+	assert.Error(t, err)
+}
+
+// -- isAllDigits edge cases ---------------------------------------------------
+
+func TestIsAllDigits_OnlyMinus_ReturnsFalse(t *testing.T) {
+	t.Parallel()
+	assert.False(t, isAllDigits("-"), `"-" with no digits: want false`)
+}
+
+// -- renderBodyTemplate edge cases -------------------------------------------
+
+func TestRenderBodyTemplate_EmptyParamValues_Skipped(t *testing.T) {
+	t.Parallel()
+	// A param with no Values → the continue branch is taken and the placeholder is left as-is.
+	body, err := renderBodyTemplate(`{"type":"test"}`, []domexec.BodyParam{
+		{Name: "empty", Values: []string{}},
+	}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, `{"type":"test"}`, body)
+}
+
+// -- websocketStatusCode extra: io.EOF ----------------------------------------
+
+func TestWebsocketStatusCode_UnexpectedEOF_ReturnsAbnormalClosure(t *testing.T) {
+	t.Parallel()
+	got := websocketStatusCode(io.EOF, nil)
+	assert.Equal(t, int(websocket.StatusAbnormalClosure), got)
+}
+
+// -- buildScenarioHTTPBody: buildRequestBody error path (line 695) ------------
+
+func TestBuildScenarioHTTPBody_UnmarshalableBodyPayload_ReturnsError(t *testing.T) {
+	t.Parallel()
+	// json.Marshal fails on a channel value → buildRequestBody returns an error → line 695 is reached.
+	route := domexec.RouteDefinition{
+		Method:      "WS",
+		Path:        "/",
+		BodyPayload: map[string]any{"bad": make(chan int)},
+	}
+	_, _, err := buildScenarioHTTPBody(route, 0)
+	assert.Error(t, err)
+}
+
+// -- recordWithKind: ts exceeds duration cap ----------------------------------
+
+func TestRecordWithKind_TSExceedsDuration_CapsToMax(t *testing.T) {
+	t.Parallel()
+	// durationSec=0 → maxTS=0; ts would be math.Floor(~0s)+1 = 1 > 0 → capped to 0.
+	acc := newRunAccumulator(nil, nil, 1, 0, 0)
+	route := domexec.RouteDefinition{Method: "WS", Path: "/cap"}
+	acc.recordHandshake(route, 1.0, true, 200, 0, 1, recordOpts{})
+	result := acc.toResult()
+	assert.NotEmpty(t, result.Routes)
 }

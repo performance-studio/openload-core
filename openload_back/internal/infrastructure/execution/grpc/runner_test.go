@@ -3,20 +3,85 @@ package grpc
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"testing"
 	"time"
 
+	"github.com/jhump/protoreflect/desc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	descriptorpb "google.golang.org/protobuf/types/descriptorpb"
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 )
+
+// startJSONEchoServer starts a gRPC server that handles any method via UnknownServiceHandler.
+// The handler sends back an empty JSON response {} using the registered jsonCodec.
+// Returns the address and a stop func.
+func startJSONEchoServer(t *testing.T) (addr string, stop func()) {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	srv := grpc.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
+		return stream.SendMsg(json.RawMessage(`{}`))
+	}))
+	go srv.Serve(lis) //nolint:errcheck
+	return lis.Addr().String(), srv.Stop
+}
+
+// startProtoEchoServer starts a gRPC server that responds with empty proto bytes for any call.
+// It uses grpc.ForceCodec(protoBytesCodec{}) so both sides pass raw bytes without re-encoding.
+func startProtoEchoServer(t *testing.T) (addr string, stop func()) {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	srv := grpc.NewServer(
+		grpc.ForceServerCodec(protoBytesCodec{}),
+		grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
+			// Drain the request frame then reply with empty proto bytes (empty message).
+			var req []byte
+			_ = stream.RecvMsg(&req)
+			return stream.SendMsg([]byte{})
+		}),
+	)
+	go srv.Serve(lis) //nolint:errcheck
+	return lis.Addr().String(), srv.Stop
+}
+
+// makeSimpleDescs builds a *grpcMethodDescs with a trivial proto schema:
+// message Req { string name = 1; }  message Resp {}
+func makeSimpleDescs(t *testing.T) *grpcMethodDescs {
+	t.Helper()
+	strType := descriptorpb.FieldDescriptorProto_TYPE_STRING
+	optLabel := descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL
+	fd, err := desc.CreateFileDescriptor(&descriptorpb.FileDescriptorProto{
+		Name:    strPtr("test.proto"),
+		Syntax:  strPtr("proto3"),
+		Package: strPtr("test"),
+		MessageType: []*descriptorpb.DescriptorProto{
+			{Name: strPtr("Req"), Field: []*descriptorpb.FieldDescriptorProto{
+				{Name: strPtr("name"), Number: int32Ptr(1), Type: &strType, Label: &optLabel},
+			}},
+			{Name: strPtr("Resp")},
+		},
+	})
+	require.NoError(t, err)
+	return &grpcMethodDescs{
+		input:  fd.FindSymbol("test.Req").(*desc.MessageDescriptor),
+		output: fd.FindSymbol("test.Resp").(*desc.MessageDescriptor),
+	}
+}
+
+func strPtr(s string) *string    { return &s }
+func int32Ptr(i int32) *int32    { return &i }
 
 func newTestRunner() *Runner {
 	return New(infraexec.NewProgressRegistry())
@@ -77,7 +142,7 @@ func TestExecute_GRPCSchemeURL_CovarsSchemeHandling(t *testing.T) {
 	defer cancel()
 	result, err := r.Execute(ctx, plan)
 	require.NoError(t, err)
-	assert.NotEmpty(t, result.Status)
+	assert.Equal(t, domanalytics.RunStatusFailed, result.Status)
 }
 
 func TestExecute_GRPCSSchemeURL_TLSCredentials(t *testing.T) {
@@ -95,9 +160,10 @@ func TestExecute_GRPCSSchemeURL_TLSCredentials(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := r.Execute(ctx, plan)
+	result, err := r.Execute(ctx, plan)
 	// TLS dial to non-TLS server will fail with connection error; that's expected
 	require.NoError(t, err) // executeGRPCRun itself shouldn't error, just record failures
+	assert.Equal(t, domanalytics.RunStatusFailed, result.Status)
 }
 
 func TestExecute_Port443Target_TLSCredentials(t *testing.T) {
@@ -115,8 +181,9 @@ func TestExecute_Port443Target_TLSCredentials(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := r.Execute(ctx, plan)
+	result, err := r.Execute(ctx, plan)
 	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusFailed, result.Status)
 }
 
 func TestExecute_RPSMode_WithRoute_ReturnsResult(t *testing.T) {
@@ -136,10 +203,31 @@ func TestExecute_RPSMode_WithRoute_ReturnsResult(t *testing.T) {
 	defer cancel()
 	result, err := r.Execute(ctx, plan)
 	require.NoError(t, err)
-	assert.NotEmpty(t, result.Status)
+	assert.Equal(t, domanalytics.RunStatusFailed, result.Status)
 }
 
 // -- executeGRPCCallJSON ------------------------------------------------------
+
+func TestExecuteGRPCCallJSON_Success_Returns200(t *testing.T) {
+	t.Parallel()
+	addr, stop := startJSONEchoServer(t)
+	defer stop()
+
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer conn.Close()
+
+	route := domexec.RouteDefinition{
+		Path:        "/test.Svc/Method",
+		BodyPayload: map[string]any{"key": "value"},
+	}
+	ms, success, code, contentLen, body := executeGRPCCallJSON(context.Background(), conn, route)
+	assert.True(t, success)
+	assert.Equal(t, 200, code)
+	assert.GreaterOrEqual(t, ms, 0.0)
+	assert.GreaterOrEqual(t, contentLen, 0)
+	assert.NotEmpty(t, body)
+}
 
 func TestExecuteGRPCCallJSON_ConnectionRefused_ReturnsFailure(t *testing.T) {
 	t.Parallel()
@@ -549,4 +637,157 @@ func TestExecute_ProtobufRouteInvalidPath_ReturnsError(t *testing.T) {
 	defer cancel()
 	_, err := r.Execute(ctx, plan)
 	assert.Error(t, err)
+}
+
+// -- Execute: real JSON echo server covers worker loop success paths ----------
+
+func TestExecute_WithJSONEchoServer_RecordsSuccessfulRequests(t *testing.T) {
+	addr, stop := startJSONEchoServer(t)
+	defer stop()
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		Kind:            domexec.KindGRPC,
+		TargetURL:       addr,
+		LoadMode:        domexec.LoadModeWorkers,
+		LoadValue:       1,
+		RampUpSeconds:   1,
+		DurationSeconds: 1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:  "GRPC",
+				Path:    "/test.Svc/Method",
+				Weight:  100,
+				SLA:     domexec.RouteSLA{ExpectedStatusCode: 200},
+				Extractors: []domexec.Extractor{
+					{Source: "body", Rule: "$.missing", VarName: "x"},
+				},
+			},
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, err := r.Execute(ctx, plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+	require.Len(t, result.Routes, 1)
+	assert.Greater(t, result.Routes[0].Requests, 0)
+	assert.Equal(t, 0, result.Routes[0].Failures)
+}
+
+// -- executeGRPCRun: invalid LoadMode defaults to workers ---------------------
+
+func TestExecute_InvalidLoadMode_FallsBackToWorkers(t *testing.T) {
+	r := newTestRunner()
+	plan := domexec.Plan{
+		Kind:            domexec.KindGRPC,
+		TargetURL:       "127.0.0.1:19999",
+		LoadMode:        "badmode", // not "workers" or "rps" → falls back to LoadModeWorkers (line 418)
+		LoadValue:       1,
+		RampUpSeconds:   1,
+		DurationSeconds: 1,
+		Routes: []domexec.RouteDefinition{
+			{Method: "GRPC", Path: "/test.Svc/Method", Weight: 100, SLA: domexec.RouteSLA{ExpectedStatusCode: 200}},
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, err := r.Execute(ctx, plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusFailed, result.Status)
+}
+
+// -- validateProtobufPayloads: real descriptor paths -------------------------
+
+func TestValidateProtobufPayloads_ValidDescriptor_ValidPayload_ReturnsNil(t *testing.T) {
+	t.Parallel()
+	descs := makeSimpleDescs(t)
+	routes := []domexec.RouteDefinition{
+		{
+			Encoding:    domexec.GRPCEncodingProtobuf,
+			Path:        "/test.Svc/Method",
+			BodyPayload: map[string]any{"name": "hello"},
+		},
+	}
+	err := validateProtobufPayloads(routes, map[string]*grpcMethodDescs{"/test.Svc/Method": descs})
+	assert.NoError(t, err)
+}
+
+func TestValidateProtobufPayloads_ValidDescriptor_InvalidPayload_ReturnsError(t *testing.T) {
+	t.Parallel()
+	descs := makeSimpleDescs(t)
+	routes := []domexec.RouteDefinition{
+		{
+			Encoding: domexec.GRPCEncodingProtobuf,
+			Path:     "/test.Svc/Method",
+			// Pass an object where a string is expected → JSON unmarshal fails against schema
+			BodyPayload: map[string]any{"name": map[string]any{"nested": "bad"}},
+		},
+	}
+	err := validateProtobufPayloads(routes, map[string]*grpcMethodDescs{"/test.Svc/Method": descs})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid payload")
+}
+
+// -- executeGRPCCallProtobuf: real descriptors, dead server ------------------
+
+func TestExecuteGRPCCallProtobuf_ValidDescs_DeadServer_ReturnsFailure(t *testing.T) {
+	t.Parallel()
+	conn, err := grpc.NewClient("127.0.0.1:19999", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer conn.Close()
+
+	descs := makeSimpleDescs(t)
+	route := domexec.RouteDefinition{
+		Path:        "/test.Service/Method",
+		BodyPayload: map[string]any{"name": "world"},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ms, success, code, _, _ := executeGRPCCallProtobuf(ctx, conn, route, descs)
+	assert.False(t, success)
+	assert.GreaterOrEqual(t, ms, 0.0)
+	assert.NotEqual(t, 200, code)
+}
+
+func TestExecuteGRPCCallProtobuf_ValidDescs_LiveServer_ReturnsSuccess(t *testing.T) {
+	t.Parallel()
+	addr, stop := startProtoEchoServer(t)
+	defer stop()
+
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer conn.Close()
+
+	descs := makeSimpleDescs(t)
+	route := domexec.RouteDefinition{
+		Path:        "/test.Service/Method",
+		BodyPayload: map[string]any{"name": "hello"},
+	}
+
+	ms, success, code, _, body := executeGRPCCallProtobuf(context.Background(), conn, route, descs)
+	assert.True(t, success)
+	assert.Equal(t, 200, code)
+	assert.GreaterOrEqual(t, ms, 0.0)
+	assert.NotNil(t, body)
+}
+
+func TestExecuteGRPCCallProtobuf_ValidDescs_InvalidPayload_ReturnsBadRequest(t *testing.T) {
+	t.Parallel()
+	conn, err := grpc.NewClient("127.0.0.1:19999", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer conn.Close()
+
+	descs := makeSimpleDescs(t)
+	route := domexec.RouteDefinition{
+		Path:        "/test.Service/Method",
+		// Object where string expected → UnmarshalJSON fails before any network call
+		BodyPayload: map[string]any{"name": map[string]any{"nested": "bad"}},
+	}
+
+	ms, success, code, _, _ := executeGRPCCallProtobuf(context.Background(), conn, route, descs)
+	assert.False(t, success)
+	assert.Equal(t, 400, code)
+	assert.Equal(t, 0.0, ms)
 }

@@ -292,7 +292,9 @@ func (a *runAccumulator) finalize() domexec.Result {
 			SLA:                 metrics.SLA,
 		})
 
-		ok := metrics.Requests > 0 && metrics.Failures == 0 && p99 <= float64(metrics.SLA.P99LatencyMS)
+		// P99LatencyMS==0 means no latency SLA is set; skip the latency check (only failures matter).
+		latencyOK := metrics.SLA.P99LatencyMS == 0 || p99 <= float64(metrics.SLA.P99LatencyMS)
+		ok := metrics.Requests > 0 && metrics.Failures == 0 && latencyOK
 		if ok {
 			slaPassed++
 		} else {

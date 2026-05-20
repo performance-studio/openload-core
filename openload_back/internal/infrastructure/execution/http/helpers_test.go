@@ -631,6 +631,68 @@ func TestHTTPResolveHeaderValue_NoValuesKey(t *testing.T) {
 	}
 }
 
+// -- []string branch in resolveParamValue and resolveHeaderValue --------------
+
+func TestHTTPResolveParamValue_SliceStringValues_RoundRobin(t *testing.T) {
+	t.Parallel()
+	stableKey := "param-slice-string-rr"
+	val := map[string]any{
+		"values":   []string{"x", "y", "z"}, // []string, not []any
+		"strategy": "round-robin",
+	}
+	got0 := resolveParamValue(val, stableKey)
+	got1 := resolveParamValue(val, stableKey)
+	got2 := resolveParamValue(val, stableKey)
+	if got0 != "x" || got1 != "y" || got2 != "z" {
+		t.Errorf("[]string round-robin: want x/y/z, got %q/%q/%q", got0, got1, got2)
+	}
+}
+
+func TestHTTPResolveHeaderValue_SliceStringValues_SingleItem(t *testing.T) {
+	t.Parallel()
+	val := map[string]any{
+		"values": []string{"bearer-token"}, // []string, single item
+	}
+	got := resolveHeaderValue(val, "some-key")
+	if got != "bearer-token" {
+		t.Errorf("[]string single: want 'bearer-token', got %q", got)
+	}
+}
+
+// -- applyBodyParams: empty Values skips param --------------------------------
+
+func TestApplyBodyParams_EmptyValues_SkipsParam(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{
+		BodyTemplate: `{"id": $id}`,
+		BodyParams: []domexec.BodyParam{
+			{Name: "id", Values: []string{}}, // empty — should be skipped
+		},
+	}
+	got := applyBodyParams(route, 0)
+	// Template has $id but no substitution happened → not valid JSON → payload nil
+	if got.BodyPayload != nil {
+		t.Errorf("empty values: BodyPayload should be nil (unsubstituted template), got %v", got.BodyPayload)
+	}
+}
+
+// -- applyBodyParams: decode error when rendered body is not valid JSON --------
+
+func TestApplyBodyParams_InvalidJSONAfterSubstitution_SkipsPayload(t *testing.T) {
+	t.Parallel()
+	// Template that becomes invalid JSON after substitution.
+	// $name is substituted as a quoted string, making the result non-JSON.
+	route := domexec.RouteDefinition{
+		BodyTemplate: `not_json_prefix_$name`,
+		BodyParams:   []domexec.BodyParam{{Name: "name", Values: []string{"alice"}}},
+	}
+	// After substitution: `not_json_prefix_"alice"` → not valid JSON → Decode fails.
+	got := applyBodyParams(route, 0)
+	if got.BodyPayload != nil {
+		t.Errorf("invalid JSON result: BodyPayload should be nil, got %v", got.BodyPayload)
+	}
+}
+
 // -- recordWithRole and Snapshot ----------------------------------------------
 
 func TestRecordWithRole_Success_TracksRequest(t *testing.T) {
