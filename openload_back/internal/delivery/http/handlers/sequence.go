@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"log/slog"
-
 	appseq "openload-backend/internal/application/sequence"
 	domanalytics "openload-backend/internal/domain/analytics"
 	"github.com/gofiber/fiber/v3"
@@ -27,8 +25,7 @@ func (h *SequenceHandler) CreateSequence(c fiber.Ctx) error {
 
 	resp, err := h.usecase.CreateSequence(c.Context(), &req)
 	if err != nil {
-		slog.Error("create sequence", "error", err)
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+		return WriteError(c, err)
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(resp)
@@ -48,8 +45,7 @@ func (h *SequenceHandler) ListSequences(c fiber.Ctx) error {
 
 	resps, err := h.usecase.ListSequences(c.Context(), &req)
 	if err != nil {
-		slog.Error("list sequences", "error", err)
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"detail": "failed to list sequences"})
+		return WriteError(c, err)
 	}
 
 	return c.JSON(resps)
@@ -64,8 +60,7 @@ func (h *SequenceHandler) GetSequence(c fiber.Ctx) error {
 
 	resp, err := h.usecase.GetSequence(c.Context(), sequenceID)
 	if err != nil {
-		slog.Error("get sequence", "error", err)
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"detail": "sequence not found"})
+		return WriteError(c, err)
 	}
 
 	return c.JSON(resp)
@@ -85,8 +80,7 @@ func (h *SequenceHandler) UpdateSequence(c fiber.Ctx) error {
 
 	resp, err := h.usecase.UpdateSequence(c.Context(), sequenceID, &req)
 	if err != nil {
-		slog.Error("update sequence", "error", err)
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		return WriteError(c, err)
 	}
 
 	return c.JSON(resp)
@@ -100,8 +94,7 @@ func (h *SequenceHandler) DeleteSequence(c fiber.Ctx) error {
 	}
 
 	if err := h.usecase.DeleteSequence(c.Context(), sequenceID); err != nil {
-		slog.Error("delete sequence", "error", err)
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"detail": "sequence not found"})
+		return WriteError(c, err)
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)

@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -685,8 +686,8 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 			postScenarios = append(postScenarios, s)
 		}
 	}
-	slices.SortFunc(preScenarios, func(a, b domexec.Scenario) int { return a.Order - b.Order })
-	slices.SortFunc(postScenarios, func(a, b domexec.Scenario) int { return a.Order - b.Order })
+	slices.SortFunc(preScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
+	slices.SortFunc(postScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
 
 	for workerIndex := 0; workerIndex < numWorkers; workerIndex++ {
 		workersGroup.Add(1)

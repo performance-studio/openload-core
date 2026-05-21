@@ -177,11 +177,7 @@ func (uc *UseCase) executeBatchMode(ctx context.Context, targetURL string, preRo
 
 	arrayData := uc.getJSONPathArray(data, arrayPath)
 	if len(arrayData) == 0 {
-		snippet := body
-		if len(snippet) > 200 {
-			snippet = snippet[:200] + "..."
-		}
-		slog.Warn("batch mode empty array", "path", arrayPath, "response_snippet", snippet)
+		slog.Warn("batch mode empty array", "path", arrayPath)
 	}
 	rows := make([]map[string]any, 0, len(arrayData))
 
