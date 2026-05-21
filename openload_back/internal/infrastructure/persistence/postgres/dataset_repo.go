@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 
 	"gorm.io/gorm"
 
@@ -97,7 +97,7 @@ func (r *DatasetRepository) populateIIDs(ctx context.Context, ds *domdataset.Dat
 	if ds.ProjectID != nil {
 		var proj domproj.Project
 		if err := r.db.WithContext(ctx).Where("id = ?", *ds.ProjectID).First(&proj).Error; err != nil {
-			log.Printf("dataset %d: failed to fetch project IID: %v", ds.ID, err)
+			slog.Warn("dataset fetch project IID", "dataset_id", ds.ID, "error", err)
 		} else {
 			ds.ProjectIID = proj.IID
 		}
@@ -105,7 +105,7 @@ func (r *DatasetRepository) populateIIDs(ctx context.Context, ds *domdataset.Dat
 	if ds.ServiceID != nil {
 		var svc domproj.Service
 		if err := r.db.WithContext(ctx).Where("id = ?", *ds.ServiceID).First(&svc).Error; err != nil {
-			log.Printf("dataset %d: failed to fetch service IID: %v", ds.ID, err)
+			slog.Warn("dataset fetch service IID", "dataset_id", ds.ID, "error", err)
 		} else {
 			ds.ServiceIID = svc.IID
 		}
@@ -137,14 +137,14 @@ func (r *DatasetRepository) populateIIDsBatch(ctx context.Context, datasets []do
 	var projects []domproj.Project
 	if len(projectIDs) > 0 {
 		if err := r.db.WithContext(ctx).Where("id IN ?", projectIDs).Find(&projects).Error; err != nil {
-			log.Printf("populateIIDsBatch: failed to fetch projects: %v", err)
+			slog.Warn("populate IIDs fetch projects", "error", err)
 		}
 	}
 
 	var services []domproj.Service
 	if len(serviceIDs) > 0 {
 		if err := r.db.WithContext(ctx).Where("id IN ?", serviceIDs).Find(&services).Error; err != nil {
-			log.Printf("populateIIDsBatch: failed to fetch services: %v", err)
+			slog.Warn("populate IIDs fetch services", "error", err)
 		}
 	}
 

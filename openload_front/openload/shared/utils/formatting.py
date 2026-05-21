@@ -55,13 +55,15 @@ def get_protocol_badge_info(kind: str) -> tuple[str, str, str]:
     """
     kind_lower = (kind or "http").lower().strip()
 
-    protocols = {
-        "http": ("globe", "HTTP", "blue"),
-        "websocket": ("wifi", "WebSocket", "cyan"),
-        "grpc": ("network", "gRPC", "purple"),
-    }
-
-    return protocols.get(kind_lower, ("info", kind or "HTTP", "gray"))
+    match kind_lower:
+        case "http":
+            return ("globe", "HTTP", "blue")
+        case "websocket":
+            return ("wifi", "WebSocket", "cyan")
+        case "grpc":
+            return ("network", "gRPC", "purple")
+        case _:
+            return ("info", kind or "HTTP", "gray")
 
 
 def _iid_from_name(name: str) -> str:

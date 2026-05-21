@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -563,11 +563,11 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 		lookupCtx, lookupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer lookupCancel()
 		if ds, err := u.datasetRepo.GetByDatasetID(lookupCtx, request.DatasetID); err != nil {
-			log.Printf("run %s: failed to load dataset %s: %v", run.RunID, request.DatasetID, err)
+			slog.Warn("failed to load dataset", "run_id", run.RunID, "dataset_id", request.DatasetID, "error", err)
 		} else {
 			var rawRows []map[string]any
 			if jsonErr := json.Unmarshal([]byte(ds.RowsJSON), &rawRows); jsonErr != nil {
-				log.Printf("run %s: failed to unmarshal dataset rows: %v", run.RunID, jsonErr)
+				slog.Warn("failed to unmarshal dataset rows", "run_id", run.RunID, "error", jsonErr)
 			} else {
 				strRows := make([]map[string]string, 0, len(rawRows))
 				for _, row := range rawRows {
@@ -964,15 +964,7 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 		return runValidationErrorf("kind is required")
 	}
 
-	validKinds := []string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindWebSocket}
-	isValidKind := false
-	for _, valid := range validKinds {
-		if kind == valid {
-			isValidKind = true
-			break
-		}
-	}
-	if !isValidKind {
+	if !slices.Contains([]string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindWebSocket}, kind) {
 		return runValidationErrorf("kind must be one of: http, grpc, websocket")
 	}
 
@@ -1059,7 +1051,7 @@ func percentiles(values []float64, percents ...float64) map[float64]float64 {
 	}
 
 	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
+	slices.Sort(sorted)
 
 	result := make(map[float64]float64, len(percents))
 	for _, percent := range percents {
@@ -1081,7 +1073,7 @@ func percentile(values []float64, percent float64) float64 {
 	}
 
 	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
+	slices.Sort(sorted)
 	position := int(math.Ceil((percent/100)*float64(len(sorted)))) - 1
 	if position < 0 {
 		position = 0
@@ -1108,27 +1100,13 @@ func minFloat(values []float64) float64 {
 	if len(values) == 0 {
 		return 0
 	}
-
-	minimum := values[0]
-	for _, value := range values[1:] {
-		if value < minimum {
-			minimum = value
-		}
-	}
-	return minimum
+	return slices.Min(values)
 }
 
 func maxFloat(values []float64) float64 {
 	if len(values) == 0 {
 		return 0
 	}
-
-	maximum := values[0]
-	for _, value := range values[1:] {
-		if value > maximum {
-			maximum = value
-		}
-	}
-	return maximum
+	return slices.Max(values)
 }
 

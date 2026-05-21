@@ -201,6 +201,7 @@ class LoadTestState(GrpcRouteState):
                     if not self.services_list:
                         self.show_no_services_toast = True
             except Exception:
+                logger.warning("failed to load services for project %s", iid, exc_info=True)
                 self.services_list = []
 
     def on_select_service(self, iid: str) -> None:
@@ -235,12 +236,13 @@ class LoadTestState(GrpcRouteState):
         for sc in scenarios:
             if sc.scenario_id == self.active_scenario_id:
                 sc.kind = value
-                if value == "websocket" and not sc.ws_routes:
-                    sc.ws_routes = [default_ws_route()]
-                if value == "http" and not sc.http_routes:
-                    sc.http_routes = [default_route()]
-                if value == "grpc" and not sc.grpc_routes:
-                    sc.grpc_routes = [default_grpc_route()]
+                match value:
+                    case "websocket" if not sc.ws_routes:
+                        sc.ws_routes = [default_ws_route()]
+                    case "http" if not sc.http_routes:
+                        sc.http_routes = [default_route()]
+                    case "grpc" if not sc.grpc_routes:
+                        sc.grpc_routes = [default_grpc_route()]
                 break
         self.scenarios = scenarios
 
@@ -1614,12 +1616,13 @@ class LoadTestState(GrpcRouteState):
                 return
 
         # Select payload based on active tab
-        if self.active_tab == "websocket":
-            payload = deepcopy(self.ws_payload)
-        elif self.active_tab == "grpc":
-            payload = deepcopy(self.grpc_payload)
-        else:
-            payload = deepcopy(self.http_payload)
+        match self.active_tab:
+            case "websocket":
+                payload = deepcopy(self.ws_payload)
+            case "grpc":
+                payload = deepcopy(self.grpc_payload)
+            case _:
+                payload = deepcopy(self.http_payload)
 
         payload["run_type"] = self.run_type
         if self.run_type == "scheduled":
@@ -1671,12 +1674,13 @@ class LoadTestState(GrpcRouteState):
             return
 
         # Use the full payload builder (includes scenarios, routes, all fields)
-        if self.active_tab == "websocket":
-            payload = deepcopy(self.ws_payload)
-        elif self.active_tab == "grpc":
-            payload = deepcopy(self.grpc_payload)
-        else:
-            payload = deepcopy(self.http_payload)
+        match self.active_tab:
+            case "websocket":
+                payload = deepcopy(self.ws_payload)
+            case "grpc":
+                payload = deepcopy(self.grpc_payload)
+            case _:
+                payload = deepcopy(self.http_payload)
 
         payload["cron_expression"] = self.cron_expression
 
@@ -1928,71 +1932,74 @@ class LoadTestState(GrpcRouteState):
                 self.warmup_workers = str(warmup_workers)
 
         # Always reassign routes/scenarios so stale state from previous form is cleared
-        if self.active_tab == "http":
-            routes = config.get("routes", [])
-            self.http_routes = [self._load_route_config(r) for r in routes] if routes else [default_route()]
-            self.scenarios = []
-            scenarios_data = config.get("scenarios", [])
-            if scenarios_data:
-                loaded_scenarios = []
-                for sc in scenarios_data:
-                    scenario_routes = [self._load_route_config(r) for r in sc.get("routes", [])]
-                    loaded_scenarios.append(
-                        ScenarioConfig(
-                            scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
-                            label=sc.get("label", ""),
-                            role=sc.get("role", "pre"),
-                            order=sc.get("order", 0),
-                            target_url=sc.get("target_url", ""),
-                            test_name="",
-                            http_routes=scenario_routes,
-                        )
-                    )
-                self.scenarios = loaded_scenarios
-        elif self.active_tab == "websocket":
-            routes = config.get("routes", [])
-            self.ws_routes = [self._load_ws_route_config(r) for r in routes] if routes else []
-            self.scenarios = []
-            scenarios_data = config.get("scenarios", [])
-            if scenarios_data:
-                loaded_scenarios = []
-                for sc in scenarios_data:
-                    scenario_routes = sc.get("routes", [])
-                    is_ws_scenario = any(str(r.get("method", "")).upper() == "WS" for r in scenario_routes)
-                    if is_ws_scenario:
+        match self.active_tab:
+            case "http":
+                routes = config.get("routes", [])
+                self.http_routes = [self._load_route_config(r) for r in routes] if routes else [default_route()]
+                self.scenarios = []
+                scenarios_data = config.get("scenarios", [])
+                if scenarios_data:
+                    loaded_scenarios = []
+                    for sc in scenarios_data:
+                        scenario_routes = [self._load_route_config(r) for r in sc.get("routes", [])]
                         loaded_scenarios.append(
                             ScenarioConfig(
                                 scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
                                 label=sc.get("label", ""),
                                 role=sc.get("role", "pre"),
                                 order=sc.get("order", 0),
-                                kind="websocket",
                                 target_url=sc.get("target_url", ""),
                                 test_name="",
-                                ws_routes=[self._load_ws_route_config(r) for r in scenario_routes],
-                                http_routes=[],
+                                http_routes=scenario_routes,
                             )
                         )
-                    else:
-                        loaded_scenarios.append(
-                            ScenarioConfig(
-                                scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
-                                label=sc.get("label", ""),
-                                role=sc.get("role", "pre"),
-                                order=sc.get("order", 0),
-                                kind="http",
-                                target_url=sc.get("target_url", ""),
-                                test_name="",
-                                http_routes=[self._load_route_config(r) for r in scenario_routes],
-                                ws_routes=[],
+                    self.scenarios = loaded_scenarios
+            case "websocket":
+                routes = config.get("routes", [])
+                self.ws_routes = [self._load_ws_route_config(r) for r in routes] if routes else []
+                self.scenarios = []
+                scenarios_data = config.get("scenarios", [])
+                if scenarios_data:
+                    loaded_scenarios = []
+                    for sc in scenarios_data:
+                        scenario_routes = sc.get("routes", [])
+                        is_ws_scenario = any(str(r.get("method", "")).upper() == "WS" for r in scenario_routes)
+                        if is_ws_scenario:
+                            loaded_scenarios.append(
+                                ScenarioConfig(
+                                    scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                    label=sc.get("label", ""),
+                                    role=sc.get("role", "pre"),
+                                    order=sc.get("order", 0),
+                                    kind="websocket",
+                                    target_url=sc.get("target_url", ""),
+                                    test_name="",
+                                    ws_routes=[self._load_ws_route_config(r) for r in scenario_routes],
+                                    http_routes=[],
+                                )
                             )
-                        )
-                self.scenarios = loaded_scenarios
-            ws_failure = config.get("ws_failure_percentage", 5)
-            self.ws_failure_percentage = str(ws_failure)
-        elif self.active_tab == "grpc":
-            routes = config.get("routes", [])
-            self.grpc_routes = [self._load_grpc_route_config(r) for r in routes] if routes else [default_grpc_route()]
+                        else:
+                            loaded_scenarios.append(
+                                ScenarioConfig(
+                                    scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                    label=sc.get("label", ""),
+                                    role=sc.get("role", "pre"),
+                                    order=sc.get("order", 0),
+                                    kind="http",
+                                    target_url=sc.get("target_url", ""),
+                                    test_name="",
+                                    http_routes=[self._load_route_config(r) for r in scenario_routes],
+                                    ws_routes=[],
+                                )
+                            )
+                    self.scenarios = loaded_scenarios
+                ws_failure = config.get("ws_failure_percentage", 5)
+                self.ws_failure_percentage = str(ws_failure)
+            case "grpc":
+                routes = config.get("routes", [])
+                self.grpc_routes = (
+                    [self._load_grpc_route_config(r) for r in routes] if routes else [default_grpc_route()]
+                )
 
         dataset_id = config.get("dataset_id", "")
         if dataset_id:

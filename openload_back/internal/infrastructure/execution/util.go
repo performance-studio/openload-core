@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/PaesslerAG/jsonpath"
@@ -19,7 +19,7 @@ func Percentile(values []float64, percent float64) float64 {
 		return 0
 	}
 	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
+	slices.Sort(sorted)
 	position := int(math.Ceil((percent/100)*float64(len(sorted)))) - 1
 	if position < 0 {
 		position = 0
@@ -64,10 +64,7 @@ func ValidateResponse(route domexec.RouteDefinition, body []byte) bool {
 
 // MaxInt returns the larger of two integers.
 func MaxInt(left, right int) int {
-	if left > right {
-		return left
-	}
-	return right
+	return max(left, right)
 }
 
 // CalculateRequestTimeout returns the timeout for an individual request based on the parent context's deadline

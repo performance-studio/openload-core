@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -412,7 +413,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 	for key := range a.routes {
 		routeKeys = append(routeKeys, key)
 	}
-	sort.Strings(routeKeys)
+	slices.Sort(routeKeys)
 
 	slaPassed := 0
 	slaFailed := 0
@@ -685,8 +686,8 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 			postScenarios = append(postScenarios, s)
 		}
 	}
-	sort.Slice(preScenarios, func(i, j int) bool { return preScenarios[i].Order < preScenarios[j].Order })
-	sort.Slice(postScenarios, func(i, j int) bool { return postScenarios[i].Order < postScenarios[j].Order })
+	slices.SortFunc(preScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
+	slices.SortFunc(postScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
 
 	for workerIndex := 0; workerIndex < numWorkers; workerIndex++ {
 		workersGroup.Add(1)

@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	domdataset "openload-backend/internal/domain/dataset"
@@ -30,7 +30,7 @@ func (uc *UseCase) runExecution(ctx context.Context, ds *domdataset.Dataset, inc
 
 	ds.Status = domdataset.StatusRunning
 	if err := uc.repo.Update(ctx, ds); err != nil {
-		log.Printf("dataset %s: failed to set status=running: %v", ds.DatasetID, err)
+		slog.Warn("dataset set status running", "dataset_id", ds.DatasetID, "error", err)
 	}
 
 	execCtx, cancel := context.WithTimeout(ctx, maxExecutionDuration)
@@ -53,7 +53,7 @@ func (uc *UseCase) runExecution(ctx context.Context, ds *domdataset.Dataset, inc
 		// permanently stuck in StatusRunning.
 		cleanupCtx := context.WithoutCancel(ctx)
 		if updateErr := uc.repo.Update(cleanupCtx, ds); updateErr != nil {
-			log.Printf("dataset %s: failed to set status=failed: %v", ds.DatasetID, updateErr)
+			slog.Warn("dataset set status failed", "dataset_id", ds.DatasetID, "error", updateErr)
 		}
 		return nil, execErr
 	}

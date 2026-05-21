@@ -86,6 +86,14 @@ docker compose up -d postgres clickhouse
 
 ## Development Requirements
 
+### Runtime Versions
+
+| Component | Version | Notes |
+|-----------|---------|-------|
+| Go | **1.26** | Uses `log/slog`, `slices`, `cmp`, and built-in `max`/`min` |
+| Python | **3.14** | Uses `match`/`case` structural pattern matching |
+| Reflex | **0.9.0+** | See compatibility notes below |
+
 ### Reflex 0.9.0+ Compatibility
 
 This project uses **Reflex 0.9.0+**. The upgrade introduced breaking changes:
@@ -323,6 +331,10 @@ openload/
 - ✅ Real-Time Live Statistics (2s polling, auto-redirect, progress snapshots)
 - ✅ **Prepare Data (Datasets)**: API-driven row collection, repeat/batch modes, dataset injection into load tests, SSRF protection, preview, versioning
 - ✅ Frontend architecture refactor: states → `states/`, typed Pydantic API layer, split per-domain clients
+- ✅ Runtime version bump: Go 1.26, Python 3.14
+- ✅ Go modernization: `log/slog` structured logging, `slices` package, `cmp.Compare`, built-in `max`/`min`
+- ✅ Python modernization: `match`/`case` pattern matching across state dispatchers
+- ✅ Centralized HTTP error handling via `WriteError` across all handlers
 
 ### 2026 Roadmap
 
@@ -354,7 +366,12 @@ openload/
 4. Add protocol runners to `internal/infrastructure/execution/` (implement `domain.execution.Runner`)
 5. Register new runners in `cmd/main/main.go`
 6. Use status constants from domain packages (e.g., `domdataset.StatusDraft`) — never string literals
-7. Run `make test` before committing; ensure `go build ./...` passes
+7. Use `log/slog` for structured logging — `slog.Info/Warn/Error("message", "key", value)`, never `log.Printf`
+8. Use `slices.Sort` / `slices.SortFunc` / `slices.Contains` from the `slices` package instead of the `sort` package
+9. Use `cmp.Compare` in `slices.SortFunc` comparators — never subtract integers (overflow risk)
+10. Use the built-in `max`/`min` functions (Go 1.21+) — no manual helpers needed
+11. Return `WriteError(c, err)` from handlers for consistent HTTP error responses — no ad-hoc `c.Status(...).JSON(...)` on error paths
+12. Run `make test` before committing; ensure `go build ./...` passes
 
 ### Frontend (Python/Reflex)
 1. Add new state classes to `states/` following existing patterns
@@ -363,9 +380,10 @@ openload/
 4. Use `shared/models/` for new Pydantic entity and response models
 5. Use `shared/` for truly cross-feature components
 6. All imports must be at module level (enforced by Ruff E402)
-7. Use `rx.match()` instead of nested `rx.cond()` for pattern matching
-8. Follow copy-mutate-reassign for list state mutations (`deepcopy` for nested structures)
-9. Run `reflex compile` and `./fix-python.bat --check` before committing
+7. Use `match`/`case` for dispatching on string values — replace `if/elif` chains on `active_tab`, `kind`, `sort_by`, etc.
+8. Use `rx.match()` instead of nested `rx.cond()` for pattern matching in templates
+9. Follow copy-mutate-reassign for list state mutations (`deepcopy` for nested structures)
+10. Run `reflex compile` and `./fix-python.bat --check` before committing
 
 ### Code Quality
 

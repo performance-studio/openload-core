@@ -3,7 +3,7 @@ package dataset
 import (
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	domdataset "openload-backend/internal/domain/dataset"
@@ -34,13 +34,13 @@ func (uc *UseCase) entityToResponse(ds *domdataset.Dataset) (*DatasetResponse, e
 	// Pre/post routes are optional — log failures but continue.
 	if ds.PreRoutesJSON != "" && ds.PreRoutesJSON != "null" {
 		if err := json.Unmarshal([]byte(ds.PreRoutesJSON), &preRoutes); err != nil {
-			log.Printf("dataset %s: entityToResponse: failed to unmarshal pre-routes (non-fatal): %v", ds.DatasetID, err)
+			slog.Warn("dataset unmarshal pre-routes", "dataset_id", ds.DatasetID, "error", err)
 			preRoutes = nil
 		}
 	}
 	if ds.PostRoutesJSON != "" && ds.PostRoutesJSON != "null" {
 		if err := json.Unmarshal([]byte(ds.PostRoutesJSON), &postRoutes); err != nil {
-			log.Printf("dataset %s: entityToResponse: failed to unmarshal post-routes (non-fatal): %v", ds.DatasetID, err)
+			slog.Warn("dataset unmarshal post-routes", "dataset_id", ds.DatasetID, "error", err)
 			postRoutes = nil
 		}
 	}

@@ -298,15 +298,15 @@ class ScheduledRunsState(rx.State):
         reverse = self.execution_sort_order == "desc"
 
         # Handle different field types
-        if self.execution_sort_by == "created_at":
-            # Dates are ISO strings, can be sorted directly
-            runs.sort(key=lambda r: r.get("created_at", ""), reverse=reverse)
-        elif self.execution_sort_by == "total_requests":
-            runs.sort(key=lambda r: r.get("total_requests", 0), reverse=reverse)
-        elif self.execution_sort_by == "avg_time":
-            runs.sort(key=lambda r: r.get("avg_time", 0), reverse=reverse)
-        elif self.execution_sort_by == "status":
-            runs.sort(key=lambda r: r.get("status", ""), reverse=reverse)
+        match self.execution_sort_by:
+            case "created_at":
+                runs.sort(key=lambda r: r.get("created_at", ""), reverse=reverse)
+            case "total_requests":
+                runs.sort(key=lambda r: r.get("total_requests", 0), reverse=reverse)
+            case "avg_time":
+                runs.sort(key=lambda r: r.get("avg_time", 0), reverse=reverse)
+            case "status":
+                runs.sort(key=lambda r: r.get("status", ""), reverse=reverse)
 
         return runs
 
