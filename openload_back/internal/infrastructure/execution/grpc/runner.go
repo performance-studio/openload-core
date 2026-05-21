@@ -7,7 +7,7 @@ import (
 	"math"
 	"math/rand"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -271,7 +271,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 	for key := range a.routes {
 		routeKeys = append(routeKeys, key)
 	}
-	sort.Strings(routeKeys)
+	slices.Sort(routeKeys)
 
 	routes := make([]domexec.RouteResult, 0, len(a.routes))
 	for _, key := range routeKeys {
@@ -307,7 +307,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 	for ts := range a.history {
 		historyKeys = append(historyKeys, ts)
 	}
-	sort.Ints(historyKeys)
+	slices.Sort(historyKeys)
 
 	history := make([]domexec.HistoryPoint, 0, len(historyKeys))
 	for _, ts := range historyKeys {

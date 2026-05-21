@@ -1,7 +1,7 @@
 package main
 
 import (
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -32,21 +32,25 @@ func main() {
 	// PostgreSQL setup
 	db, err := database.Open(cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("open database: %v", err)
+		slog.Error("open database", "error", err)
+		os.Exit(1)
 	}
 
 	if err := infrapgres.Migrate(db); err != nil {
-		log.Fatalf("migrate database: %v", err)
+		slog.Error("migrate database", "error", err)
+		os.Exit(1)
 	}
 
 	// ClickHouse setup
 	chDB, err := database.OpenClickHouse(cfg.ClickHouseURL)
 	if err != nil {
-		log.Fatalf("open clickhouse database: %v", err)
+		slog.Error("open clickhouse database", "error", err)
+		os.Exit(1)
 	}
 
 	if err := infraclickhouse.Migrate(chDB); err != nil {
-		log.Fatalf("migrate clickhouse database: %v", err)
+		slog.Error("migrate clickhouse database", "error", err)
+		os.Exit(1)
 	}
 
 	// Build runner registry with progress tracking
@@ -91,11 +95,11 @@ func main() {
 
 	go func() {
 		if listenErr := server.Listen(cfg.Address); listenErr != nil {
-			log.Printf("fiber server stopped: %v", listenErr)
+			slog.Error("fiber server stopped", "error", listenErr)
 		}
 	}()
 
-	log.Printf("openload backend listening on %s", cfg.Address)
+	slog.Info("openload backend listening", "address", cfg.Address)
 
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
@@ -103,6 +107,6 @@ func main() {
 
 	scheduler.Stop()
 	if err := server.ShutdownWithTimeout(5 * time.Second); err != nil {
-		log.Printf("shutdown error: %v", err)
+		slog.Error("shutdown error", "error", err)
 	}
 }

@@ -2,7 +2,7 @@ package execution
 
 import (
 	"math"
-	"sort"
+	"slices"
 	"sync"
 	"testing"
 
@@ -186,7 +186,7 @@ func TestPercentile_P100(t *testing.T) {
 	t.Parallel()
 	data := []float64{3, 1, 4, 1, 5, 9, 2, 6}
 	sorted := append([]float64(nil), data...)
-	sort.Float64s(sorted)
+	slices.Sort(sorted)
 	p100 := Percentile(data, 100)
 	if p100 != sorted[len(sorted)-1] {
 		t.Errorf("P100 want %v, got %v", sorted[len(sorted)-1], p100)
