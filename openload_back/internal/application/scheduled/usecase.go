@@ -16,7 +16,7 @@ import (
 type UseCase struct {
 	scheduledRepo domscheduled.Repository
 	projectRepo   domproject.Repository
-	analyticsUC  *appanalytics.Usecase
+	analyticsUC   *appanalytics.Usecase
 }
 
 // NewUseCase creates a new scheduled run use case.
@@ -28,13 +28,12 @@ func NewUseCase(
 	return &UseCase{
 		scheduledRepo: scheduledRepo,
 		projectRepo:   projectRepo,
-		analyticsUC:  analyticsUC,
+		analyticsUC:   analyticsUC,
 	}
 }
 
 // CreateScheduledRun creates a new scheduled run.
 func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledRunRequest) (*ScheduledRunResponse, error) {
-	// Validate cron expression (basic validation)
 	if req.CronExpression == "" {
 		return nil, fmt.Errorf("cron_expression is required")
 	}
@@ -57,29 +56,17 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 		}
 	}
 
-	// Build config JSON from analytics request format
-	analyticsReq := &appanalytics.CreateRunRequest{
-		Name:        req.Name,
-		Kind:        req.Kind,
-		TargetURL:   req.TargetURL,
-		LoadProfile: req.LoadProfile,
-		LoadMode:    req.LoadMode,
-		LoadShape: appanalytics.LoadShapeRequest{
-			LoadValue:       req.LoadShape.LoadValue,
-			RampUpSeconds:   req.LoadShape.RampUpSeconds,
-			DurationSeconds: req.LoadShape.DurationSeconds,
-		},
-		Routes:    convertRoutes(req.Routes),
-		ProjectID: req.ProjectID,
-		ServiceID: req.ServiceID,
+	kind := req.Kind
+	if kind == "" {
+		kind = "http"
 	}
 
-	configJSON, err := json.Marshal(analyticsReq)
+	configJSON, err := buildConfigJSON(kind, req.Name, req.TargetURL, req.LoadProfile, req.LoadMode,
+		req.LoadShape, projectIID, serviceIID, req.WebSocketFailurePercentage, req.Routes, req.Scenarios)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal config: %w", err)
 	}
 
-	// Calculate next run time from cron expression
 	nextRunAt, err := calculateNextRunTime(req.CronExpression)
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression: %w", err)
@@ -88,7 +75,7 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 	sr := &domscheduled.ScheduledRun{
 		ScheduledRunID:  domscheduled.GenerateScheduledRunID(),
 		Name:            req.Name,
-		Kind:            req.Kind,
+		Kind:            kind,
 		TargetURL:       req.TargetURL,
 		LoadProfile:     req.LoadProfile,
 		LoadMode:        req.LoadMode,
@@ -131,7 +118,6 @@ func (uc *UseCase) ListScheduledRuns(ctx context.Context, req *ListScheduledRuns
 		Offset: req.Offset,
 	}
 
-	// Resolve project IID if provided (skip if "all")
 	if req.ProjectIID != "" && req.ProjectIID != "all" {
 		project, err := uc.projectRepo.GetProject(req.ProjectIID)
 		if err != nil || project == nil {
@@ -139,7 +125,6 @@ func (uc *UseCase) ListScheduledRuns(ctx context.Context, req *ListScheduledRuns
 		}
 		filter.ProjectID = &project.ID
 
-		// Resolve service IID if provided (skip if "all")
 		if req.ServiceIID != "" && req.ServiceIID != "all" {
 			for _, svc := range project.Services {
 				if svc.IID == req.ServiceIID {
@@ -171,7 +156,7 @@ func (uc *UseCase) DeleteScheduledRun(ctx context.Context, id uint) error {
 	return uc.scheduledRepo.Delete(ctx, id)
 }
 
-// DeleteScheduledRunByID deletes a scheduled run by scheduled_run_id.
+// DeleteScheduledRunByID deletes a scheduled run by scheduled_run_id and cascade-deletes all its execution runs.
 func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID string) error {
 	sr, err := uc.scheduledRepo.GetByScheduledRunID(ctx, scheduledRunID)
 	if err != nil {
@@ -180,6 +165,12 @@ func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID st
 	if sr == nil {
 		return fmt.Errorf("scheduled run not found")
 	}
+
+	// Cascade-delete all execution runs linked to this scheduled run in bulk.
+	if err := uc.analyticsUC.BulkDeleteScheduledRunExecutions(scheduledRunID); err != nil {
+		return fmt.Errorf("failed to delete execution runs for scheduled run %s: %w", scheduledRunID, err)
+	}
+
 	return uc.scheduledRepo.Delete(ctx, sr.ID)
 }
 
@@ -219,29 +210,13 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 		return nil, err
 	}
 
-	// Build config JSON from request format
-	analyticsReq := &appanalytics.CreateRunRequest{
-		Name:        req.Name,
-		Kind:        sr.Kind, // Keep existing kind (not editable)
-		TargetURL:   req.TargetURL,
-		LoadProfile: req.LoadProfile,
-		LoadMode:    req.LoadMode,
-		LoadShape: appanalytics.LoadShapeRequest{
-			LoadValue:       req.LoadShape.LoadValue,
-			RampUpSeconds:   req.LoadShape.RampUpSeconds,
-			DurationSeconds: req.LoadShape.DurationSeconds,
-		},
-		Routes:    convertRoutes(req.Routes),
-		ProjectID: req.ProjectID,
-		ServiceID: req.ServiceID,
-	}
-
-	configJSON, err := json.Marshal(analyticsReq)
+	// Keep the existing kind (protocol is not editable after creation)
+	configJSON, err := buildConfigJSON(sr.Kind, req.Name, req.TargetURL, req.LoadProfile, req.LoadMode,
+		req.LoadShape, projectIID, serviceIID, req.WebSocketFailurePercentage, req.Routes, req.Scenarios)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal config: %w", err)
 	}
 
-	// Calculate next run time from updated cron expression
 	var nextRunAt *time.Time
 	if req.CronExpression != sr.CronExpression {
 		newNextRun, err := calculateNextRunTime(req.CronExpression)
@@ -253,7 +228,6 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 		nextRunAt = sr.NextRunAt
 	}
 
-	// Update fields
 	sr.Name = req.Name
 	sr.TargetURL = req.TargetURL
 	sr.LoadProfile = req.LoadProfile
@@ -276,10 +250,6 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 	return entityToResponse(sr), nil
 }
 
-// Helper functions
-
-// resolveProjectService resolves project/service IIDs to integer IDs, populating projectID/serviceID.
-// Returns the resolved IIDs (empty string when not found/provided).
 func (uc *UseCase) resolveProjectService(projectIID, serviceIID string, projectID, serviceID **uint) (string, string, error) {
 	if projectIID == "" {
 		return "", "", nil
@@ -302,28 +272,44 @@ func (uc *UseCase) resolveProjectService(projectIID, serviceIID string, projectI
 	return "", "", fmt.Errorf("service not found: %s", serviceIID)
 }
 
-func convertRoutes(routes []RouteDefinitionRequest) []appanalytics.RouteDefinitionRequest {
-	result := make([]appanalytics.RouteDefinitionRequest, len(routes))
-	for i, r := range routes {
-		result[i] = appanalytics.RouteDefinitionRequest{
-			Method:      r.Method,
-			Path:        r.Path,
-			Scheme:      r.Scheme,
-			HTTPVersion: r.HTTPVersion,
-			Headers:     r.Headers,
-			QueryParams: r.QueryParams,
-			PathParams:  r.PathParams,
-			BodyPayload: r.BodyPayload,
-			Weight:      r.Weight,
-			SuccessCriteria: appanalytics.RouteSuccessCriteriaRequest{
-				ExpectedStatusCode: r.SuccessCriteria.ExpectedStatusCode,
-				P99LatencyMS:       r.SuccessCriteria.P99LatencyMS,
-			},
-		}
+// buildConfigJSON builds the config JSON stored in the scheduled run record.
+// Routes and Scenarios are accepted as raw JSON to preserve all fields without loss.
+func buildConfigJSON(kind, name, targetURL, loadProfile, loadMode string,
+	loadShape LoadShapeRequest, projectIID, serviceIID string,
+	wsFail int, routes, scenarios json.RawMessage) ([]byte, error) {
+
+	configMap := map[string]interface{}{
+		"name":         name,
+		"kind":         kind,
+		"target_url":   targetURL,
+		"load_profile": loadProfile,
+		"load_mode":    loadMode,
+		"load_shape":   loadShape,
+		"project_iid":  projectIID,
+		"service_iid":  serviceIID,
 	}
-	return result
+	if wsFail > 0 {
+		configMap["ws_failure_percentage"] = wsFail
+	}
+	if len(routes) > 0 && string(routes) != "null" {
+		var r interface{}
+		if err := json.Unmarshal(routes, &r); err != nil {
+			return nil, fmt.Errorf("invalid routes JSON: %w", err)
+		}
+		configMap["routes"] = r
+	}
+	if len(scenarios) > 0 && string(scenarios) != "null" {
+		var s interface{}
+		if err := json.Unmarshal(scenarios, &s); err != nil {
+			return nil, fmt.Errorf("invalid scenarios JSON: %w", err)
+		}
+		configMap["scenarios"] = s
+	}
+	return json.Marshal(configMap)
 }
 
+// entityToResponse converts a ScheduledRun domain entity to a response DTO.
+// Routes and Scenarios are extracted from config_json so all fields are preserved.
 func entityToResponse(sr *domscheduled.ScheduledRun) *ScheduledRunResponse {
 	resp := &ScheduledRunResponse{
 		ID:              sr.ID,
@@ -346,16 +332,25 @@ func entityToResponse(sr *domscheduled.ScheduledRun) *ScheduledRunResponse {
 		UpdatedAt:       sr.UpdatedAt,
 	}
 
-	// Unmarshal routes from ConfigJSON
 	if sr.ConfigJSON != "" {
-		var config map[string]interface{}
-		if err := json.Unmarshal([]byte(sr.ConfigJSON), &config); err == nil {
-			if routes, ok := config["routes"].([]interface{}); ok {
-				resp.Routes = make([]map[string]interface{}, len(routes))
-				for i, r := range routes {
-					if routeMap, ok := r.(map[string]interface{}); ok {
-						resp.Routes[i] = routeMap
-					}
+		var rawConfig map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(sr.ConfigJSON), &rawConfig); err == nil {
+			if routesRaw, ok := rawConfig["routes"]; ok {
+				var routes []map[string]interface{}
+				if err := json.Unmarshal(routesRaw, &routes); err == nil {
+					resp.Routes = routes
+				}
+			}
+			if scenariosRaw, ok := rawConfig["scenarios"]; ok {
+				var scenarios []map[string]interface{}
+				if err := json.Unmarshal(scenariosRaw, &scenarios); err == nil && len(scenarios) > 0 {
+					resp.Scenarios = scenarios
+				}
+			}
+			if wsFail, ok := rawConfig["ws_failure_percentage"]; ok {
+				var pct int
+				if err := json.Unmarshal(wsFail, &pct); err == nil {
+					resp.WebSocketFailurePercentage = pct
 				}
 			}
 		}

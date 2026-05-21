@@ -19,6 +19,17 @@ from .compare_selection_state import CompareSelectionState
 
 logger = logging.getLogger(__name__)
 
+_SORT_COMBINED_MAP: dict[str, tuple[str, str]] = {
+    "Date ↓": ("created_at", "desc"),
+    "Date ↑": ("created_at", "asc"),
+    "Requests ↓": ("total_requests", "desc"),
+    "Requests ↑": ("total_requests", "asc"),
+    "Avg Time ↓": ("avg_time", "desc"),
+    "Avg Time ↑": ("avg_time", "asc"),
+    "Status ↓": ("status", "desc"),
+    "Status ↑": ("status", "asc"),
+}
+
 
 class ScheduledRunsState(rx.State):
     """State for scheduled runs feature."""
@@ -44,12 +55,14 @@ class ScheduledRunsState(rx.State):
     related_runs: list[dict] = []
     execution_sort_by: str = "created_at"  # Field to sort by
     execution_sort_order: str = "desc"  # "asc" or "desc"
+    execution_sort_combined: str = "Date ↓"  # Combined sort label for UI
 
     # UI state
     is_loading: bool = False
     error_message: str = ""
     deletion_in_progress: bool = False
     is_deleted: bool = False
+    show_delete_confirm: bool = False
 
     def set_search_query(self, value: str) -> None:
         """Set search query."""
@@ -93,7 +106,7 @@ class ScheduledRunsState(rx.State):
                 params["is_active"] = self.filter_active == "active"
 
             runs = list_scheduled_runs(**params)
-            self.scheduled_runs = [ScheduledRunData(**r) for r in runs]
+            self.scheduled_runs = [ScheduledRunData(**r.model_dump()) for r in runs]
         except Exception as e:
             self.error_message = str(e)
             self.scheduled_runs = []
@@ -112,7 +125,7 @@ class ScheduledRunsState(rx.State):
                 self.current_scheduled_run = ScheduledRunData()
                 return
 
-            self.current_scheduled_run = ScheduledRunData(**run_data)
+            self.current_scheduled_run = ScheduledRunData(**run_data.model_dump())
             # Load related runs (executions) for this scheduled run
             self.load_scheduled_run_executions(scheduled_run_id)
         except Exception as e:
@@ -128,6 +141,7 @@ class ScheduledRunsState(rx.State):
             result = get_scheduled_run_executions(scheduled_run_id)
             self.related_runs = [r.model_dump() for r in result.runs]
         except Exception as e:
+            logger.error(f"Load executions error: {e}", exc_info=True)
             self.error_message = str(e)
             self.related_runs = []
 
@@ -173,25 +187,36 @@ class ScheduledRunsState(rx.State):
             except Exception as e:
                 self.error_message = str(e)
 
-    def delete_current_scheduled_run(self) -> None:
+    def open_delete_confirm(self) -> None:
+        """Open the delete confirmation dialog."""
+        self.show_delete_confirm = True
+
+    def close_delete_confirm(self) -> None:
+        """Close the delete confirmation dialog."""
+        self.show_delete_confirm = False
+
+    def delete_current_scheduled_run(self):
         """Delete the current scheduled run and redirect on success."""
-        if self.current_scheduled_run.scheduled_run_id:
-            self.deletion_in_progress = True
-            sched_id = self.current_scheduled_run.scheduled_run_id
-            try:
-                response = delete_scheduled_run(sched_id)
-                # Only trigger redirect and clear state if deletion succeeded
-                if response.ok:
-                    # Remove from the list too
-                    self.scheduled_runs = [r for r in self.scheduled_runs if r.scheduled_run_id != sched_id]
-                    self.current_scheduled_run = ScheduledRunData()
-                    self.is_deleted = True
-                else:
-                    self.error_message = response.error
-            except Exception as e:
-                self.error_message = str(e)
-            finally:
+        if not self.current_scheduled_run.scheduled_run_id:
+            return
+        self.show_delete_confirm = False
+        self.deletion_in_progress = True
+        sched_id = self.current_scheduled_run.scheduled_run_id
+        try:
+            response = delete_scheduled_run(sched_id)
+            if response.ok:
+                self.scheduled_runs = [r for r in self.scheduled_runs if r.scheduled_run_id != sched_id]
+                self.current_scheduled_run = ScheduledRunData()
                 self.deletion_in_progress = False
+                yield rx.toast.success("Scheduled run deleted", duration=3000)
+                yield rx.redirect("/scheduled-runs")
+                return
+            else:
+                self.error_message = response.error
+        except Exception as e:
+            self.error_message = str(e)
+        finally:
+            self.deletion_in_progress = False
 
     @rx.var
     def _scheduled_run_id_from_params(self) -> str:
@@ -249,6 +274,14 @@ class ScheduledRunsState(rx.State):
         """Set execution history sort order."""
         self.execution_sort_order = order
 
+    def set_execution_sort_combined(self, value: str) -> None:
+        """Set combined sort label and update field/order accordingly."""
+        self.execution_sort_combined = value
+        if value in _SORT_COMBINED_MAP:
+            field, order = _SORT_COMBINED_MAP[value]
+            self.execution_sort_by = field
+            self.execution_sort_order = order
+
     @rx.var
     def detail_page_back_url_encoded(self) -> str:
         """Returns the URL-encoded back URL pointing to this scheduled run's detail page."""
@@ -290,15 +323,15 @@ class ScheduledRunsState(rx.State):
 
     def on_mount_edit(self) -> None:
         """On mount for edit scheduled run page — loads data then yields prefill to LoadTestState."""
-        from ..load_test.state import LoadTestState
+        from .load_test_state import LoadTestState
 
+        self.error_message = ""
         sched_id = self._scheduled_run_id_from_params
         if not sched_id:
             return
 
         self.editing_sched_id = sched_id
         self.is_loading = True
-        self.error_message = ""
 
         try:
             run_data = get_scheduled_run(sched_id)
@@ -306,7 +339,7 @@ class ScheduledRunsState(rx.State):
                 self.error_message = f"Scheduled run not found: {sched_id}"
                 self.is_loading = False
                 return
-            self.current_scheduled_run = ScheduledRunData(**run_data)
+            self.current_scheduled_run = ScheduledRunData(**run_data.model_dump())
         except Exception as e:
             self.error_message = f"Error loading scheduled run: {e!s}"
             self.is_loading = False
@@ -319,7 +352,7 @@ class ScheduledRunsState(rx.State):
 
     def update_scheduled_run(self) -> None:
         """Delegate update to LoadTestState which owns all form values."""
-        from ..load_test.state import LoadTestState
+        from .load_test_state import LoadTestState
 
         yield LoadTestState.submit_scheduled_run_edit()
 

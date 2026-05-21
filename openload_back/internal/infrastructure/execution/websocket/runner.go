@@ -17,11 +17,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
 )
 
 // Runner implements domain/execution.Runner for WebSocket load tests.
@@ -41,40 +42,104 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 	return r.executeWebSocketRun(ctx, plan)
 }
 
+// Reservoir sizes mirror the HTTP runner — cap memory and sort cost regardless of run length.
+const routeReservoirSize = 10_000
+const historyReservoirSize = 500
+const maxStoredErrors = 10_000
+
+// noRotateIdx signals resolveParamValue to use its internal per-key round-robin counter
+// rather than an externally-supplied slot index.
+const noRotateIdx int64 = -1
+
 type routeAccumulator struct {
-	Method              string
-	Path                string
-	Requests            int
-	Failures            int
-	ResponseTimesMS     []float64 // all requests
-	PassResponseTimesMS []float64 // successful requests only
-	FailResponseTimesMS []float64 // failed requests only
-	ContentSizeTotal    int64
-	SLA                 domexec.RouteSLA
+	Method               string
+	Path                 string
+	ScenarioRole         string
+	Requests             int
+	Failures             int
+	HandshakeRequests    int
+	HandshakeFailures    int
+	MessageRequests      int
+	MessageFailures      int
+	ResponseTimes        *infraexec.Reservoir
+	PassResponseTimes    *infraexec.Reservoir
+	FailResponseTimes    *infraexec.Reservoir
+	HandshakeTimes       *infraexec.Reservoir
+	PassHandshakeTimes   *infraexec.Reservoir
+	FailHandshakeTimes   *infraexec.Reservoir
+	MessageTimes         *infraexec.Reservoir
+	PassMessageTimes     *infraexec.Reservoir
+	FailMessageTimes     *infraexec.Reservoir
+	ContentSizeTotal     int64
+	SLA                  domexec.RouteSLA
+}
+
+func newRouteAccumulator(method, path string, sla domexec.RouteSLA) *routeAccumulator {
+	return &routeAccumulator{
+		Method:             method,
+		Path:               path,
+		SLA:                sla,
+		ResponseTimes:      infraexec.NewReservoir(routeReservoirSize),
+		PassResponseTimes:  infraexec.NewReservoir(routeReservoirSize),
+		FailResponseTimes:  infraexec.NewReservoir(routeReservoirSize),
+		HandshakeTimes:     infraexec.NewReservoir(routeReservoirSize),
+		PassHandshakeTimes: infraexec.NewReservoir(routeReservoirSize),
+		FailHandshakeTimes: infraexec.NewReservoir(routeReservoirSize),
+		MessageTimes:       infraexec.NewReservoir(routeReservoirSize),
+		PassMessageTimes:   infraexec.NewReservoir(routeReservoirSize),
+		FailMessageTimes:   infraexec.NewReservoir(routeReservoirSize),
+	}
 }
 
 type historyAccumulator struct {
-	Timestamp           int
-	UserCount           int
-	Requests            int
-	Failures            int
-	ResponseTimesMS     []float64
-	PassResponseTimesMS []float64
-	FailResponseTimesMS []float64
+	Timestamp          int
+	UserCount          int
+	Requests           int
+	Failures           int
+	HandshakeRequests  int
+	HandshakeFailures  int
+	MessageRequests    int
+	MessageFailures    int
+	ResponseTimes      *infraexec.Reservoir
+	PassResponseTimes  *infraexec.Reservoir
+	FailResponseTimes  *infraexec.Reservoir
+	HandshakeTimes     *infraexec.Reservoir
+	PassHandshakeTimes *infraexec.Reservoir
+	FailHandshakeTimes *infraexec.Reservoir
+	MessageTimes       *infraexec.Reservoir
+	PassMessageTimes   *infraexec.Reservoir
+	FailMessageTimes   *infraexec.Reservoir
+}
+
+func newHistoryAccumulator(ts int) *historyAccumulator {
+	return &historyAccumulator{
+		Timestamp:          ts,
+		ResponseTimes:      infraexec.NewReservoir(historyReservoirSize),
+		PassResponseTimes:  infraexec.NewReservoir(historyReservoirSize),
+		FailResponseTimes:  infraexec.NewReservoir(historyReservoirSize),
+		HandshakeTimes:     infraexec.NewReservoir(historyReservoirSize),
+		PassHandshakeTimes: infraexec.NewReservoir(historyReservoirSize),
+		FailHandshakeTimes: infraexec.NewReservoir(historyReservoirSize),
+		MessageTimes:       infraexec.NewReservoir(historyReservoirSize),
+		PassMessageTimes:   infraexec.NewReservoir(historyReservoirSize),
+		FailMessageTimes:   infraexec.NewReservoir(historyReservoirSize),
+	}
 }
 
 type runAccumulator struct {
-	mu           sync.Mutex
-	startedAt    time.Time
-	durationSec  int
-	rampUpSec    int
-	workers      int
-	routes       map[string]*routeAccumulator
-	history      map[int]*historyAccumulator
-	errors       []domexec.ErrorEvent
+	mu             sync.Mutex
+	startedAt      time.Time
+	durationSec    int
+	rampUpSec      int
+	workers        int
+	routes         map[string]*routeAccumulator
+	history        map[int]*historyAccumulator
+	errors         []domexec.ErrorEvent
+	rotateCounters sync.Map
 }
 
-func newRunAccumulator(routes []domexec.RouteDefinition, workers, rampUpSec, durationSec int) *runAccumulator {
+
+func newRunAccumulator(routes []domexec.RouteDefinition, scenarios []domexec.Scenario, workers, rampUpSec, durationSec int) *runAccumulator {
 	result := &runAccumulator{
 		startedAt:   time.Now(),
 		durationSec: durationSec,
@@ -86,10 +151,17 @@ func newRunAccumulator(routes []domexec.RouteDefinition, workers, rampUpSec, dur
 
 	for _, route := range routes {
 		key := routeKey(route)
-		result.routes[key] = &routeAccumulator{
-			Method: route.Method,
-			Path:   route.Path,
-			SLA:    route.SLA,
+		result.routes[key] = newRouteAccumulator(route.Method, route.Path, route.SLA)
+	}
+
+	for _, scenario := range scenarios {
+		for _, route := range scenario.Routes {
+			key := routeKey(route)
+			if _, exists := result.routes[key]; !exists {
+				acc := newRouteAccumulator(route.Method, route.Path, route.SLA)
+				acc.ScenarioRole = scenario.Role
+				result.routes[key] = acc
+			}
 		}
 	}
 
@@ -104,20 +176,32 @@ func marshalHeaders(h http.Header) string {
 	for key := range h {
 		flat[key] = h.Get(key)
 	}
-	b, err := json.Marshal(flat)
-	if err != nil {
-		return ""
-	}
+	b, _ := json.Marshal(flat)
 	return string(b)
 }
 
-func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, requestBody, actualURL, actualHeaders string) {
+// recordOpts carries the optional named fields for recordHandshake / recordMessage.
+// Using a struct instead of variadic strings prevents positional argument mistakes.
+type recordOpts struct {
+	RequestBody     string
+	ActualURL       string
+	ActualHeaders   string
+	ResponseBody    string
+	ResponseHeaders string
+}
+
+func (a *runAccumulator) recordHandshake(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, opts recordOpts) {
+	a.recordWithKind(route, responseTimeMS, success, statusCode, contentLength, activeUsers, opts.RequestBody, opts.ActualURL, opts.ActualHeaders, opts.ResponseBody, opts.ResponseHeaders, true)
+}
+
+func (a *runAccumulator) recordMessage(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, opts recordOpts) {
+	a.recordWithKind(route, responseTimeMS, success, statusCode, contentLength, activeUsers, opts.RequestBody, opts.ActualURL, opts.ActualHeaders, opts.ResponseBody, opts.ResponseHeaders, false)
+}
+
+func (a *runAccumulator) recordWithKind(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, requestBody, actualURL, actualHeaders, responseBody, responseHeaders string, isHandshake bool) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	ts := math.Floor(elapsed) + 1
 	maxTS := float64(a.durationSec)
-	if ts < 1 {
-		ts = 1
-	}
 	if ts > maxTS {
 		ts = maxTS
 	}
@@ -131,19 +215,32 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 	// Dynamic routes (e.g., from variable injections or scenarios) may not exist in initial accumulator.
 	// Lazily create accumulator on first record() call to support routes discovered at runtime.
 	if routeMetrics == nil {
-		routeMetrics = &routeAccumulator{
-			Method: route.Method,
-			Path:   route.Path,
-			SLA:    route.SLA,
-		}
+		routeMetrics = newRouteAccumulator(route.Method, route.Path, route.SLA)
 		a.routes[key] = routeMetrics
 	}
 	routeMetrics.Requests++
-	routeMetrics.ResponseTimesMS = append(routeMetrics.ResponseTimesMS, responseTimeMS)
+	routeMetrics.ResponseTimes.Add(responseTimeMS)
+
+	recordAsMessage := !strings.EqualFold(route.Method, "WS") || !isHandshake
+	if recordAsMessage {
+		routeMetrics.MessageRequests++
+		routeMetrics.MessageTimes.Add(responseTimeMS)
+	} else {
+		routeMetrics.HandshakeRequests++
+		routeMetrics.HandshakeTimes.Add(responseTimeMS)
+	}
 	routeMetrics.ContentSizeTotal += int64(contentLength)
+
 	if !success {
 		routeMetrics.Failures++
-		routeMetrics.FailResponseTimesMS = append(routeMetrics.FailResponseTimesMS, responseTimeMS)
+		routeMetrics.FailResponseTimes.Add(responseTimeMS)
+		if recordAsMessage {
+			routeMetrics.MessageFailures++
+			routeMetrics.FailMessageTimes.Add(responseTimeMS)
+		} else {
+			routeMetrics.HandshakeFailures++
+			routeMetrics.FailHandshakeTimes.Add(responseTimeMS)
+		}
 
 		resolvedPath := route.Path
 		queryStr := ""
@@ -165,33 +262,61 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 				}
 			}
 		}
-		a.errors = append(a.errors, domexec.ErrorEvent{
-			Timestamp:      ts,
-			Method:         route.Method,
-			Path:           resolvedPath,
-			StatusCode:     statusCode,
-			ResponseTimeMS: responseTimeMS,
-			RequestHeaders: actualHeaders,
-			QueryParams:    queryStr,
-			RequestBody:    requestBody,
-		})
+		if len(a.errors) < maxStoredErrors {
+			a.errors = append(a.errors, domexec.ErrorEvent{
+				Timestamp:       ts,
+				Method:          route.Method,
+				Path:            resolvedPath,
+				StatusCode:      statusCode,
+				ResponseTimeMS:  responseTimeMS,
+				RequestHeaders:  actualHeaders,
+				QueryParams:     queryStr,
+				RequestBody:     requestBody,
+				ResponseBody:    responseBody,
+				ResponseHeaders: responseHeaders,
+			})
+		}
 	} else {
-		routeMetrics.PassResponseTimesMS = append(routeMetrics.PassResponseTimesMS, responseTimeMS)
+		routeMetrics.PassResponseTimes.Add(responseTimeMS)
+		if recordAsMessage {
+			routeMetrics.PassMessageTimes.Add(responseTimeMS)
+		} else {
+			routeMetrics.PassHandshakeTimes.Add(responseTimeMS)
+		}
 	}
 
 	tsInt := int(ts)
 	bucket, ok := a.history[tsInt]
 	if !ok {
-		bucket = &historyAccumulator{Timestamp: tsInt}
+		bucket = newHistoryAccumulator(tsInt)
 		a.history[tsInt] = bucket
 	}
 	bucket.Requests++
-	bucket.ResponseTimesMS = append(bucket.ResponseTimesMS, responseTimeMS)
+	bucket.ResponseTimes.Add(responseTimeMS)
+	if recordAsMessage {
+		bucket.MessageRequests++
+		bucket.MessageTimes.Add(responseTimeMS)
+	} else {
+		bucket.HandshakeRequests++
+		bucket.HandshakeTimes.Add(responseTimeMS)
+	}
 	if !success {
 		bucket.Failures++
-		bucket.FailResponseTimesMS = append(bucket.FailResponseTimesMS, responseTimeMS)
+		bucket.FailResponseTimes.Add(responseTimeMS)
+		if recordAsMessage {
+			bucket.MessageFailures++
+			bucket.FailMessageTimes.Add(responseTimeMS)
+		} else {
+			bucket.HandshakeFailures++
+			bucket.FailHandshakeTimes.Add(responseTimeMS)
+		}
 	} else {
-		bucket.PassResponseTimesMS = append(bucket.PassResponseTimesMS, responseTimeMS)
+		bucket.PassResponseTimes.Add(responseTimeMS)
+		if recordAsMessage {
+			bucket.PassMessageTimes.Add(responseTimeMS)
+		} else {
+			bucket.PassHandshakeTimes.Add(responseTimeMS)
+		}
 	}
 	if activeUsers > bucket.UserCount {
 		bucket.UserCount = activeUsers
@@ -199,47 +324,63 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 }
 
 func (a *runAccumulator) Snapshot() domexec.RunSnapshot {
+	const recentErrorsMax = 100
+
 	a.mu.Lock()
 	elapsed := int(time.Since(a.startedAt).Seconds())
 
 	// Copy all mutable data under the lock so sorting happens outside.
 	routeInputs := make([]infraexec.RouteSnapshotInput, 0, len(a.routes))
 	for _, r := range a.routes {
-		times := append([]float64(nil), r.ResponseTimesMS...)
 		routeInputs = append(routeInputs, infraexec.RouteSnapshotInput{
-			Method:          r.Method,
-			Path:            r.Path,
-			Requests:        r.Requests,
-			Failures:        r.Failures,
-			ResponseTimesMS: times,
+			Method:           r.Method,
+			Path:             r.Path,
+			Requests:         r.Requests,
+			Failures:         r.Failures,
+			ResponseTimesMS:  append([]float64(nil), r.ResponseTimes.Data()...),
+			HandshakeTimesMS: append([]float64(nil), r.HandshakeTimes.Data()...),
+			MessageTimesMS:   append([]float64(nil), r.MessageTimes.Data()...),
 		})
 	}
 	historyBuckets := make(map[int]*infraexec.HistoryBucketInput, len(a.history))
 	for ts, b := range a.history {
-		times := append([]float64(nil), b.ResponseTimesMS...)
-		passTimes := append([]float64(nil), b.PassResponseTimesMS...)
-		failTimes := append([]float64(nil), b.FailResponseTimesMS...)
 		historyBuckets[ts] = &infraexec.HistoryBucketInput{
-			UserCount:           b.UserCount,
-			Requests:            b.Requests,
-			Failures:            b.Failures,
-			ResponseTimesMS:     times,
-			PassResponseTimesMS: passTimes,
-			FailResponseTimesMS: failTimes,
+			UserCount:            b.UserCount,
+			Requests:             b.Requests,
+			Failures:             b.Failures,
+			ResponseTimesMS:      append([]float64(nil), b.ResponseTimes.Data()...),
+			PassResponseTimesMS:  append([]float64(nil), b.PassResponseTimes.Data()...),
+			FailResponseTimesMS:  append([]float64(nil), b.FailResponseTimes.Data()...),
+			HandshakeTimesMS:     append([]float64(nil), b.HandshakeTimes.Data()...),
+			PassHandshakeTimesMS: append([]float64(nil), b.PassHandshakeTimes.Data()...),
+			FailHandshakeTimesMS: append([]float64(nil), b.FailHandshakeTimes.Data()...),
+			MessageTimesMS:       append([]float64(nil), b.MessageTimes.Data()...),
+			PassMessageTimesMS:   append([]float64(nil), b.PassMessageTimes.Data()...),
+			FailMessageTimesMS:   append([]float64(nil), b.FailMessageTimes.Data()...),
 		}
+	}
+	var recentErrors []domexec.ErrorEvent
+	if n := len(a.errors); n > 0 {
+		start := 0
+		if n > recentErrorsMax {
+			start = n - recentErrorsMax
+		}
+		recentErrors = append([]domexec.ErrorEvent(nil), a.errors[start:]...)
 	}
 	a.mu.Unlock()
 
-	return infraexec.BuildSnapshot(elapsed, a.durationSec, routeInputs, historyBuckets)
+	snapshot := infraexec.BuildSnapshot(elapsed, a.durationSec, routeInputs, historyBuckets)
+	snapshot.RecentErrors = recentErrors
+	return snapshot
 }
 
 func (a *runAccumulator) toResult() domexec.Result {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	status := "COMPLETED"
+	status := domanalytics.RunStatusCompleted
 	if len(a.errors) > 0 {
-		status = "COMPLETED_WITH_ERRORS"
+		status = domanalytics.RunStatusCompletedWithErrors
 	}
 
 	routes := make([]domexec.RouteResult, 0, len(a.routes))
@@ -247,23 +388,36 @@ func (a *runAccumulator) toResult() domexec.Result {
 	slaFailed := 0
 
 	for _, routeMetrics := range a.routes {
+		msgData := routeMetrics.MessageTimes.Data()
+		hsData := routeMetrics.HandshakeTimes.Data()
+		respData := routeMetrics.ResponseTimes.Data()
+		preferredTimes := infraexec.PreferredLatencyTimes(msgData, hsData, respData)
 		result := domexec.RouteResult{
-			Method:              routeMetrics.Method,
-			Path:                routeMetrics.Path,
-			Requests:            routeMetrics.Requests,
-			Failures:            routeMetrics.Failures,
-			ResponseTimesMS:     routeMetrics.ResponseTimesMS,
-			PassResponseTimesMS: routeMetrics.PassResponseTimesMS,
-			FailResponseTimesMS: routeMetrics.FailResponseTimesMS,
-			ContentSizeBytes:    routeMetrics.ContentSizeTotal,
-			SLA:                 routeMetrics.SLA,
+			Method:               routeMetrics.Method,
+			Path:                 routeMetrics.Path,
+			ScenarioRole:         routeMetrics.ScenarioRole,
+			Requests:             routeMetrics.Requests,
+			Failures:             routeMetrics.Failures,
+			HandshakeCount:       routeMetrics.HandshakeRequests,
+			MessageCount:         routeMetrics.MessageRequests,
+			ResponseTimesMS:      respData,
+			PassResponseTimesMS:  routeMetrics.PassResponseTimes.Data(),
+			FailResponseTimesMS:  routeMetrics.FailResponseTimes.Data(),
+			HandshakeTimesMS:     hsData,
+			PassHandshakeTimesMS: routeMetrics.PassHandshakeTimes.Data(),
+			FailHandshakeTimesMS: routeMetrics.FailHandshakeTimes.Data(),
+			MessageTimesMS:       msgData,
+			PassMessageTimesMS:   routeMetrics.PassMessageTimes.Data(),
+			FailMessageTimesMS:   routeMetrics.FailMessageTimes.Data(),
+			ContentSizeBytes:     routeMetrics.ContentSizeTotal,
+			SLA:                  routeMetrics.SLA,
 		}
 		routes = append(routes, result)
 
 		// Simple SLA check (P99 latency)
-		if routeMetrics.Requests > 0 && len(routeMetrics.ResponseTimesMS) > 0 {
+		if routeMetrics.Requests > 0 && len(preferredTimes) > 0 {
 			if routeMetrics.SLA.P99LatencyMS > 0 {
-				p99 := infraexec.Percentile(routeMetrics.ResponseTimesMS, 99)
+				p99 := infraexec.Percentile(preferredTimes, 99)
 				if int64(p99) <= int64(routeMetrics.SLA.P99LatencyMS) {
 					slaPassed++
 				} else {
@@ -276,13 +430,19 @@ func (a *runAccumulator) toResult() domexec.Result {
 	history := make([]domexec.HistoryPoint, 0, len(a.history))
 	for _, bucket := range a.history {
 		history = append(history, domexec.HistoryPoint{
-			Timestamp:           bucket.Timestamp,
-			UserCount:           bucket.UserCount,
-			Requests:            bucket.Requests,
-			Failures:            bucket.Failures,
-			ResponseTimesMS:     bucket.ResponseTimesMS,
-			PassResponseTimesMS: bucket.PassResponseTimesMS,
-			FailResponseTimesMS: bucket.FailResponseTimesMS,
+			Timestamp:            bucket.Timestamp,
+			UserCount:            bucket.UserCount,
+			Requests:             bucket.Requests,
+			Failures:             bucket.Failures,
+			ResponseTimesMS:      bucket.ResponseTimes.Data(),
+			PassResponseTimesMS:  bucket.PassResponseTimes.Data(),
+			FailResponseTimesMS:  bucket.FailResponseTimes.Data(),
+			HandshakeTimesMS:     bucket.HandshakeTimes.Data(),
+			PassHandshakeTimesMS: bucket.PassHandshakeTimes.Data(),
+			FailHandshakeTimesMS: bucket.FailHandshakeTimes.Data(),
+			MessageTimesMS:       bucket.MessageTimes.Data(),
+			PassMessageTimesMS:   bucket.PassMessageTimes.Data(),
+			FailMessageTimesMS:   bucket.FailMessageTimes.Data(),
 		})
 	}
 
@@ -298,14 +458,16 @@ func (a *runAccumulator) toResult() domexec.Result {
 
 func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
 	durationSec := infraexec.MaxInt(plan.DurationSeconds, 1)
-	rampUpSec := infraexec.MaxInt(plan.RampUpSeconds, 1)
+	rampUpSec := infraexec.MaxInt(plan.RampUpSeconds, 0)
 	loadValue := infraexec.MaxInt(plan.LoadValue, 1)
 
 	// WebSocket only supports workers mode
 	numWorkers := loadValue
-	accumulator := newRunAccumulator(plan.Routes, numWorkers, rampUpSec, durationSec)
+	accumulator := newRunAccumulator(plan.Routes, plan.Scenarios, numWorkers, rampUpSec, durationSec)
 	r.progressRegistry.Register(plan.RunID, accumulator)
 
+	// WebSocket connections are long-lived so no extended deadline is needed:
+	// VUs stop cleanly when the context expires (the inner loop checks ctx.Done()).
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(durationSec)*time.Second)
 	defer cancel()
 	defer r.progressRegistry.Deregister(plan.RunID)
@@ -313,19 +475,25 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 	activeUsers := atomic.Int32{}
 	var wg sync.WaitGroup
 
-	// Staggered startup
-	staggerDuration := time.Duration(rampUpSec*1000) / time.Duration(numWorkers)
-	ticker := time.NewTicker(staggerDuration)
-	defer ticker.Stop()
+	// Staggered startup. Start the first worker immediately so ramp-up only delays
+	// additional workers instead of inserting an artificial pause before the test begins.
+	var ticker *time.Ticker
+	if rampUpSec > 0 && numWorkers > 1 {
+		staggerDuration := time.Duration(rampUpSec) * time.Second / time.Duration(numWorkers-1)
+		ticker = time.NewTicker(staggerDuration)
+		defer ticker.Stop()
+	}
 
 	for i := 0; i < numWorkers; i++ {
-		select {
-		case <-ctx.Done():
-			waitWithHardStop(ctx, &wg, 3*time.Second)
-			result := accumulator.toResult()
-			r.applyWebSocketStatus(&result, plan.WebSocketFailurePercentage)
-			return result, nil
-		case <-ticker.C:
+		if i > 0 && ticker != nil {
+			select {
+			case <-ctx.Done():
+				waitWithHardStop(ctx, &wg, 3*time.Second)
+				result := accumulator.toResult()
+				r.applyWebSocketStatus(&result, plan.WebSocketFailurePercentage)
+				return result, nil
+			case <-ticker.C:
+			}
 		}
 
 		wg.Add(1)
@@ -452,15 +620,16 @@ func (r *Runner) executeScenarioRoute(ctx context.Context, route domexec.RouteDe
 func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
 	client := &http.Client{}
+	route = domexec.ResolveRouteTemplates(route, vars)
 	route = domexec.ApplyInjections(route, vars)
-	targetURL, err := buildRouteURL(baseURL, route)
+	targetURL, err := buildRouteURL(baseURL, route, noRotateIdx)
 	if err != nil {
-		acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+		acc.recordMessage(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 		return
 	}
 	bodyBytes, requestBody, err := buildScenarioHTTPBody(route, 0)
 	if err != nil {
-		acc.record(route, 0, false, http.StatusBadRequest, 0, int(activeUsers.Load()), "", targetURL, "")
+		acc.recordMessage(route, 0, false, http.StatusBadRequest, 0, int(activeUsers.Load()), recordOpts{ActualURL: targetURL})
 		return
 	}
 	reqCtx := context.WithoutCancel(ctx)
@@ -470,7 +639,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 	start := time.Now()
 	req, err := http.NewRequestWithContext(reqCtx, route.Method, targetURL, bytes.NewReader(bodyBytes))
 	if err != nil {
-		acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), requestBody, targetURL, "")
+		acc.recordMessage(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{RequestBody: requestBody, ActualURL: targetURL})
 		return
 	}
 	for key, value := range route.Headers {
@@ -484,7 +653,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 	resp, err := client.Do(req)
 	elapsed := float64(time.Since(start).Milliseconds())
 	if err != nil || resp == nil {
-		acc.record(route, elapsed, false, httpStatusCode(err, resp), 0, int(activeUsers.Load()), requestBody, targetURL, actualHeaders)
+		acc.recordMessage(route, elapsed, false, httpStatusCode(err, resp), 0, int(activeUsers.Load()), recordOpts{RequestBody: requestBody, ActualURL: targetURL, ActualHeaders: actualHeaders})
 		return
 	}
 	defer resp.Body.Close()
@@ -500,7 +669,13 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 		}
 	}
 	success := resp.StatusCode == route.SLA.ExpectedStatusCode
-	acc.record(route, elapsed, success, resp.StatusCode, len(body), int(activeUsers.Load()), requestBody, targetURL, actualHeaders)
+	responseBody := ""
+	responseHeaders := ""
+	if !success {
+		responseBody = string(body)
+		responseHeaders = marshalHeaders(resp.Header)
+	}
+	acc.recordMessage(route, elapsed, success, resp.StatusCode, len(body), int(activeUsers.Load()), recordOpts{RequestBody: requestBody, ActualURL: targetURL, ActualHeaders: actualHeaders, ResponseBody: responseBody, ResponseHeaders: responseHeaders})
 }
 
 func buildScenarioHTTPBody(route domexec.RouteDefinition, iterationCount int) ([]byte, string, error) {
@@ -534,16 +709,14 @@ func renderBodyTemplate(template string, params []domexec.BodyParam, iterationCo
 	// At iteration 2: "{"user":"alice"}" (wraps around)
 	body := template
 	if len(params) > 0 {
-		pairs := make([]string, 0, len(params)*2)
 		for _, param := range params {
 			if len(param.Values) == 0 {
 				continue
 			}
 			value := param.Values[iterationCount%len(param.Values)]
-			pairs = append(pairs, "$"+param.Name, jsonEncodeValue(value))
-		}
-		if len(pairs) > 0 {
-			body = strings.NewReplacer(pairs...).Replace(template)
+			quotedValue, _ := json.Marshal(value)
+			body = strings.ReplaceAll(body, `"$`+param.Name+`"`, string(quotedValue))
+			body = strings.ReplaceAll(body, "$"+param.Name, jsonEncodeValue(value))
 		}
 	}
 
@@ -572,57 +745,46 @@ func httpStatusCode(err error, resp *http.Response) int {
 
 func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
-	targetURL, err := buildWebSocketRouteURL(baseURL, route)
+	route = domexec.ResolveRouteTemplates(route, vars)
+	route = domexec.ApplyInjections(route, vars)
+	targetURL, err := buildWebSocketRouteURL(baseURL, route, noRotateIdx)
 	if err != nil {
-		acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
+		acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 		return
 	}
-	dialTimeout := infraexec.CalculateRequestTimeout(ctx, route.TimeoutMS)
-	dialCtx := context.WithoutCancel(ctx)
-	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
-	defer cancel()
 
-	dialer := websocket.Dialer{
-		HandshakeTimeout: dialTimeout,
-	}
+	// Extract the intended message body before dialling so it can be reported even on dial failure.
+	bodyStableKey := route.Method + " " + route.Path + "|body"
+	intendedMsg := extractMessageText(route.BodyPayload, bodyStableKey, noRotateIdx)
+	intendedMsg = domexec.ResolveTemplates(intendedMsg, vars)
+	intendedMsg = applyInjections(intendedMsg, vars)
 
-	// Build request headers from route configuration
-	requestHeaders := make(http.Header)
-	for key, val := range route.Headers {
-		if strVal, ok := val.(string); ok {
-			requestHeaders.Set(key, strVal)
-		}
-	}
-
-	start := time.Now()
-	conn, httpResp, err := dialer.DialContext(dialCtx, targetURL, requestHeaders)
-	dialLatency := float64(time.Since(start).Milliseconds())
-
-	// Capture response headers for error reporting
-	respHeaders := ""
-	if httpResp != nil && httpResp.Header != nil {
-		respHeaders = marshalHeaders(httpResp.Header)
-	}
-
-	if err != nil {
-		acc.record(route, dialLatency, false, websocketStatusCode(err, httpResp), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+	conn, dialResp, reqHeaders, respHeaders, dialLatency, dialErr := dialWebSocket(ctx, targetURL, route, noRotateIdx)
+	if dialErr != nil {
+		acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), recordOpts{
+			RequestBody:     intendedMsg,
+			ActualURL:       targetURL,
+			ActualHeaders:   reqHeaders,
+			ResponseHeaders: respHeaders,
+		})
 		return
 	}
-	defer conn.Close()
+	defer conn.Close(websocket.StatusNormalClosure, "")
 
-	msg := extractMessageText(route.BodyPayload)
-	msg = applyInjections(msg, vars)
+	msg := intendedMsg
 	if msg != "" {
-		if err := setWriteDeadlineFromContext(conn, ctx, route.TimeoutMS); err != nil {
-			acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
-			return
-		}
-		start = time.Now()
-		err = conn.WriteMessage(websocket.TextMessage, []byte(msg))
+		writeCtx, writeCancel := ctxWithWriteDeadline(ctx, route.TimeoutMS)
+		defer writeCancel()
+		start := time.Now()
+		err = conn.Write(writeCtx, websocket.MessageText, []byte(msg))
 		sendLatency := float64(time.Since(start).Milliseconds())
 
 		if err != nil {
-			acc.record(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), msg, targetURL, respHeaders)
+			acc.recordMessage(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), recordOpts{
+				RequestBody:   msg,
+				ActualURL:     targetURL,
+				ActualHeaders: reqHeaders,
+			})
 			return
 		}
 	}
@@ -632,12 +794,10 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 		readTimeout = 5 * time.Second
 	}
 
-	if err := setReadDeadlineFromContext(conn, ctx, readTimeout); err != nil {
-		acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
-		return
-	}
-	start = time.Now()
-	_, data, err := conn.ReadMessage()
+	readCtx, readCancel := ctxWithReadDeadline(ctx, readTimeout)
+	defer readCancel()
+	start := time.Now()
+	_, data, err := conn.Read(readCtx)
 	recvLatency := float64(time.Since(start).Milliseconds())
 
 	if err == nil {
@@ -650,22 +810,48 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 				}
 			}
 		}
-		acc.record(route, recvLatency, true, 200, len(data), int(activeUsers.Load()), msg, targetURL, respHeaders)
+		acc.recordMessage(route, recvLatency, true, 200, len(data), int(activeUsers.Load()), recordOpts{
+			RequestBody:   msg,
+			ActualURL:     targetURL,
+			ActualHeaders: reqHeaders,
+		})
 	} else {
-		acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, respHeaders)
+		if msg != "" {
+			acc.recordMessage(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), recordOpts{
+				RequestBody:   msg,
+				ActualURL:     targetURL,
+				ActualHeaders: reqHeaders,
+			})
+		} else {
+			acc.recordHandshake(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), recordOpts{
+				ActualURL:     targetURL,
+				ActualHeaders: reqHeaders,
+			})
+		}
 	}
 }
 
 func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string, durationSec int,
 	connPool map[string]*websocket.Conn) {
-	targetURL, err := buildWebSocketRouteURL(baseURL, route)
-	if err != nil {
-		acc.record(route, 0, false, 0, 0, int(activeUsers.Load()), "", "", "")
-		return
+	route = domexec.ResolveRouteTemplates(route, vars)
+	route = domexec.ApplyInjections(route, vars)
+	// When rotate_on_reconnect is false (default): resolve URL once; all reconnects reuse the same token.
+	// When true: re-resolve on every dial so that round-robin counters advance per reconnect.
+	var fixedTargetURL string
+	if !route.RotateOnReconnect {
+		var err error
+		fixedTargetURL, err = buildWebSocketRouteURL(baseURL, route, noRotateIdx)
+		if err != nil {
+			acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
+			return
+		}
 	}
 
-	endTime := time.Now().Add(time.Duration(durationSec) * time.Second)
+	endTime, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		endTime = time.Now().Add(time.Duration(durationSec) * time.Second)
+	}
 
 	for time.Now().Before(endTime) {
 		select {
@@ -674,13 +860,49 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 		default:
 		}
 
+		targetURL := fixedTargetURL
+		dialRotateIdx := noRotateIdx
+		if route.RotateOnReconnect {
+			var err error
+			// Advance a single per-route counter once so every query/path param
+			// in this URL-build gets the same list index (avoids appInstanceId/token mismatch
+			// when multiple VUs reconnect simultaneously).
+			routeRotateKey := route.Method + " " + route.Path + "|rotate"
+			rotActual, _ := acc.rotateCounters.LoadOrStore(routeRotateKey, new(atomic.Int64))
+			rotateIdx := rotActual.(*atomic.Int64).Add(1) - 1
+			dialRotateIdx = rotateIdx
+			targetURL, err = buildWebSocketRouteURL(baseURL, route, rotateIdx)
+			if err != nil {
+				acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+				continue
+			}
+		}
+
 		// Get or create connection from pool.
 		conn, exists := connPool[targetURL]
+		dialLatency := 0.0
+		dialReqHeaders := ""
 		if !exists || conn == nil {
-			var respHeaders string
-			conn, respHeaders, err = dialWebSocket(ctx, targetURL, route.Headers)
-			if err != nil {
-				acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), "", targetURL, respHeaders)
+			var reqHeaders, respHeaders string
+			var dialErr error
+			var dialResp *http.Response
+			conn, dialResp, reqHeaders, respHeaders, dialLatency, dialErr = dialWebSocket(ctx, targetURL, route, dialRotateIdx)
+			if dialErr != nil {
+				bodyStableKey := route.Method + " " + route.Path + "|body"
+				intendedMsg := extractMessageText(route.BodyPayload, bodyStableKey, dialRotateIdx)
+				intendedMsg = domexec.ResolveTemplates(intendedMsg, vars)
+				intendedMsg = applyInjections(intendedMsg, vars)
+				acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), recordOpts{
+					RequestBody:     intendedMsg,
+					ActualURL:       targetURL,
+					ActualHeaders:   reqHeaders,
+					ResponseHeaders: respHeaders,
+				})
 				// Brief backoff before retrying to avoid tight reconnect loops.
 				select {
 				case <-ctx.Done():
@@ -689,20 +911,25 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 				}
 				continue
 			}
+			dialReqHeaders = reqHeaders
 			connPool[targetURL] = conn
 		}
 
-		switch r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, endTime, targetURL) {
+		isNewConn := !exists || conn == nil
+		switch r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, endTime, targetURL, dialLatency, isNewConn, dialRotateIdx, dialReqHeaders) {
 		case wsLoopDone:
 			return
 		case wsLoopReconnect:
 			if connPool[targetURL] != nil {
-				_ = connPool[targetURL].Close()
-				connPool[targetURL] = nil
+				_ = connPool[targetURL].Close(websocket.StatusGoingAway, "")
+			}
+			delete(connPool, targetURL)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(200 * time.Millisecond):
 			}
 			continue
-		default:
-			return
 		}
 	}
 }
@@ -716,7 +943,7 @@ const (
 
 func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefinition,
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32,
-	conn *websocket.Conn, endTime time.Time, targetURL string) wsLoopResult {
+	conn *websocket.Conn, endTime time.Time, targetURL string, dialLatency float64, isNewConn bool, rotateIdx int64, dialReqHeaders string) wsLoopResult {
 
 	messageInterval := time.Duration(route.MessageIntervalMS) * time.Millisecond
 	readTimeout := time.Duration(route.ReadTimeoutMS) * time.Millisecond
@@ -725,67 +952,124 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 	}
 	receivedCount := 0
 
+	// Determine close frame code/reason for this route.
+	closeCode := websocket.StatusNormalClosure
+	if route.CloseCode > 0 {
+		closeCode = websocket.StatusCode(route.CloseCode)
+	}
+	closeReason := route.CloseReason
+
 	for time.Now().Before(endTime) {
 		select {
 		case <-ctx.Done():
+			_ = conn.Close(closeCode, closeReason)
 			return wsLoopDone
 		default:
 		}
 
-		// Send message with injections
-		msg := extractMessageText(route.BodyPayload)
+		// Send message with template resolution and injections
+		bodyStableKey := route.Method + " " + route.Path + "|body"
+		msg := extractMessageText(route.BodyPayload, bodyStableKey, rotateIdx)
+		msg = domexec.ResolveTemplates(msg, vars)
 		msg = applyInjections(msg, vars)
-		if msg != "" {
-			if err := setWriteDeadlineFromContext(conn, ctx, route.TimeoutMS); err != nil {
-				acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
-				return wsLoopReconnect
+		recordReadFailure := func(responseTimeMS float64, statusCode int) {
+			if msg != "" || receivedCount > 0 {
+				acc.recordMessage(route, responseTimeMS, false, statusCode, 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: dialReqHeaders})
+				return
 			}
+			acc.recordHandshake(route, responseTimeMS, false, statusCode, 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: dialReqHeaders})
+		}
+		if msg != "" {
+			writeCtx, writeCancel := ctxWithWriteDeadline(ctx, route.TimeoutMS)
 			sendStart := time.Now()
-			err := conn.WriteMessage(websocket.TextMessage, []byte(msg))
+			err := conn.Write(writeCtx, websocket.MessageText, []byte(msg))
+			writeCancel()
 			sendLatency := float64(time.Since(sendStart).Milliseconds())
 
 			if err != nil {
-				acc.record(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), msg, targetURL, "")
+				// Run ended cleanly — discard the in-flight write, don't record as failure.
+				if ctx.Err() != nil {
+					_ = conn.Close(closeCode, closeReason)
+					return wsLoopDone
+				}
+				acc.recordMessage(route, sendLatency, false, websocketStatusCode(err, nil), len(msg), int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: dialReqHeaders})
 				return wsLoopReconnect
 			}
 		}
 
 		// Receive response with timeout
-		if err := setReadDeadlineFromContext(conn, ctx, readTimeout); err != nil {
-			acc.record(route, 0, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
-			return wsLoopReconnect
-		}
+		readCtx, readCancel := ctxWithReadDeadline(ctx, readTimeout)
 		recvStart := time.Now()
-		_, data, err := conn.ReadMessage()
+		_, data, err := conn.Read(readCtx)
+		readCancel()
 		recvLatency := float64(time.Since(recvStart).Milliseconds())
 
 		if err != nil {
-			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
+			// Run ended cleanly — context was cancelled while read was in-flight.
+			if ctx.Err() != nil {
+				_ = conn.Close(closeCode, closeReason)
+				return wsLoopDone
+			}
+			// Detect close frames from the server (normal or abnormal).
+			// StatusGoingAway (1001) and StatusAbnormalClosure (1006) are expected
+			// on passive/keep-alive routes; anything else is an unexpected close.
+			if code := websocket.CloseStatus(err); code != -1 {
+				if code != websocket.StatusGoingAway && code != websocket.StatusAbnormalClosure {
+					if msg == "" && receivedCount >= 2 {
+						return wsLoopReconnect
+					}
+					recordReadFailure(recvLatency, int(code))
+					return wsLoopReconnect
+				}
+				// Going-away / abnormal closure → silent reconnect for passive routes.
 				if msg == "" && receivedCount >= 2 {
 					return wsLoopReconnect
 				}
-				acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
+				recordReadFailure(recvLatency, int(code))
 				return wsLoopReconnect
 			}
-			if strings.Contains(err.Error(), "i/o timeout") {
+			// Read timed out (context deadline exceeded on readCtx).
+			if errors.Is(err, context.DeadlineExceeded) {
+				if msg == "" && receivedCount == 0 {
+					statusCode := route.SLA.ExpectedStatusCode
+					if statusCode == 0 {
+						statusCode = 200
+					}
+					// Passive websocket routes can intentionally receive no app frames.
+					// Only record the handshake on a fresh connection — pool-reused connections
+					// have dialLatency==0 and would skew the handshake distribution.
+					if isNewConn {
+						acc.recordHandshake(route, dialLatency, true, statusCode, 0, int(activeUsers.Load()), recordOpts{ActualURL: targetURL, ActualHeaders: dialReqHeaders})
+					}
+					if ctx.Err() != nil {
+						_ = conn.Close(closeCode, closeReason)
+						return wsLoopDone
+					}
+					return wsLoopReconnect
+				}
 				if msg == "" && ctx.Err() != nil {
+					_ = conn.Close(closeCode, closeReason)
 					return wsLoopDone
 				}
 				if msg != "" {
-					acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
+					acc.recordMessage(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: dialReqHeaders})
 				}
-				return wsLoopReconnect
-			} else {
-				if msg == "" && receivedCount >= 2 {
-					return wsLoopReconnect
-				}
-				acc.record(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), msg, targetURL, "")
 				return wsLoopReconnect
 			}
+			// All other network errors (connection reset, broken pipe, etc.).
+			if msg == "" && receivedCount >= 2 {
+				return wsLoopReconnect
+			}
+			recordReadFailure(recvLatency, websocketStatusCode(err, nil))
+			return wsLoopReconnect
 		} else {
 			// Validate response and record result
 			valid := infraexec.ValidateResponse(route, data)
-			acc.record(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()), msg, targetURL, "")
+			responseBody := ""
+			if !valid {
+				responseBody = string(data)
+			}
+			acc.recordMessage(route, recvLatency, valid, 200, len(data), int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: dialReqHeaders, ResponseBody: responseBody})
 			receivedCount++
 
 			// Extract variables from response
@@ -804,12 +1088,14 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 		if messageInterval > 0 {
 			select {
 			case <-ctx.Done():
+				_ = conn.Close(closeCode, closeReason)
 				return wsLoopDone
 			case <-time.After(messageInterval):
 			}
 		}
 	}
 
+	_ = conn.Close(closeCode, closeReason)
 	return wsLoopDone
 }
 
@@ -819,50 +1105,65 @@ func routeKey(route domexec.RouteDefinition) string {
 	return route.Method + " " + route.Path
 }
 
-func dialWebSocket(ctx context.Context, targetURL string, routeHeaders map[string]any) (*websocket.Conn, string, error) {
+// dialWebSocket opens a WebSocket connection and returns the connection, HTTP upgrade response,
+// the outgoing request headers (reqHeaders), the server response headers (respHeaders),
+// dial latency, and any error.
+func dialWebSocket(ctx context.Context, targetURL string, route domexec.RouteDefinition, rotateIdx int64) (*websocket.Conn, *http.Response, string, string, float64, error) {
 	dialTimeout := infraexec.CalculateRequestTimeout(ctx, 0)
-	dialCtx := context.WithoutCancel(ctx)
-	dialCtx, cancel := context.WithTimeout(dialCtx, dialTimeout)
+	dialCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dialTimeout)
 	defer cancel()
 
-	dialer := websocket.Dialer{
-		HandshakeTimeout: dialTimeout,
+	headers := make(http.Header)
+	for key, val := range route.Headers {
+		stableKey := route.Method + " " + route.Path + "|header|" + key
+		headers.Set(key, resolveHeaderValue(val, stableKey, rotateIdx))
 	}
-	requestHeaders := make(http.Header)
-	for key, val := range routeHeaders {
-		requestHeaders.Set(key, fmt.Sprint(val))
-	}
-	conn, httpResp, err := dialer.DialContext(dialCtx, targetURL, requestHeaders)
+	reqHeaders := marshalHeaders(headers)
+
+	start := time.Now()
+	conn, resp, err := websocket.Dial(dialCtx, targetURL, &websocket.DialOptions{
+		HTTPHeader: headers,
+	})
+	dialLatency := float64(time.Since(start).Milliseconds())
+
 	respHeaders := ""
-	if httpResp != nil && httpResp.Header != nil {
-		respHeaders = marshalHeaders(httpResp.Header)
+	if resp != nil && resp.Header != nil {
+		respHeaders = marshalHeaders(resp.Header)
 	}
-	return conn, respHeaders, err
+	return conn, resp, reqHeaders, respHeaders, dialLatency, err
 }
 
 func closeAllConnections(connPool map[string]*websocket.Conn) {
 	for _, conn := range connPool {
 		if conn != nil {
-			conn.Close()
+			_ = conn.Close(websocket.StatusNormalClosure, "")
 		}
 	}
 }
 
-func setReadDeadlineFromContext(conn *websocket.Conn, ctx context.Context, readTimeout time.Duration) error {
+// ctxWithReadDeadline returns a context that expires at the earlier of:
+// the parent context deadline and now+readTimeout. The returned context is
+// detached from parent cancellation so a parent cancel does not race with the read;
+// the deadline still naturally stops the read when the run ends.
+// The caller must call cancel() when the read completes.
+func ctxWithReadDeadline(parent context.Context, readTimeout time.Duration) (context.Context, context.CancelFunc) {
 	deadline := time.Now().Add(readTimeout)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-		deadline = ctxDeadline
+	if d, ok := parent.Deadline(); ok && d.Before(deadline) {
+		deadline = d
 	}
-	return conn.SetReadDeadline(deadline)
+	return context.WithDeadline(context.WithoutCancel(parent), deadline)
 }
 
-func setWriteDeadlineFromContext(conn *websocket.Conn, ctx context.Context, timeoutMS int) error {
-	writeTimeout := infraexec.CalculateRequestTimeout(ctx, timeoutMS)
+// ctxWithWriteDeadline returns a context capped at the parent deadline or
+// the per-route write timeout (whichever is sooner).
+// The caller must call cancel() when the write completes.
+func ctxWithWriteDeadline(parent context.Context, timeoutMS int) (context.Context, context.CancelFunc) {
+	writeTimeout := infraexec.CalculateRequestTimeout(parent, timeoutMS)
 	deadline := time.Now().Add(writeTimeout)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-		deadline = ctxDeadline
+	if d, ok := parent.Deadline(); ok && d.Before(deadline) {
+		deadline = d
 	}
-	return conn.SetWriteDeadline(deadline)
+	return context.WithDeadline(context.WithoutCancel(parent), deadline)
 }
 
 func websocketStatusCode(err error, httpResp *http.Response) int {
@@ -870,31 +1171,32 @@ func websocketStatusCode(err error, httpResp *http.Response) int {
 		if httpResp != nil {
 			return httpResp.StatusCode
 		}
-		return websocket.CloseNormalClosure
+		return int(websocket.StatusNormalClosure)
 	}
 
-	var closeErr *websocket.CloseError
-	if errors.As(err, &closeErr) {
-		return closeErr.Code
+	if code := websocket.CloseStatus(err); code != -1 {
+		return int(code)
 	}
 
 	if httpResp != nil && httpResp.StatusCode > 0 {
 		return httpResp.StatusCode
 	}
 
-	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "i/o timeout") {
-		return websocket.CloseAbnormalClosure
+	if errors.Is(err, context.DeadlineExceeded) {
+		return int(websocket.StatusAbnormalClosure)
 	}
 	if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "unexpected EOF") {
-		return websocket.CloseAbnormalClosure
+		return int(websocket.StatusAbnormalClosure)
 	}
 
-	return websocket.CloseProtocolError
+	// All other network-level errors (connection reset, broken pipe, etc.) are
+	// abnormal closures — no WebSocket close frame was received.
+	return int(websocket.StatusAbnormalClosure)
 }
 
 func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPercent int) {
 	if result.Status == "" {
-		result.Status = "COMPLETED"
+		result.Status = domanalytics.RunStatusCompleted
 	}
 
 	if len(result.Routes) == 0 {
@@ -910,20 +1212,19 @@ func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPe
 	}
 
 	if totalRequests == 0 {
-		result.Status = "FAILED"
+		result.Status = domanalytics.RunStatusFailed
 		return
 	}
 
-	failurePercent := (totalFailures * 100) / totalRequests
-	if failurePercent > failureThresholdPercent {
-		result.Status = "COMPLETED_WITH_ERRORS"
+	failurePercent := float64(totalFailures) / float64(totalRequests) * 100.0
+	if failurePercent > float64(failureThresholdPercent) {
+		result.Status = domanalytics.RunStatusCompletedWithErrors
 	} else {
-		result.Status = "COMPLETED"
+		result.Status = domanalytics.RunStatusCompleted
 	}
 }
 
-
-func extractMessageText(payload interface{}) string {
+func extractMessageText(payload interface{}, stableKey string, rotateIdx int64) string {
 	if payload == nil {
 		return ""
 	}
@@ -934,6 +1235,8 @@ func extractMessageText(payload interface{}) string {
 			if str, ok := text.(string); ok {
 				return str
 			}
+			// text_body is a parameterized value (e.g. round-robin list) — resolve like URL params.
+			return resolveParamValue(text, stableKey, rotateIdx)
 		}
 	}
 
@@ -948,26 +1251,59 @@ func applyInjections(msg string, vars map[string]string) string {
 	return msg
 }
 
-func marshalOrEmpty(data interface{}) string {
-	if data == nil {
+func resolveHeaderValue(val any, stableKey string, rotateIdx int64) string {
+	m, ok := val.(map[string]any)
+	if !ok {
+		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
+	}
+
+	rawValues, hasValues := m["values"]
+	if !hasValues {
+		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
+	}
+
+	var values []string
+	switch v := rawValues.(type) {
+	case []any:
+		for _, item := range v {
+			values = append(values, fmt.Sprint(item))
+		}
+	case []string:
+		values = v
+	}
+	if len(values) == 0 {
 		return ""
 	}
-	jsonBytes, err := json.Marshal(data)
-	if err != nil {
-		return ""
+	if len(values) == 1 {
+		return domexec.ResolveTemplates(values[0], nil)
 	}
-	return string(jsonBytes)
+
+	strategy, _ := m["strategy"].(string)
+	selected := values[0]
+	switch strategy {
+	case "random":
+		selected = values[rand.Intn(len(values))]
+	case "round-robin":
+		if rotateIdx >= 0 {
+			selected = values[int(rotateIdx)%len(values)]
+			break
+		}
+		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
+		counter := actual.(*atomic.Int64)
+		idx := int(counter.Add(1)-1) % len(values)
+		selected = values[idx]
+	}
+
+	return domexec.ResolveTemplates(selected, nil)
 }
 
-func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition) (string, error) {
-	resolvedURL, err := buildRouteURL(baseURL, route)
+
+func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition, rotateIdx int64) (string, error) {
+	resolvedURL, err := buildRouteURL(baseURL, route, rotateIdx)
 	if err != nil {
 		return "", err
 	}
-	parsedURL, err := url.Parse(resolvedURL)
-	if err != nil {
-		return "", err
-	}
+	parsedURL, _ := url.Parse(resolvedURL)
 	switch parsedURL.Scheme {
 	case "http":
 		parsedURL.Scheme = "ws"
@@ -979,7 +1315,7 @@ func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition) (stri
 	return parsedURL.String(), nil
 }
 
-func buildRouteURL(targetURL string, route domexec.RouteDefinition) (string, error) {
+func buildRouteURL(targetURL string, route domexec.RouteDefinition, rotateIdx int64) (string, error) {
 	parsedURL, err := url.Parse(strings.TrimSpace(targetURL))
 	if err != nil {
 		return "", err
@@ -992,7 +1328,7 @@ func buildRouteURL(targetURL string, route domexec.RouteDefinition) (string, err
 			placeholder = "{" + placeholder + "}"
 		}
 		stableKey := route.Method + " " + route.Path + "|path|" + key
-		resolvedPath = strings.ReplaceAll(resolvedPath, placeholder, resolveParamValue(val, stableKey))
+		resolvedPath = strings.ReplaceAll(resolvedPath, placeholder, resolveParamValue(val, stableKey, rotateIdx))
 	}
 
 	parsedURL.Path = strings.TrimRight(parsedURL.Path, "/") + resolvedPath
@@ -1003,7 +1339,7 @@ func buildRouteURL(targetURL string, route domexec.RouteDefinition) (string, err
 	queryValues := parsedURL.Query()
 	for key, value := range route.QueryParams {
 		stableKey := route.Method + " " + route.Path + "|query|" + key
-		queryValues.Set(key, resolveParamValue(value, stableKey))
+		queryValues.Set(key, resolveParamValue(value, stableKey, rotateIdx))
 	}
 	parsedURL.RawQuery = queryValues.Encode()
 	return parsedURL.String(), nil
@@ -1039,30 +1375,6 @@ func jsonEncodeValue(raw string) string {
 	return string(b)
 }
 
-func applyBodyParams(route domexec.RouteDefinition, iterationCount int) domexec.RouteDefinition {
-	if len(route.BodyParams) == 0 || route.BodyTemplate == "" {
-		return route
-	}
-
-	pairs := make([]string, 0, len(route.BodyParams)*2)
-	for _, param := range route.BodyParams {
-		if len(param.Values) == 0 {
-			continue
-		}
-		value := param.Values[iterationCount%len(param.Values)]
-		pairs = append(pairs, "$"+param.Name, jsonEncodeValue(value))
-	}
-
-	body := strings.NewReplacer(pairs...).Replace(route.BodyTemplate)
-	dec := json.NewDecoder(strings.NewReader(body))
-	dec.UseNumber()
-	var parsed map[string]any
-	if err := dec.Decode(&parsed); err == nil {
-		route.BodyPayload = parsed
-	}
-	return route
-}
-
 func buildRequestBody(route domexec.RouteDefinition) ([]byte, error) {
 	if len(route.BodyPayload) == 0 {
 		return nil, nil
@@ -1091,10 +1403,11 @@ func autoDetectType(s string) any {
 
 var roundRobinCounters sync.Map
 
-func resolveParamValue(val any, stableKey string) string {
+func resolveParamValue(val any, stableKey string, rotateIdx int64) string {
 	m, ok := val.(map[string]any)
 	if !ok {
-		return fmt.Sprint(autoDetectType(fmt.Sprint(val)))
+		raw := fmt.Sprint(autoDetectType(fmt.Sprint(val)))
+		return domexec.ResolveTemplates(raw, nil)
 	}
 
 	rawValues, hasValues := m["values"]
@@ -1115,20 +1428,25 @@ func resolveParamValue(val any, stableKey string) string {
 		return ""
 	}
 	if len(values) == 1 {
-		return values[0]
+		return domexec.ResolveTemplates(values[0], nil)
 	}
 
 	strategy, _ := m["strategy"].(string)
+	selected := values[0]
 	switch strategy {
 	case "random":
-		return values[rand.Intn(len(values))]
+		selected = values[rand.Intn(len(values))]
 	case "round-robin":
+		if rotateIdx >= 0 {
+			// Use externally-provided index so all params in one URL-build share the same slot.
+			selected = values[int(rotateIdx)%len(values)]
+			break
+		}
 		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
 		counter := actual.(*atomic.Int64)
 		idx := int(counter.Add(1)-1) % len(values)
-		return values[idx]
-	default:
-		return values[0]
+		selected = values[idx]
 	}
-}
 
+	return domexec.ResolveTemplates(selected, nil)
+}

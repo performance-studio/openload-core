@@ -23,7 +23,9 @@ func (r *ScheduledRunRepository) Create(ctx context.Context, sr *domscheduled.Sc
 	if sr.ScheduledRunID == "" {
 		sr.ScheduledRunID = domscheduled.GenerateScheduledRunID()
 	}
-	return r.db.WithContext(ctx).Create(sr).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Create(sr).Error
+	})
 }
 
 // GetByID retrieves a scheduled run by ID.
@@ -47,7 +49,6 @@ func (r *ScheduledRunRepository) GetByScheduledRunID(ctx context.Context, schedu
 		}
 		return nil, err
 	}
-	// Populate ProjectIID and ServiceIID from related entities
 	r.populateIIDs(ctx, &sr)
 	return &sr, nil
 }
@@ -79,7 +80,6 @@ func (r *ScheduledRunRepository) List(ctx context.Context, filter *domscheduled.
 		return nil, err
 	}
 
-	// Populate ProjectIID and ServiceIID for each record
 	for i := range srs {
 		r.populateIIDs(ctx, &srs[i])
 	}
@@ -98,35 +98,37 @@ func (r *ScheduledRunRepository) ListActive(ctx context.Context) ([]domscheduled
 
 // Update updates an existing scheduled run.
 func (r *ScheduledRunRepository) Update(ctx context.Context, sr *domscheduled.ScheduledRun) error {
-	return r.db.WithContext(ctx).Model(sr).Updates(sr).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Model(sr).Updates(sr).Error
+	})
 }
 
-// Delete deletes (soft delete) a scheduled run by ID.
+// Delete soft-deletes a scheduled run by ID.
 func (r *ScheduledRunRepository) Delete(ctx context.Context, id uint) error {
-	// GORM soft delete: Delete() automatically sets DeletedAt timestamp
-	// Subsequent queries will automatically exclude soft-deleted records
-	return r.db.WithContext(ctx).Delete(&domscheduled.ScheduledRun{}, id).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Delete(&domscheduled.ScheduledRun{}, id).Error
+	})
+}
+
+// Toggle sets the is_active flag on a scheduled run.
+func (r *ScheduledRunRepository) Toggle(ctx context.Context, id uint, active bool) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Model(&domscheduled.ScheduledRun{}).Where("id = ?", id).Update("is_active", active).Error
+	})
 }
 
 // populateIIDs populates ProjectIID and ServiceIID from related entities.
 func (r *ScheduledRunRepository) populateIIDs(ctx context.Context, sr *domscheduled.ScheduledRun) {
 	if sr.ProjectID != nil {
-		// Use raw SQL to fetch just the IID
 		var iid string
 		if err := r.db.WithContext(ctx).Raw("SELECT iid FROM projects WHERE id = ?", *sr.ProjectID).Scan(&iid).Error; err == nil && iid != "" {
 			sr.ProjectIID = iid
 		}
 	}
 	if sr.ServiceID != nil {
-		// Use raw SQL to fetch just the IID
 		var iid string
 		if err := r.db.WithContext(ctx).Raw("SELECT iid FROM services WHERE id = ?", *sr.ServiceID).Scan(&iid).Error; err == nil && iid != "" {
 			sr.ServiceIID = iid
 		}
 	}
-}
-
-// Toggle toggles the active status of a scheduled run.
-func (r *ScheduledRunRepository) Toggle(ctx context.Context, id uint, active bool) error {
-	return r.db.WithContext(ctx).Model(&domscheduled.ScheduledRun{}).Where("id = ?", id).Update("is_active", active).Error
 }

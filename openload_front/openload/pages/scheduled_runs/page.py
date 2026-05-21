@@ -7,7 +7,7 @@ from ...states import ScheduledRunsState
 from .common import scheduled_run_card
 
 
-@rx.page(route="/scheduled-runs", title="Scheduled Runs")
+@rx.page(route="/scheduled-runs", title="Scheduled Runs", on_load=ScheduledRunsState.on_mount_list)
 def scheduled_runs() -> rx.Component:
     """Scheduled runs list page."""
     return base_page(
@@ -58,26 +58,24 @@ def scheduled_runs() -> rx.Component:
                             width="100%",
                         ),
                         rx.divider(),
-                        # Service filter (conditional)
-                        rx.cond(
-                            ScheduledRunsState.filter_project_iid != "all",
-                            rx.vstack(
-                                rx.text("Service", size="3", weight="bold"),
-                                rx.select(
-                                    ScheduledRunsState.services_list,
-                                    value=ScheduledRunsState.filter_service_iid,
-                                    placeholder="Select a service...",
-                                    on_change=ScheduledRunsState.on_filter_service,
+                        # Service filter (always visible, disabled when no project selected)
+                        rx.vstack(
+                            rx.text("Service", size="3", weight="bold"),
+                            rx.select(
+                                ScheduledRunsState.services_list,
+                                value=ScheduledRunsState.filter_service_iid,
+                                placeholder=rx.cond(
+                                    ScheduledRunsState.filter_project_iid == "all",
+                                    "Select a project first",
+                                    "Select a service...",
                                 ),
-                                spacing="2",
-                                width="100%",
+                                on_change=ScheduledRunsState.on_filter_service,
+                                disabled=ScheduledRunsState.filter_project_iid == "all",
                             ),
-                            rx.box(),
+                            spacing="2",
+                            width="100%",
                         ),
-                        rx.cond(
-                            ScheduledRunsState.filter_project_iid != "all",
-                            rx.divider(),
-                        ),
+                        rx.divider(),
                         # Status filter
                         rx.vstack(
                             rx.text("Status", size="3", weight="bold"),
@@ -115,10 +113,18 @@ def scheduled_runs() -> rx.Component:
                                 width="100%",
                             ),
                             rx.center(
-                                rx.text(
-                                    "No scheduled runs yet.",
-                                    size="3",
-                                    color=rx.color("gray", 10),
+                                rx.vstack(
+                                    rx.text(
+                                        "No scheduled runs yet.",
+                                        size="3",
+                                        color=rx.color("gray", 10),
+                                    ),
+                                    rx.link(
+                                        rx.button("Create Scheduled Run", variant="soft"),
+                                        href="/create-test",
+                                    ),
+                                    spacing="3",
+                                    align="center",
                                 )
                             ),
                         ),
@@ -137,6 +143,5 @@ def scheduled_runs() -> rx.Component:
             height="100vh",
             spacing="0",
             overflow="hidden",
-            on_mount=ScheduledRunsState.on_mount_list,
         )
     )

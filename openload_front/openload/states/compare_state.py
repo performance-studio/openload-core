@@ -120,9 +120,7 @@ class CompareState(rx.State):
 
         baseline_stats = self.runs_stats.get(self.baseline_id, [])
         baseline_elapsed = CompareState._elapsed_sec(baseline)
-        baseline_req_per_sec = (
-            baseline.get("total_requests", 0) / baseline_elapsed if baseline_elapsed > 0 else 0
-        )
+        baseline_req_per_sec = baseline.get("total_requests", 0) / baseline_elapsed if baseline_elapsed > 0 else 0
         baseline_p95 = max((s.get("p95", 0) for s in baseline_stats), default=0)
         baseline_p99 = max((s.get("p99", 0) for s in baseline_stats), default=0)
 
@@ -158,7 +156,7 @@ class CompareState(rx.State):
                 "is_baseline": is_baseline,
                 "name": run.get("name", ""),
                 "created_at": run.get("created_at", ""),
-                "status": run.get("status", ""),
+                "status": (run.get("status", "") or "").lower(),
                 "total_requests": run.get("total_requests", 0),
                 "failures": run.get("failures", 0),
                 "error_pct": round(error_pct, 2),
@@ -222,7 +220,7 @@ class CompareState(rx.State):
                     date_label = dt.strftime("%d-%m-%y")
                     date_parsed[date_label] = dt
                 except Exception:
-                    pass
+                    logger.debug("Failed to parse date label: %s", created_at)
 
             stats = self.runs_stats.get(run_id, [])
 
@@ -338,6 +336,10 @@ class CompareState(rx.State):
         Supports compact range syntax: ?runs=run_A-run_B,run_C,run_D-run_E
         Ranges are expanded via the backend before fetching data.
         """
+        self.runs_data = {}
+        self.runs_stats = {}
+        self.available_routes = []
+        self.graph_route = "all"
         try:
             url = str(self.router.url)
             runs_param = parse_query_param(url, "runs")

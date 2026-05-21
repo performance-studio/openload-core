@@ -514,6 +514,7 @@ class PrepareDataWizardState(rx.State):
 
             if self.wizard_edit_mode:
                 # Edit mode: save config only, let the user decide when to re-run
+                self._wizard_clear_state()
                 yield rx.redirect(f"/prepare-data/detail?dataset_id={dataset_id}")
                 return
 
@@ -522,6 +523,9 @@ class PrepareDataWizardState(rx.State):
                 self.wizard_error = exec_result.error or "Failed to execute dataset"
                 return
 
+            # Clear state before redirect so wizard_reset won't treat this as an
+            # orphaned draft the next time the user opens the create wizard.
+            self._wizard_clear_state()
             yield rx.redirect(f"/prepare-data/detail?dataset_id={dataset_id}")
         except Exception as e:
             logger.error(f"Error saving and executing: {e}")

@@ -74,8 +74,8 @@ def prepare_data_detail_page() -> rx.Component:
                                         spacing="1",
                                     ),
                                     rx.vstack(
-                                        rx.text("Iteration", size="2", weight="bold", color=rx.color("gray", 10)),
-                                        rx.text(PrepareDataState.current_dataset.version.to_string(), size="2"),
+                                        rx.text("Version", size="2", weight="bold", color=rx.color("gray", 10)),
+                                        rx.text("v" + PrepareDataState.current_dataset.version.to_string(), size="2"),
                                         spacing="1",
                                     ),
                                     rx.vstack(
@@ -182,16 +182,46 @@ def prepare_data_detail_page() -> rx.Component:
                                         width="100%",
                                         is_disabled=PrepareDataState.is_executing,
                                     ),
-                                    rx.button(
-                                        "Delete",
-                                        on_click=PrepareDataState.delete_dataset(  # type: ignore[reportCallIssue]
-                                            PrepareDataState.current_dataset.dataset_id
+                                    rx.alert_dialog.root(
+                                        rx.alert_dialog.trigger(
+                                            rx.button(
+                                                "Delete",
+                                                on_click=PrepareDataState.open_delete_confirm,
+                                                size="2",
+                                                variant="soft",
+                                                color_scheme="red",
+                                                width="100%",
+                                                is_disabled=PrepareDataState.is_executing,
+                                            ),
                                         ),
-                                        size="2",
-                                        variant="soft",
-                                        color_scheme="red",
-                                        width="100%",
-                                        is_disabled=PrepareDataState.is_executing,
+                                        rx.alert_dialog.content(
+                                            rx.alert_dialog.title("Delete Dataset"),
+                                            rx.alert_dialog.description(
+                                                "This will permanently delete the dataset and all collected rows. This action cannot be undone.",
+                                            ),
+                                            rx.hstack(
+                                                rx.alert_dialog.cancel(
+                                                    rx.button(
+                                                        "Cancel",
+                                                        variant="soft",
+                                                        color_scheme="gray",
+                                                        on_click=PrepareDataState.close_delete_confirm,
+                                                    ),
+                                                ),
+                                                rx.alert_dialog.action(
+                                                    rx.button(
+                                                        "Delete",
+                                                        color_scheme="red",
+                                                        on_click=PrepareDataState.delete_dataset(  # type: ignore[reportCallIssue]
+                                                            PrepareDataState.current_dataset.dataset_id
+                                                        ),
+                                                    ),
+                                                ),
+                                                spacing="3",
+                                                justify="end",
+                                            ),
+                                        ),
+                                        open=PrepareDataState.show_delete_confirm,
                                     ),
                                     spacing="2",
                                     width="100%",
@@ -241,14 +271,28 @@ def prepare_data_detail_page() -> rx.Component:
                                             rx.table.row(
                                                 rx.table.column_header_cell("Method"),
                                                 rx.table.column_header_cell("Path"),
+                                                rx.table.column_header_cell("Extra Config"),
                                             ),
                                         ),
                                         rx.table.body(
                                             rx.foreach(
                                                 PrepareDataState.current_dataset.routes,
                                                 lambda route: rx.table.row(
-                                                    rx.table.cell(route["method"]),
-                                                    rx.table.cell(route["path"]),
+                                                    rx.table.cell(
+                                                        rx.badge(route["method"], variant="soft"),
+                                                    ),
+                                                    rx.table.cell(
+                                                        rx.text(route["path"], font_family="monospace", size="2"),
+                                                    ),
+                                                    rx.table.cell(
+                                                        rx.cond(
+                                                            (route.get("headers", "") != "")
+                                                            | (route.get("body", "") != "")
+                                                            | (route.get("timeout_ms", 0) != 0),
+                                                            rx.badge("Yes", color_scheme="blue", variant="soft"),
+                                                            rx.text("—", size="2", color=rx.color("gray", 10)),
+                                                        ),
+                                                    ),
                                                 ),
                                             ),
                                         ),

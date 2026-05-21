@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 )
 
@@ -25,7 +26,7 @@ func New(baseURL string) *SequenceRunner {
 // Execute runs the sequence and returns aggregated metrics.
 func (sr *SequenceRunner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
 	result := domexec.Result{
-		Status:      "completed",
+		Status:      domanalytics.RunStatusCompleted,
 		Routes:      []domexec.RouteResult{},
 		History:     []domexec.HistoryPoint{},
 		ErrorEvents: []domexec.ErrorEvent{},

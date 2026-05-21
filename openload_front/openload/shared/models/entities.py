@@ -23,6 +23,12 @@ class RunEntity(BaseModel):
     started_at: str = ""
     ended_at: str = ""
     kind: str = "http"
+    has_report: bool = False
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalise_status(cls, v: object) -> str:
+        return (str(v) if v is not None else "").lower()
 
 
 class RequestStatEntity(BaseModel):
@@ -30,8 +36,11 @@ class RequestStatEntity(BaseModel):
 
     type: str
     name: str
+    scenario_role: str = ""
     requests: int = 0
     failures: int = 0
+    handshake_count: int = 0
+    message_count: int = 0
     median: float = 0.0
     avg: float = 0.0
     min: float = 0.0
@@ -48,6 +57,32 @@ class RequestStatEntity(BaseModel):
     fail_p75: float = 0.0
     fail_p95: float = 0.0
     fail_p99: float = 0.0
+    handshake_avg: float = 0.0
+    handshake_p50: float = 0.0
+    handshake_p75: float = 0.0
+    handshake_p95: float = 0.0
+    handshake_p99: float = 0.0
+    handshake_pass_p50: float = 0.0
+    handshake_pass_p75: float = 0.0
+    handshake_pass_p95: float = 0.0
+    handshake_pass_p99: float = 0.0
+    handshake_fail_p50: float = 0.0
+    handshake_fail_p75: float = 0.0
+    handshake_fail_p95: float = 0.0
+    handshake_fail_p99: float = 0.0
+    message_avg: float = 0.0
+    message_p50: float = 0.0
+    message_p75: float = 0.0
+    message_p95: float = 0.0
+    message_p99: float = 0.0
+    message_pass_p50: float = 0.0
+    message_pass_p75: float = 0.0
+    message_pass_p95: float = 0.0
+    message_pass_p99: float = 0.0
+    message_fail_p50: float = 0.0
+    message_fail_p75: float = 0.0
+    message_fail_p95: float = 0.0
+    message_fail_p99: float = 0.0
 
 
 class HistoryDataEntity(BaseModel):
@@ -70,6 +105,30 @@ class HistoryDataEntity(BaseModel):
     fail_p75: float = 0.0
     fail_p95: float = 0.0
     fail_p99: float = 0.0
+    handshake_p50: float = 0.0
+    handshake_p75: float = 0.0
+    handshake_p95: float = 0.0
+    handshake_p99: float = 0.0
+    handshake_pass_p50: float = 0.0
+    handshake_pass_p75: float = 0.0
+    handshake_pass_p95: float = 0.0
+    handshake_pass_p99: float = 0.0
+    handshake_fail_p50: float = 0.0
+    handshake_fail_p75: float = 0.0
+    handshake_fail_p95: float = 0.0
+    handshake_fail_p99: float = 0.0
+    message_p50: float = 0.0
+    message_p75: float = 0.0
+    message_p95: float = 0.0
+    message_p99: float = 0.0
+    message_pass_p50: float = 0.0
+    message_pass_p75: float = 0.0
+    message_pass_p95: float = 0.0
+    message_pass_p99: float = 0.0
+    message_fail_p50: float = 0.0
+    message_fail_p75: float = 0.0
+    message_fail_p95: float = 0.0
+    message_fail_p99: float = 0.0
 
 
 class ErrorEventEntity(BaseModel):
@@ -83,6 +142,8 @@ class ErrorEventEntity(BaseModel):
     request_headers: str = ""
     query_params: str = ""
     request_body: str = ""
+    response_body: str = ""
+    response_headers: str = ""
 
     @field_validator("timestamp", "response_time_ms", mode="before")
     @classmethod
@@ -119,6 +180,11 @@ class RunProgressEntity(BaseModel):
     history: list[HistoryDataEntity] | None = None
     model_config = ConfigDict(extra="ignore")
 
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalise_status(cls, v: object) -> str:
+        return (str(v) if v is not None else "").lower()
+
 
 class ScheduledRunEntity(BaseModel):
     """A single scheduled run record."""
@@ -132,6 +198,7 @@ class ScheduledRunEntity(BaseModel):
     load_value: int = 0
     load_shape: dict = {}
     routes: list[dict] = []
+    scenarios: list[dict] = []
     project_iid: str = ""
     service_iid: str = ""
     is_active: bool = True

@@ -170,7 +170,9 @@ def response_time_chart() -> rx.Component:
         rx.recharts.y_axis(),
         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
         rx.recharts.legend(cursor="pointer"),
-        rx.recharts.graphing_tooltip(),
+        rx.recharts.graphing_tooltip(
+            formatter=rx.Var.create("(v) => v != null ? v.toFixed(2) + ' ms' : '—'"),
+        ),
         rx.cond(
             RunAnalyticsState.is_run_live,
             rx.recharts.reference_line(stroke="none"),

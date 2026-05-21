@@ -33,10 +33,12 @@ class PrepareDataState(PrepareDataWizardState):
     rows_total: int = 0
     is_executing: bool = False
     is_loading_rows: bool = False
+    show_delete_confirm: bool = False
 
     # ------------------------------------------------------------------ list page
 
     def on_mount_list(self) -> None:
+        self.error_message = ""
         self.load_datasets()
 
     def set_search_query(self, value: str) -> None:
@@ -71,9 +73,12 @@ class PrepareDataState(PrepareDataWizardState):
             self.is_loading = False
 
     def delete_dataset(self, dataset_id: str):
+        self.show_delete_confirm = False
         try:
             result = PrepareDataAPIClient.delete_dataset(dataset_id)
             if result.ok:
+                self.datasets = [d for d in self.datasets if d.dataset_id != dataset_id]
+                self.current_dataset = DatasetModel()
                 yield rx.redirect("/prepare-data")
                 yield rx.toast.success("Dataset deleted.")
             else:
@@ -82,10 +87,17 @@ class PrepareDataState(PrepareDataWizardState):
             logger.error(f"Error deleting dataset: {e}")
             self.error_message = "Failed to delete dataset."
 
+    def open_delete_confirm(self) -> None:
+        self.show_delete_confirm = True
+
+    def close_delete_confirm(self) -> None:
+        self.show_delete_confirm = False
+
     def clone_dataset(self, dataset_id: str):
         try:
             result = PrepareDataAPIClient.clone_dataset(dataset_id)
             if result.ok:
+                self.error_message = ""
                 self.load_datasets()
                 yield rx.toast.success("Dataset cloned successfully.")
             else:
@@ -97,6 +109,11 @@ class PrepareDataState(PrepareDataWizardState):
     # ------------------------------------------------------------------ detail page
 
     def on_mount_detail(self):
+        self.error_message = ""
+        self.current_dataset = DatasetModel()
+        self.current_rows = []
+        self.rows_page = 1
+        self.rows_total = 0
         dataset_id = self._get_dataset_id_from_params()
         if not dataset_id:
             yield rx.redirect("/prepare-data")
@@ -117,6 +134,7 @@ class PrepareDataState(PrepareDataWizardState):
             return ""
 
     def load_dataset_detail(self, dataset_id: str) -> None:
+        self.is_loading = True
         try:
             data = PrepareDataAPIClient.get_dataset(dataset_id)
             if data:
@@ -128,6 +146,8 @@ class PrepareDataState(PrepareDataWizardState):
             logger.error(f"Error loading dataset: {e}")
             self.current_dataset = DatasetModel()
             self.error_message = "Failed to load dataset."
+        finally:
+            self.is_loading = False
 
     def execute_dataset(self) -> None:
         if not self.current_dataset.dataset_id:

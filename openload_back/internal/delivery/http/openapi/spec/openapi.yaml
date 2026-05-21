@@ -1,0 +1,1107 @@
+openapi: 3.0.3
+info:
+  title: OpenLoad Backend API
+  description: HTTP API for load test runs, projects, sequences, scheduled runs, and datasets.
+  version: 1.0.0
+servers:
+  - url: /
+    description: Current server
+  - url: http://localhost:8182
+    description: Local development
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Health check
+      operationId: healthCheck
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+
+  /api/v1/analytics:
+    get:
+      tags: [Analytics]
+      summary: Analytics endpoint probe
+      operationId: getAnalyticsProbe
+      responses:
+        '200':
+          description: Analytics probe message
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /api/v1/runs:
+    get:
+      tags: [Runs]
+      summary: List runs
+      operationId: listRuns
+      parameters:
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            default: 20
+        - in: query
+          name: search
+          schema:
+            type: string
+        - in: query
+          name: status
+          schema:
+            type: string
+        - in: query
+          name: project_iid
+          schema:
+            type: string
+        - in: query
+          name: service_iid
+          schema:
+            type: string
+        - in: query
+          name: run_type
+          schema:
+            type: string
+        - in: query
+          name: kind
+          schema:
+            type: string
+        - in: query
+          name: sort_by
+          schema:
+            type: string
+            default: created_at
+        - in: query
+          name: sort_order
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Paginated run list
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    post:
+      tags: [Runs]
+      summary: Create and start a run
+      operationId: createRun
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '201':
+          description: Run created
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/batch:
+    post:
+      tags: [Runs]
+      summary: Fetch multiple runs by IDs
+      operationId: batchGetRuns
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchGetRunsRequest'
+      responses:
+        '200':
+          description: Runs mapped by run id
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/expand-ranges:
+    post:
+      tags: [Runs]
+      summary: Expand compact run ID ranges
+      operationId: expandRunRanges
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpandRunRangesRequest'
+      responses:
+        '200':
+          description: Expanded run IDs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run_ids:
+                    type: array
+                    items:
+                      type: string
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/{run_id}:
+    get:
+      tags: [Runs]
+      summary: Get run by ID
+      operationId: getRun
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+      responses:
+        '200':
+          description: Run details
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    delete:
+      tags: [Runs]
+      summary: Delete run by ID
+      operationId: deleteRun
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+      responses:
+        '200':
+          description: Run deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/{run_id}/progress:
+    get:
+      tags: [Runs]
+      summary: Get live run progress
+      operationId: getRunProgress
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+      responses:
+        '200':
+          description: Progress snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/{run_id}/cancel:
+    post:
+      tags: [Runs]
+      summary: Cancel running run
+      operationId: cancelRun
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+      responses:
+        '200':
+          description: Cancellation requested
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/{run_id}/history:
+    get:
+      tags: [Runs]
+      summary: Get run history
+      operationId: getRunHistory
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+      responses:
+        '200':
+          description: Run history data
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/{run_id}/request-stats:
+    get:
+      tags: [Runs]
+      summary: Get run request statistics
+      operationId: getRunRequestStats
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+        - in: query
+          name: scenario_role
+          schema:
+            type: string
+          description: Optional scenario role filter (pre/post/main)
+      responses:
+        '200':
+          description: Request stats
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/{run_id}/error-events:
+    get:
+      tags: [Runs]
+      summary: Get run error events
+      operationId: getRunErrorEvents
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        '200':
+          description: Paginated error events
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/projects:
+    get:
+      tags: [Projects]
+      summary: List projects
+      operationId: listProjects
+      parameters:
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            default: 20
+      responses:
+        '200':
+          description: Project list
+          content:
+            application/json:
+              schema: {}
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    post:
+      tags: [Projects]
+      summary: Create project
+      operationId: createProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '201':
+          description: Project created
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/projects/{project_iid}:
+    get:
+      tags: [Projects]
+      summary: Get project
+      operationId: getProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectIID'
+      responses:
+        '200':
+          description: Project details
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    put:
+      tags: [Projects]
+      summary: Update project
+      operationId: updateProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectIID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '200':
+          description: Project updated
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    delete:
+      tags: [Projects]
+      summary: Delete project
+      operationId: deleteProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectIID'
+      responses:
+        '204':
+          description: Project deleted
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/projects/{project_iid}/services:
+    get:
+      tags: [Projects]
+      summary: List services for project
+      operationId: listProjectServices
+      parameters:
+        - $ref: '#/components/parameters/ProjectIID'
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            default: 20
+      responses:
+        '200':
+          description: Service list
+          content:
+            application/json:
+              schema: {}
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    post:
+      tags: [Projects]
+      summary: Create service for project
+      operationId: createProjectService
+      parameters:
+        - $ref: '#/components/parameters/ProjectIID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '201':
+          description: Service created
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/projects/{project_iid}/services/{service_iid}:
+    get:
+      tags: [Projects]
+      summary: Get project service
+      operationId: getProjectService
+      parameters:
+        - $ref: '#/components/parameters/ProjectIID'
+        - $ref: '#/components/parameters/ServiceIID'
+      responses:
+        '200':
+          description: Service details
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    put:
+      tags: [Projects]
+      summary: Update project service
+      operationId: updateProjectService
+      parameters:
+        - $ref: '#/components/parameters/ProjectIID'
+        - $ref: '#/components/parameters/ServiceIID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '200':
+          description: Service updated
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    delete:
+      tags: [Projects]
+      summary: Delete project service
+      operationId: deleteProjectService
+      parameters:
+        - $ref: '#/components/parameters/ProjectIID'
+        - $ref: '#/components/parameters/ServiceIID'
+      responses:
+        '204':
+          description: Service deleted
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/scheduled-runs:
+    get:
+      tags: [Scheduled Runs]
+      summary: List scheduled runs
+      operationId: listScheduledRuns
+      parameters:
+        - in: query
+          name: project_iid
+          schema:
+            type: string
+        - in: query
+          name: service_iid
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - in: query
+          name: is_active
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Scheduled run list
+          content:
+            application/json:
+              schema: {}
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    post:
+      tags: [Scheduled Runs]
+      summary: Create scheduled run
+      operationId: createScheduledRun
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '201':
+          description: Scheduled run created
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/scheduled-runs/{scheduled_run_id}:
+    get:
+      tags: [Scheduled Runs]
+      summary: Get scheduled run
+      operationId: getScheduledRun
+      parameters:
+        - $ref: '#/components/parameters/ScheduledRunID'
+      responses:
+        '200':
+          description: Scheduled run details
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    put:
+      tags: [Scheduled Runs]
+      summary: Update scheduled run
+      operationId: updateScheduledRun
+      parameters:
+        - $ref: '#/components/parameters/ScheduledRunID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '200':
+          description: Scheduled run updated
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    delete:
+      tags: [Scheduled Runs]
+      summary: Delete scheduled run
+      operationId: deleteScheduledRun
+      parameters:
+        - $ref: '#/components/parameters/ScheduledRunID'
+      responses:
+        '200':
+          description: Scheduled run deleted
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/scheduled-runs/{scheduled_run_id}/toggle:
+    put:
+      tags: [Scheduled Runs]
+      summary: Toggle scheduled run active state
+      operationId: toggleScheduledRun
+      parameters:
+        - $ref: '#/components/parameters/ScheduledRunID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToggleScheduledRunRequest'
+      responses:
+        '200':
+          description: Toggle applied
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/scheduled-runs/{scheduled_run_id}/executions:
+    get:
+      tags: [Scheduled Runs]
+      summary: List runs executed by scheduled run
+      operationId: getScheduledRunExecutions
+      parameters:
+        - $ref: '#/components/parameters/ScheduledRunID'
+      responses:
+        '200':
+          description: Executed runs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/sequences:
+    get:
+      tags: [Sequences]
+      summary: List sequences
+      operationId: listSequences
+      parameters:
+        - in: query
+          name: project_iid
+          schema:
+            type: string
+        - in: query
+          name: service_iid
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Sequence list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    post:
+      tags: [Sequences]
+      summary: Create sequence
+      operationId: createSequence
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '201':
+          description: Sequence created
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/sequences/{sequence_id}:
+    get:
+      tags: [Sequences]
+      summary: Get sequence
+      operationId: getSequence
+      parameters:
+        - $ref: '#/components/parameters/SequenceID'
+      responses:
+        '200':
+          description: Sequence details
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    put:
+      tags: [Sequences]
+      summary: Update sequence
+      operationId: updateSequence
+      parameters:
+        - $ref: '#/components/parameters/SequenceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '200':
+          description: Sequence updated
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    delete:
+      tags: [Sequences]
+      summary: Delete sequence
+      operationId: deleteSequence
+      parameters:
+        - $ref: '#/components/parameters/SequenceID'
+      responses:
+        '204':
+          description: Sequence deleted
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/sequences/{sequence_id}/run:
+    post:
+      tags: [Sequences]
+      summary: Run sequence
+      operationId: runSequence
+      parameters:
+        - $ref: '#/components/parameters/SequenceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SequenceRunRequest'
+      responses:
+        '201':
+          description: Run started
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/datasets:
+    get:
+      tags: [Datasets]
+      summary: List datasets
+      operationId: listDatasets
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [draft, running, completed, failed]
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Dataset list
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    post:
+      tags: [Datasets]
+      summary: Create dataset
+      operationId: createDataset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '201':
+          description: Dataset created
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/datasets/{dataset_id}:
+    get:
+      tags: [Datasets]
+      summary: Get dataset
+      operationId: getDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetID'
+      responses:
+        '200':
+          description: Dataset details
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    put:
+      tags: [Datasets]
+      summary: Update dataset
+      operationId: updateDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '200':
+          description: Dataset updated
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+    delete:
+      tags: [Datasets]
+      summary: Delete dataset
+      operationId: deleteDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetID'
+      responses:
+        '204':
+          description: Dataset deleted
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/datasets/{dataset_id}/execute:
+    post:
+      tags: [Datasets]
+      summary: Execute dataset
+      operationId: executeDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetID'
+      responses:
+        '200':
+          description: Execution started or completed
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/datasets/{dataset_id}/preview:
+    post:
+      tags: [Datasets]
+      summary: Preview dataset rows
+      operationId: previewDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetID'
+      responses:
+        '200':
+          description: Preview data
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/datasets/{dataset_id}/regenerate:
+    post:
+      tags: [Datasets]
+      summary: Regenerate dataset
+      operationId: regenerateDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetID'
+      responses:
+        '200':
+          description: Regenerated dataset
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/datasets/{dataset_id}/rows:
+    get:
+      tags: [Datasets]
+      summary: Get dataset rows
+      operationId: getDatasetRows
+      parameters:
+        - $ref: '#/components/parameters/DatasetID'
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: page_size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+      responses:
+        '200':
+          description: Paginated rows
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/datasets/{dataset_id}/clone:
+    post:
+      tags: [Datasets]
+      summary: Clone dataset
+      operationId: cloneDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetID'
+      responses:
+        '201':
+          description: Cloned dataset
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+components:
+  parameters:
+    RunID:
+      in: path
+      name: run_id
+      required: true
+      schema:
+        type: string
+    ProjectIID:
+      in: path
+      name: project_iid
+      required: true
+      schema:
+        type: string
+    ServiceIID:
+      in: path
+      name: service_iid
+      required: true
+      schema:
+        type: string
+    ScheduledRunID:
+      in: path
+      name: scheduled_run_id
+      required: true
+      schema:
+        type: string
+    SequenceID:
+      in: path
+      name: sequence_id
+      required: true
+      schema:
+        type: string
+    DatasetID:
+      in: path
+      name: dataset_id
+      required: true
+      schema:
+        type: string
+
+  responses:
+    DefaultError:
+      description: Error response
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        detail:
+          type: string
+        error:
+          type: string
+      additionalProperties: true
+
+    GenericObject:
+      type: object
+      additionalProperties: true
+
+    BatchGetRunsRequest:
+      type: object
+      required: [run_ids]
+      properties:
+        run_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+
+    ExpandRunRangesRequest:
+      type: object
+      required: [ranges]
+      properties:
+        ranges:
+          type: string
+          description: Compact run range expression
+
+    ToggleScheduledRunRequest:
+      type: object
+      required: [is_active]
+      properties:
+        is_active:
+          type: boolean
+
+    SequenceRunRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        load_profile:
+          type: string
+        load_mode:
+          type: string
+        load_value:
+          type: integer
+        ramp_up_seconds:
+          type: integer
+        duration_seconds:
+          type: integer
+        project_iid:
+          type: string
+        service_iid:
+          type: string

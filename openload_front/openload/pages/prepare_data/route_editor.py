@@ -160,6 +160,7 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any) -
                     value=body_payload["text_body"],
                     min_height="300px",
                     width="100%",
+                    resize="both",
                     on_change=lambda val: PrepareDataState.set_route_body_text(route_index, val),  # type: ignore[reportCallIssue]
                     placeholder='{"id": $id, "name": "test"}',
                 ),
@@ -318,6 +319,7 @@ def import_dialog(route_index: int) -> rx.Component:
                 rx.text_area(
                     value=PrepareDataState.import_text,
                     min_height="180px",
+                    resize="both",
                     placeholder=rx.cond(
                         PrepareDataState.import_collection == "body_params",
                         rx.cond(

@@ -46,6 +46,9 @@ type RouteDefinitionRequest struct {
 	MessageIntervalMS int                         `json:"message_interval_ms,omitempty"`
 	ReadTimeoutMS     int                         `json:"read_timeout_ms,omitempty"`
 	TimeoutMS         int                         `json:"timeout_ms,omitempty"`
+	RotateOnReconnect bool                        `json:"rotate_on_reconnect,omitempty"`
+	CloseCode         int                         `json:"close_code,omitempty"`
+	CloseReason       string                      `json:"close_reason,omitempty"`
 	SuccessCriteria   RouteSuccessCriteriaRequest `json:"success_criteria"`
 	Extractors        []ExtractorRequest          `json:"extractors,omitempty"`
 	Injections        []InjectionRequest          `json:"injections,omitempty"`

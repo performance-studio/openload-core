@@ -12,15 +12,6 @@ def scheduled_run_detail() -> rx.Component:
     """Scheduled run detail page."""
     return base_page(
         rx.vstack(
-            # Auto-redirect to list after deletion or if no run is loaded
-            rx.cond(
-                ScheduledRunsState.is_deleted,
-                rx.script("window.location.href = '/scheduled-runs'"),
-            ),
-            rx.cond(
-                (ScheduledRunsState.error_message != "") & (~ScheduledRunsState.is_loading),
-                rx.script("window.location.href = '/scheduled-runs'"),
-            ),
             # Show spinner while loading
             rx.cond(
                 ScheduledRunsState.is_loading,
@@ -118,17 +109,32 @@ def scheduled_run_detail() -> rx.Component:
                                 rx.grid(
                                     rx.vstack(
                                         rx.text("Project", size="2", weight="bold"),
-                                        rx.text(
-                                            ScheduledRunsState.current_scheduled_run.project_iid,
-                                            size="2",
+                                        rx.cond(
+                                            ScheduledRunsState.current_scheduled_run.project_iid != "",
+                                            rx.link(
+                                                ScheduledRunsState.current_scheduled_run.project_iid,
+                                                href="/project/" + ScheduledRunsState.current_scheduled_run.project_iid,
+                                                size="2",
+                                                color=rx.color("blue", 11),
+                                            ),
+                                            rx.text("—", size="2", color=rx.color("gray", 10)),
                                         ),
                                         spacing="1",
                                     ),
                                     rx.vstack(
                                         rx.text("Service", size="2", weight="bold"),
-                                        rx.text(
-                                            ScheduledRunsState.current_scheduled_run.service_iid,
-                                            size="2",
+                                        rx.cond(
+                                            ScheduledRunsState.current_scheduled_run.service_iid != "",
+                                            rx.link(
+                                                ScheduledRunsState.current_scheduled_run.service_iid,
+                                                href="/service/"
+                                                + ScheduledRunsState.current_scheduled_run.project_iid
+                                                + "/"
+                                                + ScheduledRunsState.current_scheduled_run.service_iid,
+                                                size="2",
+                                                color=rx.color("blue", 11),
+                                            ),
+                                            rx.text("—", size="2", color=rx.color("gray", 10)),
                                         ),
                                         spacing="1",
                                     ),
@@ -194,11 +200,43 @@ def scheduled_run_detail() -> rx.Component:
                                         ),
                                         on_click=ScheduledRunsState.toggle_current_scheduled_run,
                                     ),
-                                    rx.button(
-                                        "Delete",
-                                        color_scheme="red",
-                                        variant="soft",
-                                        on_click=ScheduledRunsState.delete_current_scheduled_run,
+                                    rx.alert_dialog.root(
+                                        rx.alert_dialog.trigger(
+                                            rx.button(
+                                                "Delete",
+                                                color_scheme="red",
+                                                variant="soft",
+                                                on_click=ScheduledRunsState.open_delete_confirm,
+                                            ),
+                                        ),
+                                        rx.alert_dialog.content(
+                                            rx.alert_dialog.title("Delete Scheduled Run"),
+                                            rx.alert_dialog.description(
+                                                "Delete ",
+                                                rx.text.strong(ScheduledRunsState.current_scheduled_run.name),
+                                                "? This will stop all future executions. This action cannot be undone.",
+                                            ),
+                                            rx.hstack(
+                                                rx.alert_dialog.cancel(
+                                                    rx.button(
+                                                        "Cancel",
+                                                        variant="soft",
+                                                        color_scheme="gray",
+                                                        on_click=ScheduledRunsState.close_delete_confirm,
+                                                    ),
+                                                ),
+                                                rx.alert_dialog.action(
+                                                    rx.button(
+                                                        "Delete",
+                                                        color_scheme="red",
+                                                        on_click=ScheduledRunsState.delete_current_scheduled_run,
+                                                    ),
+                                                ),
+                                                spacing="3",
+                                                justify="end",
+                                            ),
+                                        ),
+                                        open=ScheduledRunsState.show_delete_confirm,
                                     ),
                                     spacing="3",
                                 ),
@@ -214,27 +252,24 @@ def scheduled_run_detail() -> rx.Component:
                                     rx.heading("Execution History", size="5"),
                                     rx.spacer(),
                                     rx.hstack(
-                                        rx.vstack(
-                                            rx.text("Sort by:", size="2", weight="bold"),
-                                            rx.select(
-                                                ["created_at", "total_requests", "avg_time", "status"],
-                                                value=ScheduledRunsState.execution_sort_by,
-                                                on_change=ScheduledRunsState.set_execution_sort_by,
-                                                size="1",
-                                            ),
-                                            spacing="1",
+                                        rx.text("Sort:", size="2", weight="bold"),
+                                        rx.select(
+                                            [
+                                                "Date ↓",
+                                                "Date ↑",
+                                                "Requests ↓",
+                                                "Requests ↑",
+                                                "Avg Time ↓",
+                                                "Avg Time ↑",
+                                                "Status ↓",
+                                                "Status ↑",
+                                            ],
+                                            value=ScheduledRunsState.execution_sort_combined,
+                                            on_change=ScheduledRunsState.set_execution_sort_combined,
+                                            size="1",
                                         ),
-                                        rx.vstack(
-                                            rx.text("Order:", size="2", weight="bold"),
-                                            rx.select(
-                                                ["desc", "asc"],
-                                                value=ScheduledRunsState.execution_sort_order,
-                                                on_change=ScheduledRunsState.set_execution_sort_order,
-                                                size="1",
-                                            ),
-                                            spacing="1",
-                                        ),
-                                        spacing="3",
+                                        spacing="2",
+                                        align="center",
                                     ),
                                     width="100%",
                                     align="center",

@@ -1,6 +1,6 @@
 """Pydantic models for prepare-data feature."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 BODY_CONTENT_TYPE_OPTIONS = ["none", "json", "text", "form-data", "urlencoded", "raw"]
 
@@ -32,6 +32,8 @@ class ExtractorModel(BaseModel):
 
 
 class DatasetModel(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     dataset_id: str = ""
     name: str = ""
     description: str = ""

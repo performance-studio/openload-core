@@ -2,8 +2,6 @@
 
 from copy import deepcopy
 
-import reflex as rx
-
 from ..shared.models.load_test_config import (
     HTTPRouteConfig,
     ValidatorConfig,

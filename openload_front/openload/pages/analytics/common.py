@@ -34,7 +34,7 @@ def formatted_time_cell(label: str, time_var: rx.Var) -> rx.Component:
         value=rx.cond(
             (time_var == "") | (time_var is None),
             "—",
-            rx.text(rx.Var.create(f"({time_var}).toFixed(2)") + "ms"),
+            rx.text(f"{time_var:.2f}ms"),
         ),
     )
 
@@ -119,7 +119,7 @@ def run_card_stats_grid(
             value=rx.cond(
                 (median_time == "") | (median_time == 0),
                 "—ms",
-                rx.text(f"{median_time}ms", size="4", weight="bold"),
+                rx.text(f"{median_time:.2f}ms", size="4", weight="bold"),
             ),
         ),
         stat_cell(
@@ -127,7 +127,7 @@ def run_card_stats_grid(
             value=rx.cond(
                 (avg_time == "") | (avg_time == 0),
                 "—ms",
-                rx.text(f"{avg_time}ms", size="4", weight="bold"),
+                rx.text(f"{avg_time:.2f}ms", size="4", weight="bold"),
             ),
         ),
         stat_cell(
@@ -135,7 +135,7 @@ def run_card_stats_grid(
             value=rx.cond(
                 (min_time == "") | (min_time == 0),
                 "—ms",
-                rx.text(f"{min_time}ms", size="4", weight="bold"),
+                rx.text(f"{min_time:.2f}ms", size="4", weight="bold"),
             ),
         ),
         stat_cell(
@@ -143,7 +143,7 @@ def run_card_stats_grid(
             value=rx.cond(
                 (max_time == "") | (max_time == 0),
                 "—ms",
-                rx.text(f"{max_time}ms", size="4", weight="bold"),
+                rx.text(f"{max_time:.2f}ms", size="4", weight="bold"),
             ),
         ),
         columns="2",

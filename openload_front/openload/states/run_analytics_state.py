@@ -20,6 +20,49 @@ from ..shared.models import RequestStatEntity, RunEntity
 from ..shared.utils.formatting import format_json
 
 
+def _percentile_key(metric_mode: str, result_filter: str, percentile: str) -> str:
+    """Return the dict/attribute key for the requested latency metric and result filter combination.
+
+    metric_mode: "auto" | "message" | "handshake"
+    result_filter: "all" | "passed" | "failed"
+    percentile: "p50" | "p75" | "p95" | "p99"
+    """
+    if metric_mode == "auto":
+        if result_filter == "passed":
+            return f"pass_{percentile}"
+        if result_filter == "failed":
+            return f"fail_{percentile}"
+        return percentile
+    if result_filter == "passed":
+        return f"{metric_mode}_pass_{percentile}"
+    if result_filter == "failed":
+        return f"{metric_mode}_fail_{percentile}"
+    return f"{metric_mode}_{percentile}"
+
+
+def _enrich_event(e: dict) -> dict:
+    """Return a copy of e with response_headers_items and pre-formatted fields added."""
+    raw = e.get("response_headers", "")
+    items: list[list[str]] = []
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                items = [[k, str(v)] for k, v in sorted(parsed.items())]
+        except Exception:
+            pass
+    method = e.get("route_method", "")
+    path = e.get("route_path", "")
+    code = e.get("status_code", "")
+    return {
+        **e,
+        "response_headers_items": items,
+        # Pre-format here so Reflex templates can render without :.2f on a Var
+        "response_time_ms_str": f"{e.get('response_time_ms', 0):.2f}",
+        "aria_label": f"{method} {path} {code}",
+    }
+
+
 class RunAnalyticsState(rx.State):
     _current_run_id: str = ""
     run_data: RunEntity | None = None
@@ -47,6 +90,7 @@ class RunAnalyticsState(rx.State):
     live_updates_enabled: bool = True
     poll_interval_seconds: int = 5
     response_time_result_filter: str = "all"  # "all", "passed", "failed"
+    response_time_metric_mode: str = "auto"  # "auto", "message", "handshake"
     error_events_total: int = 0  # Total count of error events on backend
     error_page: int = 0  # Current page in the failure log (0-indexed, 25 per page)
     error_logs_page: int = 0  # Current page for aggregated error logs pagination
@@ -110,8 +154,14 @@ class RunAnalyticsState(rx.State):
         self._current_run_id = run_id
         self.selected_route = ""
         self.scenario_role_filter = ""
+        self.response_time_metric_mode = "auto"
         self.run_data = get_run(run_id)
         self.request_stats = get_request_stats(run_id, self.scenario_role_filter)
+        # Pre-select the first main route so the chart shows primary traffic by default.
+        # "all" in the dropdown still shows the full aggregated time-series.
+        main_routes = [s for s in self.request_stats if (s.scenario_role or "") in ("", "main")]
+        if main_routes:
+            self.selected_route = main_routes[0].name
         self._fetch_error_page(0)
         self.analytics_chart_data = get_analytics_chart_data(get_history_data(run_id))
         self._loading = False
@@ -122,7 +172,7 @@ class RunAnalyticsState(rx.State):
             return
         offset = page * 25
         result = get_error_events(self._current_run_id, offset, 25)
-        self.error_events = [e.model_dump() for e in result.events] if result.events else []
+        self.error_events = [_enrich_event(e.model_dump()) for e in result.events] if result.events else []
         self.error_events_total = result.total
         self.error_page = page
 
@@ -174,20 +224,20 @@ class RunAnalyticsState(rx.State):
             error_events_total_live = None
             if live_error_events_raw is not None:
                 error_events = (
-                    [e.model_dump() for e in live_error_events_raw] if isinstance(live_error_events_raw, list) else []
+                    [_enrich_event(e.model_dump()) for e in live_error_events_raw]
+                    if isinstance(live_error_events_raw, list)
+                    else []
                 )
                 error_events_total_live = len(error_events)
                 _last_errors_at = now  # suppress the throttled DB fetch this cycle
             elif now - _last_errors_at >= errors_refresh_interval:
                 # Fallback: fetch from DB for completed runs or runners that don't embed errors.
                 result = get_error_events(run_id, 0, 100)
-                error_events = [e.model_dump() for e in result.events] if result.events else []
+                error_events = [_enrich_event(e.model_dump()) for e in result.events] if result.events else []
                 error_events_total_live = result.total
                 _last_errors_at = now
 
-            # Normalize status to lowercase so HTTP ("completed") and
-            # WebSocket ("COMPLETED", "COMPLETED_WITH_ERRORS") both match.
-            status = (data.status or "running").lower()
+            status = data.status or "running"
             raw = getattr(data, "history", [])
 
             # If live updates were disabled and the run is still active, skip
@@ -247,7 +297,7 @@ class RunAnalyticsState(rx.State):
 
                     final_request_stats = get_request_stats(run_id, "")
 
-                    final_status = (final_data.status or "running").lower()
+                    final_status = final_data.status or "running"
                     final_raw = getattr(final_data, "history", [])
 
                     async with self:
@@ -287,7 +337,9 @@ class RunAnalyticsState(rx.State):
                     )
 
                     final_error_events = (
-                        [e.model_dump() for e in error_events_data.events] if error_events_data.events else []
+                        [_enrich_event(e.model_dump()) for e in error_events_data.events]
+                        if error_events_data.events
+                        else []
                     )
                     final_error_total = error_events_data.total
 
@@ -304,7 +356,9 @@ class RunAnalyticsState(rx.State):
                         if expects_errors and not final_error_events:
                             error_events_data = await asyncio.to_thread(get_error_events, run_id, 0, 25)
                             final_error_events = (
-                                [e.model_dump() for e in error_events_data.events] if error_events_data.events else []
+                                [_enrich_event(e.model_dump()) for e in error_events_data.events]
+                                if error_events_data.events
+                                else []
                             )
                             final_error_total = error_events_data.total
 
@@ -347,7 +401,7 @@ class RunAnalyticsState(rx.State):
                         return
 
                 events_data = await asyncio.to_thread(get_error_events, run_id, 0, 25)
-                events = [e.model_dump() for e in events_data.events] if events_data.events else []
+                events = [_enrich_event(e.model_dump()) for e in events_data.events] if events_data.events else []
                 total = events_data.total
                 if events:
                     async with self:
@@ -370,6 +424,24 @@ class RunAnalyticsState(rx.State):
         if value in ("all", "passed", "failed"):
             self.response_time_result_filter = value
 
+    def set_response_time_metric_mode(self, value: str) -> None:
+        _map = {
+            "auto": "auto",
+            "message": "message",
+            "handshake": "handshake",
+            "Auto (combined)": "auto",
+            "Messages only": "message",
+            "Handshake only": "handshake",
+        }
+        if value in _map:
+            self.response_time_metric_mode = _map[value]
+
+    @rx.var
+    def response_time_metric_mode_label(self) -> str:
+        """Display label for the latency mode radio group."""
+        _map = {"auto": "Auto (combined)", "message": "Messages only", "handshake": "Handshake only"}
+        return _map.get(self.response_time_metric_mode, "Auto (combined)")
+
     @rx.var
     def is_run_live(self) -> bool:
         """True while the run is actively executing (not yet in a terminal state)."""
@@ -379,6 +451,72 @@ class RunAnalyticsState(rx.State):
     def loaded_run_data(self) -> bool:
         """Check if we have run data from either run_data or request_stats."""
         return self.run_data is not None or bool(self.request_stats)
+
+    @rx.var
+    def filtered_request_stats(self) -> list[RequestStatEntity]:
+        if not self.request_stats:
+            return []
+        if not self.scenario_role_filter:
+            return self.request_stats
+        if self.scenario_role_filter == "main":
+            return [s for s in self.request_stats if (s.scenario_role or "") in ("", "main")]
+        return [s for s in self.request_stats if s.scenario_role == self.scenario_role_filter]
+
+    @rx.var
+    def formatted_request_stats(self) -> list[dict]:
+        """filtered_request_stats with float latency fields pre-formatted to 2 decimal places."""
+        result = []
+        for s in self.filtered_request_stats:
+            result.append({
+                "type": s.type,
+                "name": s.name,
+                "scenario_role": s.scenario_role or "",
+                "requests": str(s.requests),
+                "failures": str(s.failures),
+                "median": f"{s.median:.2f}",
+                "avg": f"{s.avg:.2f}",
+                "min": f"{s.min:.2f}",
+                "max": f"{s.max:.2f}",
+                "p95": f"{s.p95:.2f}",
+                "p99": f"{s.p99:.2f}",
+                "handshake_count": str(s.handshake_count),
+                "handshake_avg": f"{s.handshake_avg:.2f}",
+                "handshake_p95": f"{s.handshake_p95:.2f}",
+                "handshake_p99": f"{s.handshake_p99:.2f}",
+                "message_count": str(s.message_count),
+                "message_avg": f"{s.message_avg:.2f}",
+                "message_p95": f"{s.message_p95:.2f}",
+                "message_p99": f"{s.message_p99:.2f}",
+            })
+        return result
+
+    @rx.var
+    def is_websocket_run(self) -> bool:
+        if self.run_data is not None and self.run_data.kind.lower() == "ws":
+            return True
+        return any((s.type or "").upper() == "WS" for s in (self.request_stats or []))
+
+    @rx.var
+    def has_websocket_stats(self) -> bool:
+        """True when any filtered route stat is a WebSocket route."""
+        return any((s.type or "").upper() == "WS" for s in self.filtered_request_stats)
+
+    @rx.var
+    def response_time_metric_mode_effective(self) -> str:
+        if not self.is_websocket_run:
+            return "auto"
+        return self.response_time_metric_mode
+
+    @rx.var
+    def response_time_metric_label(self) -> str:
+        mode = self.response_time_metric_mode_effective
+        if mode == "message":
+            return "Message latency"
+        if mode == "handshake":
+            return "Handshake latency"
+        if self.is_websocket_run:
+            return "Auto latency (message first, then handshake)"
+        return "Latency"
 
     @rx.var
     def run_id(self) -> str:
@@ -646,7 +784,7 @@ class RunAnalyticsState(rx.State):
         data = AnalyticsAPIClient.get_run_progress(self._current_run_id)
 
         if data is not None:
-            status = (data.status or "running").lower()
+            status = data.status or "running"
 
             raw_history = getattr(data, "history", [])
             if raw_history:
@@ -690,10 +828,10 @@ class RunAnalyticsState(rx.State):
         """Delete the run."""
         result = AnalyticsAPIClient.delete_run(self._current_run_id)
         if result.ok:
-            yield rx.toast("Run deleted", duration=3000)
-            yield rx.redirect("/analytics")
+            yield rx.toast.success("Run deleted", duration=3000)
+            yield rx.redirect(self.back_url)
         else:
-            yield rx.toast("Failed to delete run", duration=3000)
+            yield rx.toast.error("Failed to delete run", duration=3000)
 
     def toggle_series(self, series_name: str) -> None:
         """Toggle visibility of a series in the performance chart."""
@@ -706,14 +844,26 @@ class RunAnalyticsState(rx.State):
             self.response_time_series[series_name] = not self.response_time_series[series_name]
 
     def set_chart_type(self, chart_type: str) -> None:
-        """Set the performance chart interpolation type (basis or step)."""
-        if chart_type in ["basis", "step"]:
-            self.chart_type = chart_type
+        """Set the performance chart interpolation type."""
+        _map = {"Smooth": "basis", "Step": "step", "basis": "basis", "step": "step"}
+        if chart_type in _map:
+            self.chart_type = _map[chart_type]
 
     def set_response_time_chart_type(self, chart_type: str) -> None:
-        """Set the response time chart interpolation type (basis or step)."""
-        if chart_type in ["basis", "step"]:
-            self.response_time_chart_type = chart_type
+        """Set the response time chart interpolation type."""
+        _map = {"Smooth": "basis", "Step": "step", "basis": "basis", "step": "step"}
+        if chart_type in _map:
+            self.response_time_chart_type = _map[chart_type]
+
+    @rx.var
+    def chart_type_label(self) -> str:
+        """Display label for the performance chart type radio group."""
+        return "Smooth" if self.chart_type == "basis" else "Step"
+
+    @rx.var
+    def response_time_chart_type_label(self) -> str:
+        """Display label for the response time chart type radio group."""
+        return "Smooth" if self.response_time_chart_type == "basis" else "Step"
 
     def set_selected_route(self, route: str) -> None:
         self.selected_route = route
@@ -760,7 +910,14 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def route_names(self) -> list[str]:
-        return [s.name for s in (self.request_stats or [])]
+        seen: set[str] = set()
+        names: list[str] = []
+        for stat in self.filtered_request_stats:
+            if stat.name in seen:
+                continue
+            seen.add(stat.name)
+            names.append(stat.name)
+        return names
 
     @rx.var
     def chart_display_data(self) -> list[dict]:
@@ -775,43 +932,47 @@ class RunAnalyticsState(rx.State):
             return []
 
         sla = float(self.p99_threshold)
+        metric_mode = self.response_time_metric_mode_effective
+        result_filter = self.response_time_result_filter
 
         # --- No route selected ---
         if not self.selected_route:
-            if self.response_time_result_filter == "failed":
-                return [
-                    {**d, "p50": d.get("fail_p50", 0.0), "p75": d.get("fail_p75", 0.0), "p95": d.get("fail_p95", 0.0), "p99": d.get("fail_p99", 0.0), "sla_p99": sla}
-                    for d in self.analytics_chart_data
-                ]
-            if self.response_time_result_filter == "passed":
-                return [
-                    {**d, "p50": d.get("pass_p50", 0.0), "p75": d.get("pass_p75", 0.0), "p95": d.get("pass_p95", 0.0), "p99": d.get("pass_p99", 0.0), "sla_p99": sla}
-                    for d in self.analytics_chart_data
-                ]
-            return [{**d, "sla_p99": sla} for d in self.analytics_chart_data]
+            p50_key = _percentile_key(metric_mode, result_filter, "p50")
+            p75_key = _percentile_key(metric_mode, result_filter, "p75")
+            p95_key = _percentile_key(metric_mode, result_filter, "p95")
+            p99_key = _percentile_key(metric_mode, result_filter, "p99")
+            return [
+                {
+                    **d,
+                    "p50": d.get(p50_key, 0.0),
+                    "p75": d.get(p75_key, 0.0),
+                    "p95": d.get(p95_key, 0.0),
+                    "p99": d.get(p99_key, 0.0),
+                    "sla_p99": sla,
+                }
+                for d in self.analytics_chart_data
+            ]
 
         # --- Route selected ---
         stat = next(
-            (s for s in self.request_stats if s.name == self.selected_route),
+            (s for s in self.filtered_request_stats if s.name == self.selected_route),
             None,
         )
         if not stat:
             return [{**d, "sla_p99": sla} for d in self.analytics_chart_data]
 
         total_reqs = total_fails = 0
-        for s in self.request_stats:
+        for s in self.filtered_request_stats:
             total_reqs += s.requests
             total_fails += s.failures
         total_reqs = total_reqs or 1
         req_fraction = stat.requests / total_reqs
         fail_fraction = (stat.failures / total_fails) if (total_fails > 0 and stat.failures > 0) else 0.0
 
-        if self.response_time_result_filter == "failed":
-            p50, p75, p95, p99 = stat.fail_p50, stat.fail_p75, stat.fail_p95, stat.fail_p99
-        elif self.response_time_result_filter == "passed":
-            p50, p75, p95, p99 = stat.pass_p50, stat.pass_p75, stat.pass_p95, stat.pass_p99
-        else:
-            p50, p75, p95, p99 = stat.p50, stat.p75, stat.p95, stat.p99
+        p50 = getattr(stat, _percentile_key(metric_mode, result_filter, "p50"), 0.0)
+        p75 = getattr(stat, _percentile_key(metric_mode, result_filter, "p75"), 0.0)
+        p95 = getattr(stat, _percentile_key(metric_mode, result_filter, "p95"), 0.0)
+        p99 = getattr(stat, _percentile_key(metric_mode, result_filter, "p99"), 0.0)
 
         return [
             {
@@ -835,6 +996,8 @@ class RunAnalyticsState(rx.State):
         When viewing all routes: the minimum threshold across all routes (strictest SLA).
         Returns 0 when config is unavailable or no thresholds are set.
         """
+        if self.response_time_metric_mode_effective == "handshake":
+            return 0
         if self.run_data is None or not self.run_data.config_json:
             return 0
         try:
@@ -892,9 +1055,14 @@ class RunAnalyticsState(rx.State):
         self.run_data = None
         self.request_stats = []
         self.error_events = []
+        self.analytics_chart_data = []
+        self.error_events_total = 0
+        self.error_page = 0
+        self.error_logs_page = 0
         self.selected_route = ""
         self.scenario_role_filter = ""
         self.response_time_result_filter = "all"
+        self.response_time_metric_mode = "auto"
 
         self.back_url = self._extract_back_url()
 

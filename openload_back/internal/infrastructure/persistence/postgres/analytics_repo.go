@@ -20,7 +20,6 @@ func (r *AnalyticsRepository) ListRuns() ([]domanalytics.Run, error) {
 	if err := r.db.Order("id desc").Find(&runs).Error; err != nil {
 		return nil, err
 	}
-	// Populate ProjectIID and ServiceIID for each run
 	for i := range runs {
 		r.populateProjectServiceIID(&runs[i])
 	}
@@ -59,7 +58,6 @@ func (r *AnalyticsRepository) GetRun(runID string) (*domanalytics.Run, error) {
 		}
 		return nil, err
 	}
-	// Populate ProjectIID and ServiceIID
 	r.populateProjectServiceIID(&run)
 	return &run, nil
 }
@@ -76,14 +74,12 @@ func (r *AnalyticsRepository) ListRunsByIDs(runIDs []string) ([]domanalytics.Run
 	return runs, nil
 }
 
-// batchPopulateProjectServiceIID resolves project/service IIDs for a slice of runs in 2 queries.
 func (r *AnalyticsRepository) batchPopulateProjectServiceIID(runs []domanalytics.Run) {
 	type iidRow struct {
 		ID  uint
 		IID string
 	}
 
-	// Collect unique project and service IDs
 	projectIDs := make([]uint, 0, len(runs))
 	serviceIDs := make([]uint, 0, len(runs))
 	for _, run := range runs {
@@ -164,18 +160,60 @@ func (r *AnalyticsRepository) GetRunRequestStats(runID string) ([]domanalytics.R
 }
 
 func (r *AnalyticsRepository) CreateRun(run *domanalytics.Run) error {
-	return r.db.Create(run).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return tx.Create(run).Error
+	})
 }
 
 func (r *AnalyticsRepository) UpdateRun(run *domanalytics.Run) error {
-	return r.db.Omit("RequestStats", "History").Save(run).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return tx.Omit("RequestStats", "History").Save(run).Error
+	})
 }
 
-func (r *AnalyticsRepository) DeleteRun(runID string) error {
-	if err := r.db.Where("run_id = (SELECT id FROM runs WHERE run_id = ?)", runID).Delete(&domanalytics.RequestStat{}).Error; err != nil {
-		return err
+func (r *AnalyticsRepository) CreateRequestStats(stats []domanalytics.RequestStat) error {
+	if len(stats) == 0 {
+		return nil
 	}
-	return r.db.Where("run_id = ?", runID).Delete(&domanalytics.Run{}).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return tx.Create(&stats).Error
+	})
+}
+
+// DeleteRun removes a run and all its request_stats atomically.
+func (r *AnalyticsRepository) DeleteRun(runID string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("run_id = (SELECT id FROM runs WHERE run_id = ?)", runID).
+			Delete(&domanalytics.RequestStat{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("run_id = ?", runID).Delete(&domanalytics.Run{}).Error
+	})
+}
+
+// DeleteRunsByScheduledRunID bulk-deletes all runs for a scheduled run atomically and returns
+// their string run_ids (needed for ClickHouse cleanup by the caller).
+func (r *AnalyticsRepository) DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+	var runIDs []string
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&domanalytics.Run{}).
+			Where("scheduled_run_id = ?", scheduledRunID).
+			Pluck("run_id", &runIDs).Error; err != nil {
+			return err
+		}
+		if len(runIDs) == 0 {
+			return nil
+		}
+		if err := tx.Where("run_id IN (SELECT id FROM runs WHERE scheduled_run_id = ?)", scheduledRunID).
+			Delete(&domanalytics.RequestStat{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("scheduled_run_id = ?", scheduledRunID).Delete(&domanalytics.Run{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return runIDs, nil
 }
 
 func (r *AnalyticsRepository) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
@@ -187,13 +225,6 @@ func (r *AnalyticsRepository) GetRunsByScheduledRunID(scheduledRunID string) ([]
 		return nil, err
 	}
 	return runIDs, nil
-}
-
-func (r *AnalyticsRepository) CreateRequestStats(stats []domanalytics.RequestStat) error {
-	if len(stats) == 0 {
-		return nil
-	}
-	return r.db.Create(&stats).Error
 }
 
 func (r *AnalyticsRepository) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {

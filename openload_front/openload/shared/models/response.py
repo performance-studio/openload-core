@@ -1,6 +1,6 @@
 """Pydantic response models for API endpoints."""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from ...core.entities.project_models import ProjectModel, ServiceModel
 from .entities import (
@@ -11,6 +11,8 @@ from .entities import (
 
 class PagedResponse(BaseModel):
     """Base class for all paginated API responses."""
+
+    model_config = ConfigDict(extra="ignore")
 
     total: int = 0
     page: int = 1
@@ -59,6 +61,8 @@ class RowsResponse(PagedResponse):
 class PreviewResponse(BaseModel):
     """Response for the dataset preview endpoint (not paginated)."""
 
+    model_config = ConfigDict(extra="ignore")
+
     rows: list[dict] = []
     error: str = ""
 
@@ -74,6 +78,8 @@ class ErrorEventsResponse(PagedResponse):
 class MutationResponse(BaseModel):
     """Generic response for create/update/delete operations."""
 
+    model_config = ConfigDict(extra="ignore")
+
     ok: bool = False
     data: dict | None = None
     error: str = ""
@@ -83,10 +89,14 @@ class MutationResponse(BaseModel):
 class ScheduledRunsResponse(BaseModel):
     """Response for scheduled runs list endpoint."""
 
+    model_config = ConfigDict(extra="ignore")
+
     scheduled_runs: list[dict] = []
 
 
 class ExecutionsResponse(BaseModel):
     """Response for execution history endpoint."""
+
+    model_config = ConfigDict(extra="ignore")
 
     runs: list[RunEntity] = []
