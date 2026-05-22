@@ -14,9 +14,10 @@ import (
 
 	domdataset "openload-backend/internal/domain/dataset"
 	"openload-backend/pkg/randutil"
-)
 
-// --- isSafeURL / isPrivateIP ---
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
 
 func TestIsPrivateIP(t *testing.T) {
 	cases := []struct {
@@ -37,29 +38,18 @@ func TestIsPrivateIP(t *testing.T) {
 	}
 	for _, tc := range cases {
 		ip := net.ParseIP(tc.ip)
-		if ip == nil {
-			t.Fatalf("failed to parse IP: %s", tc.ip)
-		}
-		got := isPrivateIP(ip)
-		if got != tc.private {
-			t.Errorf("isPrivateIP(%s) = %v, want %v", tc.ip, got, tc.private)
-		}
+		require.NotNilf(t, ip, "failed to parse IP: %s", tc.ip)
+		assert.Equalf(t, tc.private, isPrivateIP(ip), "isPrivateIP(%s)", tc.ip)
 	}
 }
 
 func TestIsSafeURL_InvalidURL(t *testing.T) {
-	if err := isSafeURL("://bad-url"); err == nil {
-		t.Error("expected error for invalid URL, got nil")
-	}
+	assert.Error(t, isSafeURL("://bad-url"))
 }
 
 func TestIsSafeURL_LocalhostBlocked(t *testing.T) {
-	if err := isSafeURL("http://localhost/path"); err == nil {
-		t.Error("expected error for localhost, got nil")
-	}
+	assert.Error(t, isSafeURL("http://localhost/path"))
 }
-
-// --- isValidTargetURL ---
 
 func TestIsValidTargetURL(t *testing.T) {
 	cases := []struct {
@@ -71,79 +61,59 @@ func TestIsValidTargetURL(t *testing.T) {
 		{"ftp://example.com", false},
 		{"", false},
 		{"not-a-url", false},
-		{"https://evil@internal.example.com", false}, // userinfo
-		{"http://", false},                           // no host
+		{"https://evil@internal.example.com", false},
+		{"http://", false},
 	}
 	for _, tc := range cases {
-		got := isValidTargetURL(tc.url)
-		if got != tc.valid {
-			t.Errorf("isValidTargetURL(%q) = %v, want %v", tc.url, got, tc.valid)
-		}
+		assert.Equalf(t, tc.valid, isValidTargetURL(tc.url), "isValidTargetURL(%q)", tc.url)
 	}
 }
-
-// --- validateExtractors ---
 
 func TestValidateExtractors_ValidRegex(t *testing.T) {
 	exts := []DatasetExtractorRequest{
 		{Column: "id", ExtractorType: "regex", Path: `"id":(\d+)`},
 	}
-	if err := validateExtractors(exts); err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
+	assert.NoError(t, validateExtractors(exts))
 }
 
 func TestValidateExtractors_InvalidRegex(t *testing.T) {
 	exts := []DatasetExtractorRequest{
 		{Column: "bad", ExtractorType: "regex", Path: `[invalid`},
 	}
-	if err := validateExtractors(exts); err == nil {
-		t.Error("expected error for invalid regex, got nil")
-	}
+	assert.Error(t, validateExtractors(exts))
 }
 
 func TestValidateExtractors_JSONPathSkipped(t *testing.T) {
 	exts := []DatasetExtractorRequest{
 		{Column: "name", ExtractorType: "jsonpath", Path: "$.name"},
 	}
-	if err := validateExtractors(exts); err != nil {
-		t.Errorf("unexpected error for jsonpath extractor: %v", err)
-	}
+	assert.NoError(t, validateExtractors(exts))
 }
-
-// --- resolveTemplates ---
 
 func TestResolveTemplates_KnownVar(t *testing.T) {
 	uc := &UseCase{}
 	vars := map[string]string{"token": "abc123"}
-	result := uc.resolveTemplates("Bearer {{token}}", vars)
-	if result != "Bearer abc123" {
-		t.Errorf("got %q, want %q", result, "Bearer abc123")
-	}
+	assert.Equal(t, "Bearer abc123", uc.resolveTemplates("Bearer {{token}}", vars))
 }
 
 func TestResolveTemplates_UUID(t *testing.T) {
 	uc := &UseCase{}
 	result := uc.resolveTemplates("{{uuid}}", nil)
-	if len(result) == 0 || result == "{{uuid}}" {
-		t.Errorf("uuid template not replaced, got %q", result)
-	}
+	assert.NotEmpty(t, result)
+	assert.NotEqual(t, "{{uuid}}", result)
 }
 
 func TestResolveTemplates_Timestamp(t *testing.T) {
 	uc := &UseCase{}
 	result := uc.resolveTemplates("{{timestamp}}", nil)
-	if len(result) == 0 || result == "{{timestamp}}" {
-		t.Errorf("timestamp template not replaced, got %q", result)
-	}
+	assert.NotEmpty(t, result)
+	assert.NotEqual(t, "{{timestamp}}", result)
 }
 
 func TestResolveTemplates_RandomInt(t *testing.T) {
 	uc := &UseCase{}
 	result := uc.resolveTemplates("{{random_int:1:10}}", nil)
-	if result == "{{random_int:1:10}}" {
-		t.Errorf("random_int not replaced, got %q", result)
-	}
+	assert.NotEqual(t, "{{random_int:1:10}}", result)
 }
 
 func TestResolveTemplates_RandomInt_InclusiveUpperBound(t *testing.T) {
@@ -155,44 +125,30 @@ func TestResolveTemplates_RandomInt_InclusiveUpperBound(t *testing.T) {
 			break
 		}
 	}
-	if !seenMax {
-		t.Fatalf("random_int never produced upper bound 10")
-	}
+	require.True(t, seenMax, "random_int never produced upper bound 10")
 }
 
 func TestResolveTemplates_RandomString(t *testing.T) {
 	uc := &UseCase{}
 	result := uc.resolveTemplates("{{random_string:5}}", nil)
-	if len(result) != 5 {
-		t.Errorf("expected 5-char string, got %q (len=%d)", result, len(result))
-	}
+	assert.Len(t, result, 5)
 }
 
 func TestResolveTemplates_RandomEmail(t *testing.T) {
 	uc := &UseCase{}
 	result := uc.resolveTemplates("{{random_email}}", nil)
-	if result == "{{random_email}}" {
-		t.Errorf("random_email not replaced, got %q", result)
-	}
+	assert.NotEqual(t, "{{random_email}}", result)
 }
 
 func TestResolveTemplates_UnknownVarUnchanged(t *testing.T) {
 	uc := &UseCase{}
-	result := uc.resolveTemplates("{{missing}}", nil)
-	if result != "{{missing}}" {
-		t.Errorf("unknown var should be kept as-is, got %q", result)
-	}
+	assert.Equal(t, "{{missing}}", uc.resolveTemplates("{{missing}}", nil))
 }
-
-// --- getJSONPath / traverseJSONPart ---
 
 func TestGetJSONPath_SimpleField(t *testing.T) {
 	uc := &UseCase{}
 	data := map[string]interface{}{"name": "alice"}
-	got := uc.getJSONPath(data, "$.name")
-	if got != "alice" {
-		t.Errorf("got %v, want alice", got)
-	}
+	assert.Equal(t, "alice", uc.getJSONPath(data, "$.name"))
 }
 
 func TestGetJSONPath_Nested(t *testing.T) {
@@ -200,10 +156,7 @@ func TestGetJSONPath_Nested(t *testing.T) {
 	data := map[string]interface{}{
 		"user": map[string]interface{}{"id": float64(42)},
 	}
-	got := uc.getJSONPath(data, "$.user.id")
-	if got != float64(42) {
-		t.Errorf("got %v, want 42", got)
-	}
+	assert.Equal(t, float64(42), uc.getJSONPath(data, "$.user.id"))
 }
 
 func TestGetJSONPath_ArrayIndex(t *testing.T) {
@@ -211,118 +164,77 @@ func TestGetJSONPath_ArrayIndex(t *testing.T) {
 	data := map[string]interface{}{
 		"items": []interface{}{"a", "b", "c"},
 	}
-	got := uc.getJSONPath(data, "$.items[1]")
-	if got != "b" {
-		t.Errorf("got %v, want b", got)
-	}
+	assert.Equal(t, "b", uc.getJSONPath(data, "$.items[1]"))
 }
-
-// --- traverseJSONPart ---
 
 func TestTraverseJSONPart_PureArrayIndex(t *testing.T) {
 	uc := &UseCase{}
 	data := []interface{}{"a", "b", "c"}
-	got := uc.traverseJSONPart(data, "[1]")
-	if got != "b" {
-		t.Errorf("expected b, got %v", got)
-	}
+	assert.Equal(t, "b", uc.traverseJSONPart(data, "[1]"))
 }
 
 func TestTraverseJSONPart_FieldThenArray(t *testing.T) {
 	uc := &UseCase{}
 	data := map[string]interface{}{"items": []interface{}{"x", "y"}}
-	got := uc.traverseJSONPart(data, "items[1]")
-	if got != "y" {
-		t.Errorf("expected y, got %v", got)
-	}
+	assert.Equal(t, "y", uc.traverseJSONPart(data, "items[1]"))
 }
 
 func TestTraverseJSONPart_NestedArrayIndex(t *testing.T) {
 	uc := &UseCase{}
 	data := []interface{}{[]interface{}{"p", "q"}}
-	got := uc.traverseJSONPart(data, "[0][1]")
-	if got != "q" {
-		t.Errorf("expected q, got %v", got)
-	}
+	assert.Equal(t, "q", uc.traverseJSONPart(data, "[0][1]"))
 }
 
 func TestTraverseJSONPart_OutOfBounds(t *testing.T) {
 	uc := &UseCase{}
 	data := []interface{}{"only"}
-	got := uc.traverseJSONPart(data, "[5]")
-	if got != nil {
-		t.Errorf("expected nil for out-of-bounds index, got %v", got)
-	}
+	assert.Nil(t, uc.traverseJSONPart(data, "[5]"))
 }
 
 func TestTraverseJSONPart_NegativeIndex(t *testing.T) {
 	uc := &UseCase{}
 	data := []interface{}{"a", "b"}
-	got := uc.traverseJSONPart(data, "[-1]")
-	if got != nil {
-		t.Errorf("expected nil for negative index, got %v", got)
-	}
+	assert.Nil(t, uc.traverseJSONPart(data, "[-1]"))
 }
 
 func TestTraverseJSONPart_PlainField(t *testing.T) {
 	uc := &UseCase{}
 	data := map[string]interface{}{"name": "alice"}
-	got := uc.traverseJSONPart(data, "name")
-	if got != "alice" {
-		t.Errorf("expected alice, got %v", got)
-	}
+	assert.Equal(t, "alice", uc.traverseJSONPart(data, "name"))
 }
 
 func TestGetJSONPath_MissingField(t *testing.T) {
 	uc := &UseCase{}
 	data := map[string]interface{}{"name": "alice"}
-	got := uc.getJSONPath(data, "$.missing")
-	if got != nil {
-		t.Errorf("expected nil for missing field, got %v", got)
-	}
+	assert.Nil(t, uc.getJSONPath(data, "$.missing"))
 }
 
 func TestGetJSONPath_RootDollar(t *testing.T) {
 	uc := &UseCase{}
 	data := map[string]interface{}{"x": 1}
-	got := uc.getJSONPath(data, "$")
-	if got == nil {
-		t.Error("expected data back for root $ path")
-	}
+	assert.NotNil(t, uc.getJSONPath(data, "$"))
 }
 
 func TestGetJSONPathArray_NotArray(t *testing.T) {
 	uc := &UseCase{}
 	data := map[string]interface{}{"x": "scalar"}
-	got := uc.getJSONPathArray(data, "$.x")
-	if len(got) != 0 {
-		t.Errorf("expected empty slice for non-array, got %v", got)
-	}
+	assert.Empty(t, uc.getJSONPathArray(data, "$.x"))
 }
-
-// --- randutil.GenerateUUID / randutil.RandomAlphaString ---
 
 func TestGenerateUUID_Format(t *testing.T) {
 	id := randutil.GenerateUUID()
-	// Expect 36 chars in 8-4-4-4-12 pattern
-	if len(id) != 36 {
-		t.Errorf("UUID length = %d, want 36; got %q", len(id), id)
-	}
-	if id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
-		t.Errorf("UUID missing dashes at expected positions: %q", id)
-	}
+	assert.Len(t, id, 36)
+	assert.Equal(t, byte('-'), id[8])
+	assert.Equal(t, byte('-'), id[13])
+	assert.Equal(t, byte('-'), id[18])
+	assert.Equal(t, byte('-'), id[23])
 }
 
 func TestRandomAlphaString_Length(t *testing.T) {
 	for _, n := range []int{1, 8, 16, 64} {
-		s := randutil.RandomAlphaString(n)
-		if len(s) != n {
-			t.Errorf("RandomAlphaString(%d) len = %d", n, len(s))
-		}
+		assert.Lenf(t, randutil.RandomAlphaString(n), n, "RandomAlphaString(%d)", n)
 	}
 }
-
-// --- max-count guards ---
 
 func TestApplyDatasetConfigDefaults_TooManyRoutes(t *testing.T) {
 	routes := make([]map[string]interface{}, maxRoutesPerDataset+1)
@@ -336,9 +248,7 @@ func TestApplyDatasetConfigDefaults_TooManyRoutes(t *testing.T) {
 		CollectMode: "repeat",
 		RepeatCount: 1,
 	}
-	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrTooManyRoutes {
-		t.Errorf("expected ErrTooManyRoutes, got %v", err)
-	}
+	assert.ErrorIs(t, applyDatasetConfigDefaults(cfg), domdataset.ErrTooManyRoutes)
 }
 
 func TestApplyDatasetConfigDefaults_TooManyExtractors(t *testing.T) {
@@ -353,9 +263,7 @@ func TestApplyDatasetConfigDefaults_TooManyExtractors(t *testing.T) {
 		CollectMode: "repeat",
 		RepeatCount: 1,
 	}
-	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrTooManyExtractors {
-		t.Errorf("expected ErrTooManyExtractors, got %v", err)
-	}
+	assert.ErrorIs(t, applyDatasetConfigDefaults(cfg), domdataset.ErrTooManyExtractors)
 }
 
 func TestApplyDatasetConfigDefaults_NegativeRetentionDays(t *testing.T) {
@@ -366,24 +274,17 @@ func TestApplyDatasetConfigDefaults_NegativeRetentionDays(t *testing.T) {
 		RepeatCount:   1,
 		RetentionDays: -1,
 	}
-	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrInvalidRetentionDays {
-		t.Errorf("expected ErrInvalidRetentionDays, got %v", err)
-	}
+	assert.ErrorIs(t, applyDatasetConfigDefaults(cfg), domdataset.ErrInvalidRetentionDays)
 }
-
-// --- boundedRegexCache ---
 
 func TestBoundedRegexCache_StoresAndLoads(t *testing.T) {
 	cache := newBoundedRegexCache()
 	re, err := regexp.Compile(`\d+`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	cache.store(`\d+`, re)
 	got, ok := cache.load(`\d+`)
-	if !ok || got == nil {
-		t.Error("expected cached regexp to be found")
-	}
+	assert.True(t, ok)
+	assert.NotNil(t, got)
 }
 
 func TestBoundedRegexCache_DoesNotExceedMaxSize(t *testing.T) {
@@ -396,20 +297,14 @@ func TestBoundedRegexCache_DoesNotExceedMaxSize(t *testing.T) {
 	cache.mu.Lock()
 	size := len(cache.entries)
 	cache.mu.Unlock()
-	if size > maxRegexCacheSize {
-		t.Errorf("cache size %d exceeds max %d", size, maxRegexCacheSize)
-	}
+	assert.LessOrEqual(t, size, maxRegexCacheSize)
 }
 
 func TestBoundedRegexCache_MissOnUnknown(t *testing.T) {
 	cache := newBoundedRegexCache()
 	_, ok := cache.load("nonexistent")
-	if ok {
-		t.Error("expected cache miss for unknown pattern")
-	}
+	assert.False(t, ok)
 }
-
-// --- entityToResponse error propagation ---
 
 func TestEntityToResponse_CorruptRoutesJSON(t *testing.T) {
 	uc := &UseCase{regexCache: newBoundedRegexCache()}
@@ -421,9 +316,7 @@ func TestEntityToResponse_CorruptRoutesJSON(t *testing.T) {
 		RowsJSON:       "[]",
 	}
 	_, err := uc.entityToResponse(ds)
-	if err == nil {
-		t.Error("expected error for corrupt RoutesJSON, got nil")
-	}
+	assert.Error(t, err)
 }
 
 func TestEntityToResponse_CorruptExtractorsJSON(t *testing.T) {
@@ -436,9 +329,7 @@ func TestEntityToResponse_CorruptExtractorsJSON(t *testing.T) {
 		RowsJSON:       "[]",
 	}
 	_, err := uc.entityToResponse(ds)
-	if err == nil {
-		t.Error("expected error for corrupt ExtractorsJSON, got nil")
-	}
+	assert.Error(t, err)
 }
 
 func TestEntityToResponse_ValidData(t *testing.T) {
@@ -453,50 +344,30 @@ func TestEntityToResponse_ValidData(t *testing.T) {
 		Status:         "completed",
 	}
 	resp, err := uc.entityToResponse(ds)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if resp.DatasetID != "ds_test" {
-		t.Errorf("DatasetID = %q, want ds_test", resp.DatasetID)
-	}
-	if len(resp.Routes) != 1 {
-		t.Errorf("Routes len = %d, want 1", len(resp.Routes))
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "ds_test", resp.DatasetID)
+	assert.Len(t, resp.Routes, 1)
 }
-
-// --- checkSafeHost caching ---
 
 func TestCheckSafeHost_InvalidURLReturnsError(t *testing.T) {
 	uc := &UseCase{}
-	if err := uc.checkSafeHost("://bad"); err == nil {
-		t.Error("expected error for invalid URL, got nil")
-	}
+	assert.Error(t, uc.checkSafeHost("://bad"))
 }
 
 func TestCheckSafeHost_LocalhostBlocked(t *testing.T) {
 	uc := &UseCase{}
-	if err := uc.checkSafeHost("http://localhost/api"); err == nil {
-		t.Error("expected error for localhost, got nil")
-	}
+	assert.Error(t, uc.checkSafeHost("http://localhost/api"))
 }
 
 func TestCheckSafeHost_NoCacheOnFailure(t *testing.T) {
 	uc := &UseCase{}
-	// Two calls to a blocked host should both return errors (no false-positive caching).
-	err1 := uc.checkSafeHost("http://127.0.0.1/api")
-	err2 := uc.checkSafeHost("http://127.0.0.1/api")
-	if err1 == nil || err2 == nil {
-		t.Error("expected both calls to block 127.0.0.1")
-	}
+	assert.Error(t, uc.checkSafeHost("http://127.0.0.1/api"))
+	assert.Error(t, uc.checkSafeHost("http://127.0.0.1/api"))
 }
-
-// --- applyDatasetConfigDefaults ---
 
 func TestApplyDatasetConfigDefaults_MissingName(t *testing.T) {
 	cfg := &DatasetConfig{Routes: []map[string]interface{}{{}}, Extractors: []DatasetExtractorRequest{{Column: "x"}}, RepeatCount: 1}
-	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrInvalidName {
-		t.Errorf("expected ErrInvalidName, got %v", err)
-	}
+	assert.ErrorIs(t, applyDatasetConfigDefaults(cfg), domdataset.ErrInvalidName)
 }
 
 func TestApplyDatasetConfigDefaults_DefaultsApplied(t *testing.T) {
@@ -506,18 +377,10 @@ func TestApplyDatasetConfigDefaults_DefaultsApplied(t *testing.T) {
 		Extractors:  []DatasetExtractorRequest{{Column: "x"}},
 		RepeatCount: 1,
 	}
-	if err := applyDatasetConfigDefaults(cfg); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if cfg.CollectMode != "repeat" {
-		t.Errorf("CollectMode = %q, want repeat", cfg.CollectMode)
-	}
-	if cfg.Scope != "global" {
-		t.Errorf("Scope = %q, want global", cfg.Scope)
-	}
-	if cfg.Visibility != "owner" {
-		t.Errorf("Visibility = %q, want owner", cfg.Visibility)
-	}
+	require.NoError(t, applyDatasetConfigDefaults(cfg))
+	assert.Equal(t, "repeat", cfg.CollectMode)
+	assert.Equal(t, "global", cfg.Scope)
+	assert.Equal(t, "owner", cfg.Visibility)
 }
 
 func TestApplyDatasetConfigDefaults_BatchRequiresArrayPath(t *testing.T) {
@@ -527,20 +390,14 @@ func TestApplyDatasetConfigDefaults_BatchRequiresArrayPath(t *testing.T) {
 		Extractors:  []DatasetExtractorRequest{{Column: "x"}},
 		CollectMode: "batch",
 	}
-	if err := applyDatasetConfigDefaults(cfg); err != domdataset.ErrInvalidBatchArrayPath {
-		t.Errorf("expected ErrInvalidBatchArrayPath, got %v", err)
-	}
+	assert.ErrorIs(t, applyDatasetConfigDefaults(cfg), domdataset.ErrInvalidBatchArrayPath)
 }
-
-// --- executeRepeatMode ---
 
 func newTestUC(srv *httptest.Server) *UseCase {
 	uc := &UseCase{
 		httpClient: srv.Client(),
 		regexCache: newBoundedRegexCache(),
 	}
-	// Pre-approve the test server's loopback address so checkSafeHost doesn't block it.
-	// SSRF blocking behaviour is covered by TestIsSafeURL_LocalhostBlocked and friends.
 	u, err := url.Parse(srv.URL)
 	if err != nil {
 		panic(fmt.Sprintf("newTestUC: bad srv.URL %q: %v", srv.URL, err))
@@ -564,16 +421,10 @@ func TestExecuteRepeatMode_BasicExtraction(t *testing.T) {
 	}
 
 	rows, err := uc.executeRepeatMode(context.Background(), srv.URL, nil, routes, nil, extractors, 3)
-	if err != nil {
-		t.Fatalf("executeRepeatMode error: %v", err)
-	}
-	if len(rows) != 3 {
-		t.Fatalf("expected 3 rows, got %d", len(rows))
-	}
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
 	for _, row := range rows {
-		if row["name"] != "alice" {
-			t.Errorf("row[name] = %v, want alice", row["name"])
-		}
+		assert.Equal(t, "alice", row["name"])
 	}
 }
 
@@ -588,13 +439,10 @@ func TestExecuteRepeatMode_NonSuccessStatusReturnsError(t *testing.T) {
 	extractors := []DatasetExtractorRequest{{Column: "x", ExtractorType: "jsonpath", Path: "$.x"}}
 
 	_, err := uc.executeRepeatMode(context.Background(), srv.URL, nil, routes, nil, extractors, 1)
-	if err == nil {
-		t.Error("expected error for non-200 status, got nil")
-	}
+	assert.Error(t, err)
 }
 
 func TestExecuteRepeatMode_PreRouteVarInjection(t *testing.T) {
-	// Pre-route sets a session token; main route verifies it arrives in the header.
 	var capturedToken string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/auth" {
@@ -621,15 +469,9 @@ func TestExecuteRepeatMode_PreRouteVarInjection(t *testing.T) {
 	extractors := []DatasetExtractorRequest{{Column: "ok", ExtractorType: "jsonpath", Path: "$.ok"}}
 
 	_, err := uc.executeRepeatMode(context.Background(), srv.URL, preRoutes, mainRoutes, nil, extractors, 1)
-	if err != nil {
-		t.Fatalf("executeRepeatMode error: %v", err)
-	}
-	if capturedToken != "tok123" {
-		t.Errorf("X-Token header = %q, want tok123", capturedToken)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "tok123", capturedToken)
 }
-
-// --- executeBatchMode ---
 
 func TestExecuteBatchMode_BasicExtraction(t *testing.T) {
 	items := []map[string]any{
@@ -650,18 +492,10 @@ func TestExecuteBatchMode_BasicExtraction(t *testing.T) {
 	}
 
 	rows, err := uc.executeBatchMode(context.Background(), srv.URL, nil, routes, nil, extractors, "$.results")
-	if err != nil {
-		t.Fatalf("executeBatchMode error: %v", err)
-	}
-	if len(rows) != 2 {
-		t.Fatalf("expected 2 rows, got %d", len(rows))
-	}
-	if rows[0]["user"] != "alice" {
-		t.Errorf("rows[0][user] = %v, want alice", rows[0]["user"])
-	}
-	if rows[1]["user"] != "bob" {
-		t.Errorf("rows[1][user] = %v, want bob", rows[1]["user"])
-	}
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "alice", rows[0]["user"])
+	assert.Equal(t, "bob", rows[1]["user"])
 }
 
 func TestExecuteBatchMode_EmptyArrayLogsNoError(t *testing.T) {
@@ -676,35 +510,19 @@ func TestExecuteBatchMode_EmptyArrayLogsNoError(t *testing.T) {
 	extractors := []DatasetExtractorRequest{{Column: "x", ExtractorType: "jsonpath", Path: "$.x"}}
 
 	rows, err := uc.executeBatchMode(context.Background(), srv.URL, nil, routes, nil, extractors, "$.items")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(rows) != 0 {
-		t.Errorf("expected 0 rows, got %d", len(rows))
-	}
+	require.NoError(t, err)
+	assert.Empty(t, rows)
 }
 
 func TestExecuteBatchMode_NoRoutes(t *testing.T) {
 	uc := &UseCase{regexCache: newBoundedRegexCache()}
 	_, err := uc.executeBatchMode(context.Background(), "http://example.com", nil, nil, nil, nil, "$.items")
-	if err == nil {
-		t.Error("expected error for empty routes, got nil")
-	}
+	assert.Error(t, err)
 }
 
-// --- status constants ---
-
 func TestStatusConstants(t *testing.T) {
-	if domdataset.StatusDraft != "draft" {
-		t.Errorf("StatusDraft = %q, want draft", domdataset.StatusDraft)
-	}
-	if domdataset.StatusRunning != "running" {
-		t.Errorf("StatusRunning = %q, want running", domdataset.StatusRunning)
-	}
-	if domdataset.StatusCompleted != "completed" {
-		t.Errorf("StatusCompleted = %q, want completed", domdataset.StatusCompleted)
-	}
-	if domdataset.StatusFailed != "failed" {
-		t.Errorf("StatusFailed = %q, want failed", domdataset.StatusFailed)
-	}
+	assert.Equal(t, "draft", domdataset.StatusDraft)
+	assert.Equal(t, "running", domdataset.StatusRunning)
+	assert.Equal(t, "completed", domdataset.StatusCompleted)
+	assert.Equal(t, "failed", domdataset.StatusFailed)
 }

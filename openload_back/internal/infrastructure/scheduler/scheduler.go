@@ -3,8 +3,9 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"time"
+
+	"github.com/gofiber/fiber/v3/log"
 
 	"github.com/robfig/cron/v3"
 	appanalytics "openload-backend/internal/application/analytics"
@@ -53,7 +54,7 @@ func (s *Scheduler) Start() {
 			}
 		}
 	}()
-	slog.Info("scheduler started", "interval_sec", 60)
+	log.Infow("scheduler started", "interval_sec", 60)
 }
 
 // Stop halts the scheduler.
@@ -69,7 +70,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 	// Fetch all active scheduled runs
 	runs, err := s.scheduledRepo.ListActive(ctx)
 	if err != nil {
-		slog.Error("scheduler fetch active runs", "error", err)
+		log.Errorw("scheduler fetch active runs", "error", err)
 		return
 	}
 
@@ -79,7 +80,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 		// Parse cron expression
 		schedule, err := s.cronParser.Parse(run.CronExpression)
 		if err != nil {
-			slog.Warn("scheduler invalid cron expression", "expression", run.CronExpression, "run_id", run.ScheduledRunID, "error", err)
+			log.Warnw("scheduler invalid cron expression", "expression", run.CronExpression, "run_id", run.ScheduledRunID, "error", err)
 			continue
 		}
 
@@ -111,7 +112,7 @@ func (s *Scheduler) executeRun(ctx context.Context, sr *domscheduled.ScheduledRu
 	var createReq appanalytics.CreateRunRequest
 	if sr.ConfigJSON != "" {
 		if err := json.Unmarshal([]byte(sr.ConfigJSON), &createReq); err != nil {
-			slog.Error("scheduler unmarshal config", "run_id", sr.ScheduledRunID, "error", err)
+			log.Errorw("scheduler unmarshal config", "run_id", sr.ScheduledRunID, "error", err)
 			return
 		}
 	} else {
@@ -139,7 +140,7 @@ func (s *Scheduler) executeRun(ctx context.Context, sr *domscheduled.ScheduledRu
 	scheduledRunIDStr := sr.ScheduledRunID
 	run, err := s.analyticsUC.CreateRunDraft(createReq, &scheduledRunIDStr)
 	if err != nil {
-		slog.Error("scheduler create run draft", "run_id", sr.ScheduledRunID, "error", err)
+		log.Errorw("scheduler create run draft", "run_id", sr.ScheduledRunID, "error", err)
 		return
 	}
 
@@ -152,9 +153,9 @@ func (s *Scheduler) executeRun(ctx context.Context, sr *domscheduled.ScheduledRu
 	sr.NextRunAt = &nextRun
 
 	if err := s.scheduledRepo.Update(ctx, sr); err != nil {
-		slog.Error("scheduler update run timestamps", "run_id", sr.ScheduledRunID, "error", err)
+		log.Errorw("scheduler update run timestamps", "run_id", sr.ScheduledRunID, "error", err)
 		return
 	}
 
-	slog.Info("scheduled run executed", "run_id", sr.ScheduledRunID, "next_at", nextRun.Format(time.RFC3339))
+	log.Infow("scheduled run executed", "run_id", sr.ScheduledRunID, "next_at", nextRun.Format(time.RFC3339))
 }

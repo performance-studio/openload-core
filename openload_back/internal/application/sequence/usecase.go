@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
+
+	"github.com/gofiber/fiber/v3/log"
 
 	domseq "openload-backend/internal/domain/sequence"
 	domproj "openload-backend/internal/domain/project"
@@ -91,7 +92,7 @@ func (uc *UseCase) GetSequence(ctx context.Context, sequenceID string) (*Sequenc
 	// Unmarshal steps
 	var steps []domseq.Step
 	if err := json.Unmarshal([]byte(seq.StepsJSON), &steps); err != nil {
-		slog.Warn("unmarshal sequence steps", "sequence_id", sequenceID, "error", err)
+		log.Warnw("unmarshal sequence steps", "sequence_id", sequenceID, "error", err)
 		steps = []domseq.Step{}
 	}
 
@@ -141,7 +142,7 @@ func (uc *UseCase) ListSequences(ctx context.Context, req *ListSequencesRequest)
 	for i, seq := range sequences {
 		var steps []domseq.Step
 		if err := json.Unmarshal([]byte(seq.StepsJSON), &steps); err != nil {
-			slog.Warn("unmarshal sequence steps", "sequence_id", seq.SequenceID, "error", err)
+			log.Warnw("unmarshal sequence steps", "sequence_id", seq.SequenceID, "error", err)
 			steps = []domseq.Step{}
 		}
 

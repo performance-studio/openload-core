@@ -8,12 +8,17 @@ import (
 	"openload-backend/internal/delivery/http/router"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/log"
 	"github.com/gofiber/fiber/v3/middleware/cache"
 	"github.com/gofiber/fiber/v3/middleware/compress"
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/logger"
 	"github.com/gofiber/fiber/v3/middleware/recover"
 )
+
+func init() {
+	log.MustSetContextTemplate(log.ContextConfig{Format: log.RequestIDFormat})
+}
 
 func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler) *fiber.App {
 	app := fiber.New()

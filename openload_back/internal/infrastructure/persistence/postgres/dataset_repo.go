@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+
+	"github.com/gofiber/fiber/v3/log"
 
 	"gorm.io/gorm"
 
@@ -97,7 +98,7 @@ func (r *DatasetRepository) populateIIDs(ctx context.Context, ds *domdataset.Dat
 	if ds.ProjectID != nil {
 		var proj domproj.Project
 		if err := r.db.WithContext(ctx).Where("id = ?", *ds.ProjectID).First(&proj).Error; err != nil {
-			slog.Warn("dataset fetch project IID", "dataset_id", ds.ID, "error", err)
+			log.Warnw("dataset fetch project IID", "dataset_id", ds.ID, "error", err)
 		} else {
 			ds.ProjectIID = proj.IID
 		}
@@ -105,7 +106,7 @@ func (r *DatasetRepository) populateIIDs(ctx context.Context, ds *domdataset.Dat
 	if ds.ServiceID != nil {
 		var svc domproj.Service
 		if err := r.db.WithContext(ctx).Where("id = ?", *ds.ServiceID).First(&svc).Error; err != nil {
-			slog.Warn("dataset fetch service IID", "dataset_id", ds.ID, "error", err)
+			log.Warnw("dataset fetch service IID", "dataset_id", ds.ID, "error", err)
 		} else {
 			ds.ServiceIID = svc.IID
 		}
@@ -137,14 +138,14 @@ func (r *DatasetRepository) populateIIDsBatch(ctx context.Context, datasets []do
 	var projects []domproj.Project
 	if len(projectIDs) > 0 {
 		if err := r.db.WithContext(ctx).Where("id IN ?", projectIDs).Find(&projects).Error; err != nil {
-			slog.Warn("populate IIDs fetch projects", "error", err)
+			log.Warnw("populate IIDs fetch projects", "error", err)
 		}
 	}
 
 	var services []domproj.Service
 	if len(serviceIDs) > 0 {
 		if err := r.db.WithContext(ctx).Where("id IN ?", serviceIDs).Find(&services).Error; err != nil {
-			slog.Warn("populate IIDs fetch services", "error", err)
+			log.Warnw("populate IIDs fetch services", "error", err)
 		}
 	}
 

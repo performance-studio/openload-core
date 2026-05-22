@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
+
+	"github.com/gofiber/fiber/v3/log"
 
 	domdataset "openload-backend/internal/domain/dataset"
 )
@@ -68,13 +69,13 @@ func (uc *UseCase) unmarshalRoutes(ds *domdataset.Dataset) (main, pre, post []ma
 	}
 	if ds.PreRoutesJSON != "" && ds.PreRoutesJSON != "null" {
 		if err = json.Unmarshal([]byte(ds.PreRoutesJSON), &pre); err != nil {
-			slog.Warn("dataset unmarshal pre-routes", "dataset_id", ds.DatasetID, "error", err)
+			log.Warnw("dataset unmarshal pre-routes", "dataset_id", ds.DatasetID, "error", err)
 			pre = nil
 		}
 	}
 	if ds.PostRoutesJSON != "" && ds.PostRoutesJSON != "null" {
 		if err = json.Unmarshal([]byte(ds.PostRoutesJSON), &post); err != nil {
-			slog.Warn("dataset unmarshal post-routes", "dataset_id", ds.DatasetID, "error", err)
+			log.Warnw("dataset unmarshal post-routes", "dataset_id", ds.DatasetID, "error", err)
 			post = nil
 		}
 	}
@@ -139,7 +140,7 @@ func (uc *UseCase) executeRepeatMode(ctx context.Context, targetURL string, preR
 		for _, raw := range postRoutes {
 			route := toDatasetRoute(raw)
 			if _, err := uc.makeHTTPRequest(ctx, uc.httpClient, targetURL, route, iterVars); err != nil {
-				slog.Warn("post-route failed", "error", err)
+				log.Warnw("post-route failed", "error", err)
 			}
 		}
 	}
@@ -177,7 +178,7 @@ func (uc *UseCase) executeBatchMode(ctx context.Context, targetURL string, preRo
 
 	arrayData := uc.getJSONPathArray(data, arrayPath)
 	if len(arrayData) == 0 {
-		slog.Warn("batch mode empty array", "path", arrayPath)
+		log.Warnw("batch mode empty array", "path", arrayPath)
 	}
 	rows := make([]map[string]any, 0, len(arrayData))
 

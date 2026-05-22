@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"math"
 	"net/url"
 	"regexp"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gofiber/fiber/v3/log"
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	domdataset "openload-backend/internal/domain/dataset"
@@ -563,11 +564,11 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 		lookupCtx, lookupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer lookupCancel()
 		if ds, err := u.datasetRepo.GetByDatasetID(lookupCtx, request.DatasetID); err != nil {
-			slog.Warn("failed to load dataset", "run_id", run.RunID, "dataset_id", request.DatasetID, "error", err)
+			log.Warnw("failed to load dataset", "run_id", run.RunID, "dataset_id", request.DatasetID, "error", err)
 		} else {
 			var rawRows []map[string]any
 			if jsonErr := json.Unmarshal([]byte(ds.RowsJSON), &rawRows); jsonErr != nil {
-				slog.Warn("failed to unmarshal dataset rows", "run_id", run.RunID, "error", jsonErr)
+				log.Warnw("failed to unmarshal dataset rows", "run_id", run.RunID, "error", jsonErr)
 			} else {
 				strRows := make([]map[string]string, 0, len(rawRows))
 				for _, row := range rawRows {
