@@ -24,17 +24,19 @@ func TestRegister_DoesNotPanic(t *testing.T) {
 	})
 }
 
-func TestRegister_HealthRoute_Responds(t *testing.T) {
-	// Build a real app where /health is handled by a stub (not nil receiver).
+func TestRegister_HealthRoute_IsRegistered(t *testing.T) {
 	app := fiber.New()
-	app.Get("/health", func(c fiber.Ctx) error {
-		return c.SendStatus(fiber.StatusOK)
-	})
+	Register(app, nil, nil, nil, nil, nil)
 
-	req := httptest.NewRequest("GET", "/health", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+	routes := app.GetRoutes(true)
+	var found bool
+	for _, r := range routes {
+		if r.Method == "GET" && r.Path == "/health" {
+			found = true
+			break
+		}
+	}
+	assert.True(t, found, "/health GET route should be registered by Register()")
 }
 
 func TestRegister_UnknownRoute_Returns404(t *testing.T) {

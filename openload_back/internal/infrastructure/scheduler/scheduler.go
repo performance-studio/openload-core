@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3/log"
@@ -19,7 +20,8 @@ type Scheduler struct {
 	scheduledUC   *appscheduled.UseCase
 	analyticsUC   *appanalytics.Usecase
 	ticker        *time.Ticker
-	done          chan bool
+	done          chan struct{}
+	stopOnce      sync.Once
 	cronParser    cron.Parser
 }
 
@@ -33,7 +35,7 @@ func NewScheduler(
 		scheduledRepo: scheduledRepo,
 		scheduledUC:   scheduledUC,
 		analyticsUC:   analyticsUC,
-		done:          make(chan bool),
+		done:          make(chan struct{}),
 		cronParser:    cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
 	}
 }
@@ -57,12 +59,12 @@ func (s *Scheduler) Start() {
 	log.Infow("scheduler started", "interval_sec", 60)
 }
 
-// Stop halts the scheduler.
+// Stop halts the scheduler. Safe to call before Start or multiple times.
 func (s *Scheduler) Stop() {
 	if s.ticker != nil {
 		s.ticker.Stop()
 	}
-	s.done <- true
+	s.stopOnce.Do(func() { close(s.done) })
 }
 
 // tick checks and executes scheduled runs whose cron expression matches current time.

@@ -153,41 +153,51 @@ func TestNewScheduler_DoneChannelInitialized(t *testing.T) {
 
 func TestScheduler_StartStop_NoDeadlock(t *testing.T) {
 	repo := &mockScheduledRepo{}
-	// tick calls ListActive; return empty list so it exits immediately.
+
+	// Signal when ListActive is first called so we know the goroutine is live.
+	ticked := make(chan struct{})
+	repo.On("ListActive", mock.Anything).
+		Run(func(args mock.Arguments) { close(ticked) }).
+		Return([]domscheduled.ScheduledRun{}, nil).Once()
+	// Subsequent ticks (if any before Stop) return the same empty list.
 	repo.On("ListActive", mock.Anything).Return([]domscheduled.ScheduledRun{}, nil)
 
 	s := newTestScheduler(repo)
 	s.Start()
 
-	// Allow the initial tick goroutine to call ListActive.
-	time.Sleep(50 * time.Millisecond)
+	// Wait until the goroutine has executed its first tick, then stop.
+	select {
+	case <-ticked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial tick never called ListActive")
+	}
 
-	done := make(chan struct{})
+	stopDone := make(chan struct{})
 	go func() {
 		s.Stop()
-		close(done)
+		close(stopDone)
 	}()
 
 	select {
-	case <-done:
-		// success — Stop() returned before timeout
+	case <-stopDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Stop() blocked — possible deadlock")
 	}
 }
 
 func TestScheduler_Stop_BeforeStart_DoesNotPanic(t *testing.T) {
-	// NewScheduler initialises done as an unbuffered channel.
-	// Calling Stop before Start means no goroutine is reading from done,
-	// so we send in a separate goroutine and expect it to complete once
-	// a reader exists (our drain goroutine).
-	repo := &mockScheduledRepo{}
-	s := NewScheduler(repo, nil, nil)
-
-	// Drain the done channel so Stop doesn't block forever.
-	go func() { <-s.done }()
-
+	// Stop before Start: close(done) via sync.Once — must not block or panic.
+	s := NewScheduler(&mockScheduledRepo{}, nil, nil)
 	assert.NotPanics(t, func() { s.Stop() })
+}
+
+func TestScheduler_Stop_Idempotent(t *testing.T) {
+	// Calling Stop twice must not panic (sync.Once guards the close).
+	s := NewScheduler(&mockScheduledRepo{}, nil, nil)
+	assert.NotPanics(t, func() {
+		s.Stop()
+		s.Stop()
+	})
 }
 
 func TestScheduler_Tick_ListActiveError_DoesNotCrash(t *testing.T) {
@@ -242,14 +252,14 @@ func TestScheduler_Tick_NeverRunBefore_ExecutesIfTimeHasPassed(t *testing.T) {
 		NextRunAt:      &pastTime,
 	}
 	repo.On("ListActive", mock.Anything).Return([]domscheduled.ScheduledRun{sr}, nil)
-	repo.On("Update", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(nil)
 
 	s := newTestScheduler(repo)
 	assert.NotPanics(t, func() {
 		s.tick(context.Background())
 	})
-	// With the past NextRunAt, it should decide to execute and call Update
-	// (Update is called after CreateRunDraft which will fail silently)
+	// CreateRunDraft returns an error (empty request fields fail validation),
+	// so executeRun returns early and Update is never called.
+	repo.AssertNotCalled(t, "Update")
 }
 
 func TestScheduler_CronParser_InitializedWithCorrectFields(t *testing.T) {
