@@ -3,6 +3,9 @@ package scheduled
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBuildConfigJSON_ValidRoutes(t *testing.T) {
@@ -11,9 +14,7 @@ func TestBuildConfigJSON_ValidRoutes(t *testing.T) {
 	routes := json.RawMessage(`[{"method":"GET","path":"/health"}]`)
 	_, err := buildConfigJSON("http", "test", "http://example.com", "smoke", "workers",
 		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, routes, nil)
-	if err != nil {
-		t.Fatalf("expected no error for valid routes, got: %v", err)
-	}
+	require.NoError(t, err, "expected no error for valid routes")
 }
 
 func TestBuildConfigJSON_InvalidRoutes_ReturnsError(t *testing.T) {
@@ -22,9 +23,7 @@ func TestBuildConfigJSON_InvalidRoutes_ReturnsError(t *testing.T) {
 	invalidRoutes := json.RawMessage(`not valid json`)
 	_, err := buildConfigJSON("http", "test", "http://example.com", "smoke", "workers",
 		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, invalidRoutes, nil)
-	if err == nil {
-		t.Fatal("expected error for invalid routes JSON, got nil")
-	}
+	require.Error(t, err, "expected error for invalid routes JSON")
 }
 
 func TestBuildConfigJSON_InvalidScenarios_ReturnsError(t *testing.T) {
@@ -33,9 +32,7 @@ func TestBuildConfigJSON_InvalidScenarios_ReturnsError(t *testing.T) {
 	invalidScenarios := json.RawMessage(`{bad json}`)
 	_, err := buildConfigJSON("websocket", "test", "ws://example.com", "smoke", "workers",
 		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, nil, invalidScenarios)
-	if err == nil {
-		t.Fatal("expected error for invalid scenarios JSON, got nil")
-	}
+	require.Error(t, err, "expected error for invalid scenarios JSON")
 }
 
 func TestBuildConfigJSON_NoRoutesOrScenarios(t *testing.T) {
@@ -43,17 +40,11 @@ func TestBuildConfigJSON_NoRoutesOrScenarios(t *testing.T) {
 
 	data, err := buildConfigJSON("http", "test", "http://example.com", "smoke", "workers",
 		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, nil, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	require.NoError(t, err)
 
 	var m map[string]interface{}
-	if err := json.Unmarshal(data, &m); err != nil {
-		t.Fatalf("output is not valid JSON: %v", err)
-	}
-	if _, ok := m["routes"]; ok {
-		t.Error("routes key should be absent when routes is nil")
-	}
+	require.NoError(t, json.Unmarshal(data, &m), "output is not valid JSON")
+	assert.NotContains(t, m, "routes", "routes key should be absent when routes is nil")
 }
 
 func TestBuildConfigJSON_WSFailurePercentage_Included(t *testing.T) {
@@ -61,19 +52,10 @@ func TestBuildConfigJSON_WSFailurePercentage_Included(t *testing.T) {
 
 	data, err := buildConfigJSON("websocket", "test", "ws://example.com", "smoke", "workers",
 		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 20, nil, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	require.NoError(t, err)
 
 	var m map[string]interface{}
-	if err := json.Unmarshal(data, &m); err != nil {
-		t.Fatalf("output is not valid JSON: %v", err)
-	}
-	v, ok := m["ws_failure_percentage"]
-	if !ok {
-		t.Fatal("ws_failure_percentage key missing")
-	}
-	if v.(float64) != 20 {
-		t.Errorf("ws_failure_percentage want 20, got %v", v)
-	}
+	require.NoError(t, json.Unmarshal(data, &m), "output is not valid JSON")
+	require.Contains(t, m, "ws_failure_percentage", "ws_failure_percentage key missing")
+	assert.Equal(t, float64(20), m["ws_failure_percentage"])
 }

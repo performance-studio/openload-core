@@ -7,40 +7,35 @@ import (
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // -- percentile / percentiles -------------------------------------------------
 
 func TestPercentile_Empty_ReturnsZero(t *testing.T) {
 	t.Parallel()
-	if v := percentile(nil, 99); v != 0 {
-		t.Errorf("empty: want 0, got %v", v)
-	}
+	assert.Zero(t, percentile(nil, 99))
 }
 
 func TestPercentile_Single(t *testing.T) {
 	t.Parallel()
-	if v := percentile([]float64{42}, 50); v != 42 {
-		t.Errorf("single: want 42, got %v", v)
-	}
+	assert.Equal(t, float64(42), percentile([]float64{42}, 50))
 }
 
 func TestPercentile_P50(t *testing.T) {
 	t.Parallel()
 	data := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 	v := percentile(data, 50)
-	if v < 4 || v > 6 {
-		t.Errorf("P50 of 1-10: want ~5, got %v", v)
-	}
+	assert.GreaterOrEqual(t, v, float64(4), "P50 of 1-10: want ~5")
+	assert.LessOrEqual(t, v, float64(6), "P50 of 1-10: want ~5")
 }
 
 func TestPercentile_P99_ReturnsMax(t *testing.T) {
 	t.Parallel()
 	data := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 100}
-	v := percentile(data, 99)
-	if v != 100 {
-		t.Errorf("P99: want 100 (max), got %v", v)
-	}
+	assert.Equal(t, float64(100), percentile(data, 99), "P99: want 100 (max)")
 }
 
 func TestPercentile_DoesNotMutateInput(t *testing.T) {
@@ -48,29 +43,23 @@ func TestPercentile_DoesNotMutateInput(t *testing.T) {
 	data := []float64{5, 1, 3, 2, 4}
 	original := append([]float64(nil), data...)
 	percentile(data, 75)
-	for i, v := range data {
-		if v != original[i] {
-			t.Errorf("input mutated at [%d]: want %v, got %v", i, original[i], v)
-		}
-	}
+	assert.Equal(t, original, data, "percentile must not mutate input slice")
 }
 
 func TestPercentiles_MultipleAtOnce(t *testing.T) {
 	t.Parallel()
 	data := []float64{10, 20, 30, 40, 50, 60, 70, 80, 90, 100}
 	result := percentiles(data, 50, 95, 99)
-	if result[50] == 0 || result[95] == 0 || result[99] == 0 {
-		t.Errorf("percentiles returned zeros: %v", result)
-	}
+	assert.NotZero(t, result[50])
+	assert.NotZero(t, result[95])
+	assert.NotZero(t, result[99])
 }
 
 func TestPercentiles_Empty_AllZero(t *testing.T) {
 	t.Parallel()
 	result := percentiles(nil, 50, 95, 99)
 	for p, v := range result {
-		if v != 0 {
-			t.Errorf("empty: percentile P%v should be 0, got %v", p, v)
-		}
+		assert.Zero(t, v, "empty: percentile P%v should be 0", p)
 	}
 }
 
@@ -78,58 +67,42 @@ func TestPercentiles_Empty_AllZero(t *testing.T) {
 
 func TestAverage_Empty_ReturnsZero(t *testing.T) {
 	t.Parallel()
-	if v := average(nil); v != 0 {
-		t.Errorf("empty: want 0, got %v", v)
-	}
+	assert.Zero(t, average(nil))
 }
 
 func TestAverage_Single(t *testing.T) {
 	t.Parallel()
-	if v := average([]float64{7}); v != 7 {
-		t.Errorf("single: want 7, got %v", v)
-	}
+	assert.Equal(t, float64(7), average([]float64{7}))
 }
 
 func TestAverage_Multiple(t *testing.T) {
 	t.Parallel()
-	if v := average([]float64{2, 4, 6}); v != 4 {
-		t.Errorf("want 4, got %v", v)
-	}
+	assert.Equal(t, float64(4), average([]float64{2, 4, 6}))
 }
 
 func TestMinFloat_Empty_ReturnsZero(t *testing.T) {
 	t.Parallel()
-	if v := minFloat(nil); v != 0 {
-		t.Errorf("empty: want 0, got %v", v)
-	}
+	assert.Zero(t, minFloat(nil))
 }
 
 func TestMinFloat_Single(t *testing.T) {
 	t.Parallel()
-	if v := minFloat([]float64{9}); v != 9 {
-		t.Errorf("single: want 9, got %v", v)
-	}
+	assert.Equal(t, float64(9), minFloat([]float64{9}))
 }
 
 func TestMinFloat_Multiple(t *testing.T) {
 	t.Parallel()
-	if v := minFloat([]float64{5, 1, 3}); v != 1 {
-		t.Errorf("want 1, got %v", v)
-	}
+	assert.Equal(t, float64(1), minFloat([]float64{5, 1, 3}))
 }
 
 func TestMaxFloat_Empty_ReturnsZero(t *testing.T) {
 	t.Parallel()
-	if v := maxFloat(nil); v != 0 {
-		t.Errorf("empty: want 0, got %v", v)
-	}
+	assert.Zero(t, maxFloat(nil))
 }
 
 func TestMaxFloat_Multiple(t *testing.T) {
 	t.Parallel()
-	if v := maxFloat([]float64{3, 9, 1}); v != 9 {
-		t.Errorf("want 9, got %v", v)
-	}
+	assert.Equal(t, float64(9), maxFloat([]float64{3, 9, 1}))
 }
 
 // -- downsampleHistory --------------------------------------------------------
@@ -145,39 +118,26 @@ func makeHistory(n int) []domexec.HistorySnapshotPoint {
 func TestDownsampleHistory_WithinLimit_ReturnsUnchanged(t *testing.T) {
 	t.Parallel()
 	h := makeHistory(10)
-	got := downsampleHistory(h, 300)
-	if len(got) != 10 {
-		t.Errorf("within limit: want 10, got %d", len(got))
-	}
+	assert.Len(t, downsampleHistory(h, 300), 10)
 }
 
 func TestDownsampleHistory_ExceedsLimit_Downsampled(t *testing.T) {
 	t.Parallel()
 	h := makeHistory(600)
-	got := downsampleHistory(h, 300)
-	if len(got) != 300 {
-		t.Errorf("exceeded limit: want 300, got %d", len(got))
-	}
+	assert.Len(t, downsampleHistory(h, 300), 300)
 }
 
 func TestDownsampleHistory_FirstAndLastPreserved(t *testing.T) {
 	t.Parallel()
 	h := makeHistory(600)
 	got := downsampleHistory(h, 300)
-	if got[0].Timestamp != h[0].Timestamp {
-		t.Errorf("first point: want ts=%d, got ts=%d", h[0].Timestamp, got[0].Timestamp)
-	}
-	if got[len(got)-1].Timestamp != h[len(h)-1].Timestamp {
-		t.Errorf("last point: want ts=%d, got ts=%d", h[len(h)-1].Timestamp, got[len(got)-1].Timestamp)
-	}
+	assert.Equal(t, h[0].Timestamp, got[0].Timestamp, "first point mismatch")
+	assert.Equal(t, h[len(h)-1].Timestamp, got[len(got)-1].Timestamp, "last point mismatch")
 }
 
 func TestDownsampleHistory_Empty_ReturnsEmpty(t *testing.T) {
 	t.Parallel()
-	got := downsampleHistory(nil, 300)
-	if got != nil {
-		t.Errorf("nil input: want nil, got %v", got)
-	}
+	assert.Nil(t, downsampleHistory(nil, 300))
 }
 
 // -- buildRunID ---------------------------------------------------------------
@@ -186,53 +146,34 @@ var runIDPattern = regexp.MustCompile(`^run_\d{8}_\d{6}_\d{9}$`)
 
 func TestBuildRunID_Format(t *testing.T) {
 	t.Parallel()
-	id := buildRunID()
-	if !runIDPattern.MatchString(id) {
-		t.Errorf("buildRunID() %q does not match expected format run_YYYYMMDD_HHMMSS_nnnnnnnnn", id)
-	}
+	assert.Regexp(t, runIDPattern, buildRunID())
 }
 
 func TestBuildRunID_StartsWithRunPrefix(t *testing.T) {
 	t.Parallel()
-	if !strings.HasPrefix(buildRunID(), "run_") {
-		t.Error("buildRunID() must start with 'run_'")
-	}
+	assert.True(t, strings.HasPrefix(buildRunID(), "run_"), "buildRunID() must start with 'run_'")
 }
 
 // -- buildRunName -------------------------------------------------------------
 
 func TestBuildRunName_UsesProvidedName(t *testing.T) {
 	t.Parallel()
-	req := CreateRunRequest{Name: "My Test Run"}
-	if got := buildRunName(req); got != "My Test Run" {
-		t.Errorf("want 'My Test Run', got %q", got)
-	}
+	assert.Equal(t, "My Test Run", buildRunName(CreateRunRequest{Name: "My Test Run"}))
 }
 
 func TestBuildRunName_EmptyName_GeneratesFromKind(t *testing.T) {
 	t.Parallel()
-	req := CreateRunRequest{Kind: "http"}
-	got := buildRunName(req)
-	if got != "Http load test" {
-		t.Errorf("want 'Http load test', got %q", got)
-	}
+	assert.Equal(t, "Http load test", buildRunName(CreateRunRequest{Kind: "http"}))
 }
 
 func TestBuildRunName_EmptyNameAndKind_DefaultsToHttp(t *testing.T) {
 	t.Parallel()
-	req := CreateRunRequest{}
-	got := buildRunName(req)
-	if got != "Http load test" {
-		t.Errorf("empty kind: want 'Http load test', got %q", got)
-	}
+	assert.Equal(t, "Http load test", buildRunName(CreateRunRequest{}))
 }
 
 func TestBuildRunName_TrimsWhitespace(t *testing.T) {
 	t.Parallel()
-	req := CreateRunRequest{Name: "  My Test  "}
-	if got := buildRunName(req); got != "My Test" {
-		t.Errorf("want trimmed name, got %q", got)
-	}
+	assert.Equal(t, "My Test", buildRunName(CreateRunRequest{Name: "  My Test  "}))
 }
 
 // -- normalizeRunStatus -------------------------------------------------------
@@ -241,36 +182,28 @@ func TestNormalizeRunStatus_NonEmptyStatus_Unchanged(t *testing.T) {
 	t.Parallel()
 	run := &domanalytics.Run{Status: domanalytics.RunStatusRunning}
 	normalizeRunStatus(run)
-	if run.Status != domanalytics.RunStatusRunning {
-		t.Errorf("non-empty status should be preserved, got %q", run.Status)
-	}
+	assert.Equal(t, domanalytics.RunStatusRunning, run.Status, "non-empty status should be preserved")
 }
 
 func TestNormalizeRunStatus_EmptyStatus_WithRequests_SetsCompleted(t *testing.T) {
 	t.Parallel()
 	run := &domanalytics.Run{TotalRequests: 100}
 	normalizeRunStatus(run)
-	if run.Status != domanalytics.RunStatusCompleted {
-		t.Errorf("with requests: want COMPLETED, got %q", run.Status)
-	}
+	assert.Equal(t, domanalytics.RunStatusCompleted, run.Status, "with requests: want COMPLETED")
 }
 
 func TestNormalizeRunStatus_EmptyStatus_WithHistory_SetsCompleted(t *testing.T) {
 	t.Parallel()
 	run := &domanalytics.Run{History: []domanalytics.HistoryData{{}}}
 	normalizeRunStatus(run)
-	if run.Status != domanalytics.RunStatusCompleted {
-		t.Errorf("with history: want COMPLETED, got %q", run.Status)
-	}
+	assert.Equal(t, domanalytics.RunStatusCompleted, run.Status, "with history: want COMPLETED")
 }
 
 func TestNormalizeRunStatus_EmptyStatus_NoData_SetsQueued(t *testing.T) {
 	t.Parallel()
 	run := &domanalytics.Run{}
 	normalizeRunStatus(run)
-	if run.Status != domanalytics.RunStatusQueued {
-		t.Errorf("no data: want QUEUED, got %q", run.Status)
-	}
+	assert.Equal(t, domanalytics.RunStatusQueued, run.Status, "no data: want QUEUED")
 }
 
 // -- validateCreateRunRequest -------------------------------------------------
@@ -292,9 +225,7 @@ func validRequest() CreateRunRequest {
 
 func TestValidateCreateRunRequest_Valid(t *testing.T) {
 	t.Parallel()
-	if err := validateCreateRunRequest(validRequest()); err != nil {
-		t.Errorf("valid request: unexpected error: %v", err)
-	}
+	assert.NoError(t, validateCreateRunRequest(validRequest()))
 }
 
 func TestValidateCreateRunRequest_MissingKind(t *testing.T) {
@@ -302,9 +233,8 @@ func TestValidateCreateRunRequest_MissingKind(t *testing.T) {
 	req := validRequest()
 	req.Kind = ""
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "kind") {
-		t.Errorf("missing kind: want error mentioning 'kind', got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "kind")
 }
 
 func TestValidateCreateRunRequest_InvalidKind(t *testing.T) {
@@ -312,9 +242,8 @@ func TestValidateCreateRunRequest_InvalidKind(t *testing.T) {
 	req := validRequest()
 	req.Kind = "soap"
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "kind") {
-		t.Errorf("invalid kind: want error mentioning 'kind', got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "kind")
 }
 
 func TestValidateCreateRunRequest_MissingTargetURL(t *testing.T) {
@@ -322,9 +251,8 @@ func TestValidateCreateRunRequest_MissingTargetURL(t *testing.T) {
 	req := validRequest()
 	req.TargetURL = ""
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "target_url") {
-		t.Errorf("missing URL: want error mentioning 'target_url', got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "target_url")
 }
 
 func TestValidateCreateRunRequest_InvalidTargetURL(t *testing.T) {
@@ -332,9 +260,8 @@ func TestValidateCreateRunRequest_InvalidTargetURL(t *testing.T) {
 	req := validRequest()
 	req.TargetURL = "not-a-url"
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "target_url") {
-		t.Errorf("invalid URL: want error mentioning 'target_url', got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "target_url")
 }
 
 func TestValidateCreateRunRequest_ZeroLoadValue(t *testing.T) {
@@ -342,9 +269,8 @@ func TestValidateCreateRunRequest_ZeroLoadValue(t *testing.T) {
 	req := validRequest()
 	req.LoadShape.LoadValue = 0
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "load_value") {
-		t.Errorf("zero load_value: want error, got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "load_value")
 }
 
 func TestValidateCreateRunRequest_ZeroDuration(t *testing.T) {
@@ -352,9 +278,8 @@ func TestValidateCreateRunRequest_ZeroDuration(t *testing.T) {
 	req := validRequest()
 	req.LoadShape.DurationSeconds = 0
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "duration") {
-		t.Errorf("zero duration: want error, got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "duration")
 }
 
 func TestValidateCreateRunRequest_NoRoutes(t *testing.T) {
@@ -362,9 +287,8 @@ func TestValidateCreateRunRequest_NoRoutes(t *testing.T) {
 	req := validRequest()
 	req.Routes = nil
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "route") {
-		t.Errorf("no routes: want error mentioning 'route', got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "route")
 }
 
 func TestValidateCreateRunRequest_RouteEmptyMethod(t *testing.T) {
@@ -372,9 +296,8 @@ func TestValidateCreateRunRequest_RouteEmptyMethod(t *testing.T) {
 	req := validRequest()
 	req.Routes[0].Method = ""
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "method") {
-		t.Errorf("empty method: want error, got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "method")
 }
 
 func TestValidateCreateRunRequest_RouteEmptyPath(t *testing.T) {
@@ -382,9 +305,8 @@ func TestValidateCreateRunRequest_RouteEmptyPath(t *testing.T) {
 	req := validRequest()
 	req.Routes[0].Path = ""
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "path") {
-		t.Errorf("empty path: want error, got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "path")
 }
 
 func TestValidateCreateRunRequest_RouteInvalidStatusCode(t *testing.T) {
@@ -392,9 +314,8 @@ func TestValidateCreateRunRequest_RouteInvalidStatusCode(t *testing.T) {
 	req := validRequest()
 	req.Routes[0].SuccessCriteria.ExpectedStatusCode = 99
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "expected_status_code") {
-		t.Errorf("invalid status code: want error, got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "expected_status_code")
 }
 
 func TestValidateCreateRunRequest_RouteZeroP99(t *testing.T) {
@@ -402,9 +323,8 @@ func TestValidateCreateRunRequest_RouteZeroP99(t *testing.T) {
 	req := validRequest()
 	req.Routes[0].SuccessCriteria.P99LatencyMS = 0
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "p99") {
-		t.Errorf("zero p99: want error, got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "p99")
 }
 
 func TestValidateCreateRunRequest_WSRoute_NoStatusCodeRequired(t *testing.T) {
@@ -412,11 +332,8 @@ func TestValidateCreateRunRequest_WSRoute_NoStatusCodeRequired(t *testing.T) {
 	req := validRequest()
 	req.Kind = domexec.KindWebSocket
 	req.Routes[0].Method = "WS"
-	// Do NOT set ExpectedStatusCode or P99LatencyMS — should be valid for WS.
 	req.Routes[0].SuccessCriteria = RouteSuccessCriteriaRequest{}
-	if err := validateCreateRunRequest(req); err != nil {
-		t.Errorf("WS route: no status code required, got error: %v", err)
-	}
+	assert.NoError(t, validateCreateRunRequest(req), "WS route: no status code required")
 }
 
 func TestValidateCreateRunRequest_InvalidLoadMode(t *testing.T) {
@@ -424,18 +341,15 @@ func TestValidateCreateRunRequest_InvalidLoadMode(t *testing.T) {
 	req := validRequest()
 	req.LoadMode = "unknown"
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "load_mode") {
-		t.Errorf("invalid load_mode: want error, got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "load_mode")
 }
 
 func TestValidateCreateRunRequest_RPSMode_Valid(t *testing.T) {
 	t.Parallel()
 	req := validRequest()
 	req.LoadMode = "rps"
-	if err := validateCreateRunRequest(req); err != nil {
-		t.Errorf("rps mode: unexpected error: %v", err)
-	}
+	assert.NoError(t, validateCreateRunRequest(req))
 }
 
 func TestValidateCreateRunRequest_NegativeRampUp_Error(t *testing.T) {
@@ -443,9 +357,8 @@ func TestValidateCreateRunRequest_NegativeRampUp_Error(t *testing.T) {
 	req := validRequest()
 	req.LoadShape.RampUpSeconds = -1
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "ramp_up") {
-		t.Errorf("negative ramp_up: want error, got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ramp_up")
 }
 
 func TestValidateCreateRunRequest_ZeroRouteWeight_Error(t *testing.T) {
@@ -453,9 +366,8 @@ func TestValidateCreateRunRequest_ZeroRouteWeight_Error(t *testing.T) {
 	req := validRequest()
 	req.Routes[0].Weight = 0
 	err := validateCreateRunRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "weight") {
-		t.Errorf("zero weight: want error, got %v", err)
-	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "weight")
 }
 
 // -- RunValidationError -------------------------------------------------------
@@ -463,12 +375,93 @@ func TestValidateCreateRunRequest_ZeroRouteWeight_Error(t *testing.T) {
 func TestRunValidationError_ImplementsError(t *testing.T) {
 	t.Parallel()
 	err := runValidationErrorf("test %s", "msg")
-	if err.Error() != "test msg" {
-		t.Errorf("want 'test msg', got %q", err.Error())
+	assert.Equal(t, "test msg", err.Error())
+	assert.IsType(t, RunValidationError{}, err)
+}
+
+// -- stubs used by usecase_test.go --------------------------------------------
+
+type analyticsRepoStub struct {
+	createdRun *domanalytics.Run
+}
+
+func (s *analyticsRepoStub) ListRuns() ([]domanalytics.Run, error) { return nil, nil }
+func (s *analyticsRepoStub) GetRun(runID string) (*domanalytics.Run, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) GetRunRequestStats(runID string) ([]domanalytics.RequestStat, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) ListRunsByIDs(runIDs []string) ([]domanalytics.Run, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) ListRunIDsInRange(fromID, toID string) ([]string, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) GetRequestStatsByPrimaryIDs(primaryIDs []uint) (map[uint][]domanalytics.RequestStat, error) {
+	return map[uint][]domanalytics.RequestStat{}, nil
+}
+func (s *analyticsRepoStub) CreateRun(run *domanalytics.Run) error {
+	s.createdRun = run
+	return nil
+}
+func (s *analyticsRepoStub) UpdateRun(run *domanalytics.Run) error {
+	s.createdRun = run
+	return nil
+}
+func (s *analyticsRepoStub) CreateRequestStats(stats []domanalytics.RequestStat) error {
+	return nil
+}
+func (s *analyticsRepoStub) CountRuns() (int64, error) { return 0, nil }
+func (s *analyticsRepoStub) DeleteRun(runID string) error { return nil }
+func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
+	return &domanalytics.PaginatedRuns{}, nil
+}
+
+type timeSeriesRepoStub struct{}
+
+func (s *timeSeriesRepoStub) GetRunHistory(runID string) ([]domanalytics.HistoryData, error) {
+	return nil, nil
+}
+func (s *timeSeriesRepoStub) HasHistory(runID string) (bool, error) { return false, nil }
+func (s *timeSeriesRepoStub) CreateHistory(runID string, history []domanalytics.HistoryData) error {
+	return nil
+}
+func (s *timeSeriesRepoStub) HasHistoryBatch(runIDs []string) (map[string]bool, error) {
+	result := make(map[string]bool)
+	for _, id := range runIDs {
+		result[id] = false
 	}
-	// Verify it is of type RunValidationError
-	var rve RunValidationError
-	if _, ok := interface{}(err).(RunValidationError); !ok {
-		t.Errorf("want RunValidationError, got %T", rve)
-	}
+	return result, nil
+}
+func (s *timeSeriesRepoStub) CreateErrorEvents(runID string, events []domanalytics.ErrorEvent) error {
+	return nil
+}
+func (s *timeSeriesRepoStub) GetRunErrorEvents(runID string) ([]domanalytics.ErrorEvent, error) {
+	return nil, nil
+}
+func (s *timeSeriesRepoStub) GetRunErrorEventsPaginated(runID string, offset, limit int) ([]domanalytics.ErrorEvent, error) {
+	return nil, nil
+}
+func (s *timeSeriesRepoStub) GetRunErrorEventsCount(runID string) (int, error) { return 0, nil }
+func (s *timeSeriesRepoStub) DeleteRunData(runID string) error                 { return nil }
+func (s *timeSeriesRepoStub) DeleteRunDataBatch(runIDs []string) error         { return nil }
+
+type runningStatusRepoStub struct {
+	analyticsRepoStub
+	status string
+}
+
+func (s *runningStatusRepoStub) GetRun(runID string) (*domanalytics.Run, error) {
+	return &domanalytics.Run{
+		RunID:           runID,
+		Status:          s.status,
+		DurationSeconds: 60,
+	}, nil
 }

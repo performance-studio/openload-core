@@ -1,4 +1,4 @@
-﻿package http
+package http
 
 import (
 	"context"
@@ -12,6 +12,9 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExecuteHTTPRun(t *testing.T) {
@@ -22,7 +25,6 @@ func TestExecuteHTTPRun(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -51,91 +53,51 @@ func TestExecuteHTTPRun(t *testing.T) {
 	}
 
 	runner := New(infraexec.NewProgressRegistry())
-	ctx := context.Background()
-	result, err := runner.Execute(ctx, plan)
-	if err != nil {
-		t.Fatalf("Execute returned error: %v", err)
-	}
-
-	if len(result.Routes) != 1 {
-		t.Fatalf("expected 1 route result, got %d", len(result.Routes))
-	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	require.Len(t, result.Routes, 1)
 
 	route := result.Routes[0]
-	if route.Requests == 0 {
-		t.Fatal("expected requests to be recorded")
-	}
-
-	if result.Status != domanalytics.RunStatusCompleted {
-		t.Fatalf("status = %q, want %q", result.Status, domanalytics.RunStatusCompleted)
-	}
-
-	if len(result.History) == 0 {
-		t.Fatal("expected history samples")
-	}
+	assert.NotZero(t, route.Requests, "expected requests to be recorded")
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+	assert.NotEmpty(t, result.History, "expected history samples")
 }
-
-// â”€â”€ networkStatusCode â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestNetworkStatusCode_Nil(t *testing.T) {
 	t.Parallel()
-	if got := networkStatusCode(nil); got != 0 {
-		t.Errorf("nil error: want 0, got %d", got)
-	}
+	assert.Equal(t, 0, networkStatusCode(nil))
 }
 
 func TestNetworkStatusCode_ConnectionRefused(t *testing.T) {
 	t.Parallel()
-	err := fmt.Errorf("dial tcp: connection refused")
-	if got := networkStatusCode(err); got != 502 {
-		t.Errorf("connection refused: want 502, got %d", got)
-	}
+	assert.Equal(t, 502, networkStatusCode(fmt.Errorf("dial tcp: connection refused")))
 }
 
 func TestNetworkStatusCode_NoSuchHost(t *testing.T) {
 	t.Parallel()
-	err := fmt.Errorf("dial tcp: no such host")
-	if got := networkStatusCode(err); got != 502 {
-		t.Errorf("no such host: want 502, got %d", got)
-	}
+	assert.Equal(t, 502, networkStatusCode(fmt.Errorf("dial tcp: no such host")))
 }
 
 func TestNetworkStatusCode_Dial(t *testing.T) {
 	t.Parallel()
-	err := fmt.Errorf("dial tcp 127.0.0.1:9999: connect: connection refused")
-	if got := networkStatusCode(err); got != 502 {
-		t.Errorf("dial error: want 502, got %d", got)
-	}
+	assert.Equal(t, 502, networkStatusCode(fmt.Errorf("dial tcp 127.0.0.1:9999: connect: connection refused")))
 }
 
 func TestNetworkStatusCode_Timeout(t *testing.T) {
 	t.Parallel()
-	err := fmt.Errorf("context deadline exceeded (Client.Timeout exceeded while awaiting headers)")
-	if got := networkStatusCode(err); got != 504 {
-		t.Errorf("timeout: want 504, got %d", got)
-	}
+	assert.Equal(t, 504, networkStatusCode(fmt.Errorf("context deadline exceeded (Client.Timeout exceeded while awaiting headers)")))
 }
 
 func TestNetworkStatusCode_IOTimeout(t *testing.T) {
 	t.Parallel()
-	err := fmt.Errorf("read tcp: i/o timeout")
-	if got := networkStatusCode(err); got != 504 {
-		t.Errorf("i/o timeout: want 504, got %d", got)
-	}
+	assert.Equal(t, 504, networkStatusCode(fmt.Errorf("read tcp: i/o timeout")))
 }
 
 func TestNetworkStatusCode_UnknownError(t *testing.T) {
 	t.Parallel()
-	err := fmt.Errorf("some unexpected transport error")
-	if got := networkStatusCode(err); got != 502 {
-		t.Errorf("unknown error: want default 502, got %d", got)
-	}
+	assert.Equal(t, 502, networkStatusCode(fmt.Errorf("some unexpected transport error")))
 }
 
-// â”€â”€ BodyTemplate raw-bytes fallback â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-// TestSetupRoute_BodyTemplate_JSONObject verifies that a JSON-object BodyTemplate
-// is parsed into BodyPayload and sent as the request body.
 func TestSetupRoute_BodyTemplate_JSONObject(t *testing.T) {
 	t.Parallel()
 
@@ -168,17 +130,10 @@ func TestSetupRoute_BodyTemplate_JSONObject(t *testing.T) {
 
 	runner := New(infraexec.NewProgressRegistry())
 	_, err := runner.Execute(context.Background(), plan)
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-
-	if !strings.Contains(receivedBody, "action") {
-		t.Errorf("JSON-object body not sent: received %q", receivedBody)
-	}
+	require.NoError(t, err)
+	assert.Contains(t, receivedBody, "action")
 }
 
-// TestSetupRoute_BodyTemplate_RawString verifies that a non-JSON-object BodyTemplate
-// (plain string) is sent verbatim as the request body.
 func TestSetupRoute_BodyTemplate_RawString(t *testing.T) {
 	t.Parallel()
 
@@ -212,17 +167,10 @@ func TestSetupRoute_BodyTemplate_RawString(t *testing.T) {
 
 	runner := New(infraexec.NewProgressRegistry())
 	_, err := runner.Execute(context.Background(), plan)
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-
-	if receivedBody != rawBody {
-		t.Errorf("raw body template: want %q, got %q", rawBody, receivedBody)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, rawBody, receivedBody)
 }
 
-// TestSetupRoute_BodyTemplate_JSONArray verifies that a JSON-array BodyTemplate
-// is sent verbatim (not silently dropped) since it can't parse as a JSON object.
 func TestSetupRoute_BodyTemplate_JSONArray(t *testing.T) {
 	t.Parallel()
 
@@ -256,17 +204,10 @@ func TestSetupRoute_BodyTemplate_JSONArray(t *testing.T) {
 
 	runner := New(infraexec.NewProgressRegistry())
 	_, err := runner.Execute(context.Background(), plan)
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-
-	if receivedBody != arrayBody {
-		t.Errorf("JSON array body: want %q, got %q", arrayBody, receivedBody)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, arrayBody, receivedBody)
 }
 
-// TestResponseBodyCapturedOnFailure verifies that the server's error response body
-// is captured in the error event when a request fails.
 func TestResponseBodyCapturedOnFailure(t *testing.T) {
 	t.Parallel()
 
@@ -296,19 +237,10 @@ func TestResponseBodyCapturedOnFailure(t *testing.T) {
 
 	runner := New(infraexec.NewProgressRegistry())
 	result, err := runner.Execute(context.Background(), plan)
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-
-	if len(result.ErrorEvents) == 0 {
-		t.Fatal("expected at least one error event")
-	}
+	require.NoError(t, err)
+	require.NotEmpty(t, result.ErrorEvents, "expected at least one error event")
 
 	evt := result.ErrorEvents[0]
-	if evt.StatusCode != http.StatusUnauthorized {
-		t.Errorf("status code: want %d, got %d", http.StatusUnauthorized, evt.StatusCode)
-	}
-	if !strings.Contains(evt.ResponseBody, "invalid_token") {
-		t.Errorf("response body not captured: got %q", evt.ResponseBody)
-	}
+	assert.Equal(t, http.StatusUnauthorized, evt.StatusCode)
+	assert.True(t, strings.Contains(evt.ResponseBody, "invalid_token"), "response body not captured: got %q", evt.ResponseBody)
 }

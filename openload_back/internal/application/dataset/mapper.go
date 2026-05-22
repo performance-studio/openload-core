@@ -3,8 +3,9 @@ package dataset
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"time"
+
+	"github.com/gofiber/fiber/v3/log"
 
 	domdataset "openload-backend/internal/domain/dataset"
 )
@@ -34,13 +35,13 @@ func (uc *UseCase) entityToResponse(ds *domdataset.Dataset) (*DatasetResponse, e
 	// Pre/post routes are optional — log failures but continue.
 	if ds.PreRoutesJSON != "" && ds.PreRoutesJSON != "null" {
 		if err := json.Unmarshal([]byte(ds.PreRoutesJSON), &preRoutes); err != nil {
-			slog.Warn("dataset unmarshal pre-routes", "dataset_id", ds.DatasetID, "error", err)
+			log.Warnw("dataset unmarshal pre-routes", "dataset_id", ds.DatasetID, "error", err)
 			preRoutes = nil
 		}
 	}
 	if ds.PostRoutesJSON != "" && ds.PostRoutesJSON != "null" {
 		if err := json.Unmarshal([]byte(ds.PostRoutesJSON), &postRoutes); err != nil {
-			slog.Warn("dataset unmarshal post-routes", "dataset_id", ds.DatasetID, "error", err)
+			log.Warnw("dataset unmarshal post-routes", "dataset_id", ds.DatasetID, "error", err)
 			postRoutes = nil
 		}
 	}
