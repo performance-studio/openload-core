@@ -46,8 +46,11 @@ func (m *mockScheduledRepo) Update(ctx context.Context, sr *domscheduled.Schedul
 func (m *mockScheduledRepo) Delete(ctx context.Context, id uint) error {
 	return m.Called(ctx, id).Error(0)
 }
-func (m *mockScheduledRepo) Toggle(ctx context.Context, id uint, active bool) error {
-	return m.Called(ctx, id, active).Error(0)
+func (m *mockScheduledRepo) Toggle(ctx context.Context, id uint, active bool, nextRunAt *time.Time) error {
+	return m.Called(ctx, id, active, nextRunAt).Error(0)
+}
+func (m *mockScheduledRepo) UpdateTimestamps(ctx context.Context, id uint, lastRunAt, nextRunAt time.Time) error {
+	return m.Called(ctx, id, lastRunAt, nextRunAt).Error(0)
 }
 
 // stubs for analytics dependencies (no expectations, return zero values).
@@ -77,6 +80,9 @@ func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(id string) ([]string, err
 	return nil, nil
 }
 func (s *analyticsRepoStub) GetRunsByScheduledRunID(id string) ([]string, error) { return nil, nil }
+func (s *analyticsRepoStub) GetRunsByScheduledRunIDPaginated(id string, _, _ int) ([]string, int, error) {
+	return nil, 0, nil
+}
 
 type analyticsTSRepoStub struct{}
 
@@ -238,7 +244,7 @@ func TestScheduler_Tick_InvalidCronExpression_SkipsRun(t *testing.T) {
 		s.tick(context.Background())
 	})
 	// Should not call Update since the cron was invalid
-	repo.AssertNotCalled(t, "Update")
+	repo.AssertNotCalled(t, "UpdateTimestamps")
 }
 
 func TestScheduler_Tick_NeverRunBefore_ExecutesIfTimeHasPassed(t *testing.T) {
@@ -259,7 +265,7 @@ func TestScheduler_Tick_NeverRunBefore_ExecutesIfTimeHasPassed(t *testing.T) {
 	})
 	// CreateRunDraft returns an error (empty request fields fail validation),
 	// so executeRun returns early and Update is never called.
-	repo.AssertNotCalled(t, "Update")
+	repo.AssertNotCalled(t, "UpdateTimestamps")
 }
 
 func TestScheduler_CronParser_InitializedWithCorrectFields(t *testing.T) {

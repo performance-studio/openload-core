@@ -19,6 +19,7 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	"openload-backend/internal/infrastructure/execution/helpers/injector"
 )
 
 // startJSONEchoServer starts a gRPC server that handles any method via UnknownServiceHandler.
@@ -350,14 +351,6 @@ func TestGRPCErrorBody_Empty_ReturnsEmptyString(t *testing.T) {
 	assert.Equal(t, "", grpcErrorBody([]byte{}))
 }
 
-// -- routeKey -----------------------------------------------------------------
-
-func TestRouteKey_Format(t *testing.T) {
-	t.Parallel()
-	route := domexec.RouteDefinition{Method: "GRPC", Path: "/test.Service/Method"}
-	assert.Equal(t, "GRPC /test.Service/Method", routeKey(route))
-}
-
 // -- jsonCodec ----------------------------------------------------------------
 
 func TestJSONCodec_Name(t *testing.T) {
@@ -440,7 +433,7 @@ func TestProtoBytesCodec_Unmarshal_WrongType_ReturnsError(t *testing.T) {
 func TestWeightedRouteChooser_SingleRoute_AlwaysReturns(t *testing.T) {
 	t.Parallel()
 	routes := []domexec.RouteDefinition{{Method: "GRPC", Path: "/only", Weight: 1}}
-	c := newWeightedRouteChooser(routes)
+	c := injector.NewWeightedRouteChooser(routes)
 	for i := 0; i < 10; i++ {
 		assert.Equal(t, "/only", c.Next().Path)
 	}
@@ -448,7 +441,7 @@ func TestWeightedRouteChooser_SingleRoute_AlwaysReturns(t *testing.T) {
 
 func TestWeightedRouteChooser_EmptyRoutes_ReturnsEmptyDef(t *testing.T) {
 	t.Parallel()
-	c := newWeightedRouteChooser([]domexec.RouteDefinition{})
+	c := injector.NewWeightedRouteChooser([]domexec.RouteDefinition{})
 	got := c.Next()
 	assert.Equal(t, domexec.RouteDefinition{}, got)
 }
@@ -459,7 +452,7 @@ func TestWeightedRouteChooser_MultipleRoutes_BothAppear(t *testing.T) {
 		{Method: "GRPC", Path: "/a", Weight: 1},
 		{Method: "GRPC", Path: "/b", Weight: 1},
 	}
-	c := newWeightedRouteChooser(routes)
+	c := injector.NewWeightedRouteChooser(routes)
 	seen := map[string]bool{}
 	for i := 0; i < 200; i++ {
 		seen[c.Next().Path] = true
@@ -472,7 +465,7 @@ func TestWeightedRouteChooser_ZeroWeightTreatedAsOne(t *testing.T) {
 	routes := []domexec.RouteDefinition{
 		{Method: "GRPC", Path: "/x", Weight: 0},
 	}
-	c := newWeightedRouteChooser(routes)
+	c := injector.NewWeightedRouteChooser(routes)
 	assert.Equal(t, "/x", c.Next().Path)
 }
 

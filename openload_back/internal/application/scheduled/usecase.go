@@ -176,19 +176,36 @@ func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID st
 
 // ToggleScheduledRun toggles the active status of a scheduled run.
 func (uc *UseCase) ToggleScheduledRun(ctx context.Context, id uint, active bool) error {
-	return uc.scheduledRepo.Toggle(ctx, id, active)
+	return uc.scheduledRepo.Toggle(ctx, id, active, nil)
 }
 
 // ToggleScheduledRunByID toggles the active status of a scheduled run by scheduled_run_id.
-func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID string, active bool) error {
+// Returns the updated entity so callers can refresh their state without an extra GET.
+// Also persists next_run_at to DB so the scheduler always has an accurate trigger time.
+func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID string, active bool) (*ScheduledRunResponse, error) {
 	sr, err := uc.scheduledRepo.GetByScheduledRunID(ctx, scheduledRunID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if sr == nil {
-		return fmt.Errorf("scheduled run not found")
+		return nil, fmt.Errorf("scheduled run not found")
 	}
-	return uc.scheduledRepo.Toggle(ctx, sr.ID, active)
+
+	var nextRunAt *time.Time
+	sr.IsActive = active
+	if !active {
+		sr.NextRunAt = nil
+	} else {
+		if nextRun, calcErr := calculateNextRunTime(sr.CronExpression); calcErr == nil {
+			nextRunAt = nextRun
+			sr.NextRunAt = nextRun
+		}
+	}
+
+	if err := uc.scheduledRepo.Toggle(ctx, sr.ID, active, nextRunAt); err != nil {
+		return nil, err
+	}
+	return entityToResponse(sr), nil
 }
 
 // UpdateScheduledRun updates an existing scheduled run.

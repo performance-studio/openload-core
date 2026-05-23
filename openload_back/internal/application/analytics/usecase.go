@@ -301,19 +301,26 @@ func (u *Usecase) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytic
 	return result, nil
 }
 
-func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string) ([]domanalytics.Run, error) {
-	// Get all run IDs executed by this scheduled run from PostgreSQL (authoritative source)
-	runIDs, err := u.repo.GetRunsByScheduledRunID(scheduledRunID)
+func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string, page, pageSize int) (*ExecutionsPaginatedResponse, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 10
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+
+	runIDs, total, err := u.repo.GetRunsByScheduledRunIDPaginated(scheduledRunID, page, pageSize)
 	if err != nil {
 		return nil, err
 	}
 
-	// Fetch full run data for each run ID
 	runs := make([]domanalytics.Run, 0, len(runIDs))
 	for _, runID := range runIDs {
 		run, err := u.repo.GetRun(runID)
 		if err != nil {
-			// Log error but continue fetching other runs
 			continue
 		}
 		normalizeRunStatus(run)
@@ -321,7 +328,6 @@ func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string) ([]domanalyti
 		runs = append(runs, *run)
 	}
 
-	// Batch check history for all runs instead of N+1 queries
 	if len(runs) > 0 {
 		runIDsForHistory := make([]string, len(runs))
 		for i := range runs {
@@ -335,7 +341,12 @@ func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string) ([]domanalyti
 		}
 	}
 
-	return runs, nil
+	return &ExecutionsPaginatedResponse{
+		Runs:     runs,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+	}, nil
 }
 
 func (u *Usecase) GetRunHistory(runID string) ([]domanalytics.HistoryData, error) {

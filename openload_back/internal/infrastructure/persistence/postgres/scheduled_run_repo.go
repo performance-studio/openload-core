@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 	domscheduled "openload-backend/internal/domain/scheduled"
@@ -110,10 +111,25 @@ func (r *ScheduledRunRepository) Delete(ctx context.Context, id uint) error {
 	})
 }
 
-// Toggle sets the is_active flag on a scheduled run.
-func (r *ScheduledRunRepository) Toggle(ctx context.Context, id uint, active bool) error {
+// Toggle sets is_active and next_run_at atomically. Pass nil nextRunAt when disabling.
+func (r *ScheduledRunRepository) Toggle(ctx context.Context, id uint, active bool, nextRunAt *time.Time) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return tx.Model(&domscheduled.ScheduledRun{}).Where("id = ?", id).Update("is_active", active).Error
+		return tx.Model(&domscheduled.ScheduledRun{}).Where("id = ?", id).
+			Updates(map[string]interface{}{
+				"is_active":   active,
+				"next_run_at": nextRunAt,
+			}).Error
+	})
+}
+
+// UpdateTimestamps updates only last_run_at and next_run_at for a scheduled run.
+func (r *ScheduledRunRepository) UpdateTimestamps(ctx context.Context, id uint, lastRunAt, nextRunAt time.Time) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Model(&domscheduled.ScheduledRun{}).Where("id = ?", id).
+			Updates(map[string]interface{}{
+				"last_run_at": lastRunAt,
+				"next_run_at": nextRunAt,
+			}).Error
 	})
 }
 

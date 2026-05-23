@@ -194,11 +194,20 @@ def scheduled_run_detail() -> rx.Component:
                                     ),
                                     rx.button(
                                         rx.cond(
-                                            ScheduledRunsState.current_scheduled_run.is_active,
-                                            "Disable",
-                                            "Enable",
+                                            ScheduledRunsState.is_toggling,
+                                            rx.hstack(
+                                                rx.spinner(size="1"),
+                                                rx.text("Working…"),
+                                                spacing="2",
+                                            ),
+                                            rx.cond(
+                                                ScheduledRunsState.current_scheduled_run.is_active,
+                                                "Disable",
+                                                "Enable",
+                                            ),
                                         ),
                                         on_click=ScheduledRunsState.toggle_current_scheduled_run,
+                                        disabled=ScheduledRunsState.is_toggling,
                                     ),
                                     rx.alert_dialog.root(
                                         rx.alert_dialog.trigger(
@@ -277,22 +286,54 @@ def scheduled_run_detail() -> rx.Component:
                                 rx.divider(),
                                 rx.cond(
                                     ScheduledRunsState.related_runs.length() > 0,
-                                    rx.box(
-                                        rx.vstack(
-                                            rx.foreach(
-                                                ScheduledRunsState.sorted_related_runs,
-                                                lambda run: run_card(
-                                                    run=run,
-                                                    back_url=ScheduledRunsState.detail_page_back_url_encoded,
+                                    rx.vstack(
+                                        rx.box(
+                                            rx.vstack(
+                                                rx.foreach(
+                                                    ScheduledRunsState.sorted_related_runs,
+                                                    lambda run: run_card(
+                                                        run=run,
+                                                        back_url=ScheduledRunsState.detail_page_back_url_encoded,
+                                                    ),
                                                 ),
+                                                spacing="3",
+                                                width="100%",
                                             ),
+                                            max_height="480px",
+                                            overflow_y="scroll",
+                                            width="100%",
+                                            padding_right="0.25rem",
+                                        ),
+                                        rx.hstack(
+                                            rx.button(
+                                                "← Prev",
+                                                on_click=ScheduledRunsState.exec_go_prev,
+                                                disabled=~ScheduledRunsState.exec_has_prev,
+                                                size="1",
+                                                variant="soft",
+                                            ),
+                                            rx.text(
+                                                ScheduledRunsState.exec_page.to_string()
+                                                + " / "
+                                                + ScheduledRunsState.exec_total_pages.to_string(),
+                                                size="2",
+                                                color=rx.color("gray", 11),
+                                            ),
+                                            rx.button(
+                                                "Next →",
+                                                on_click=ScheduledRunsState.exec_go_next,
+                                                disabled=~ScheduledRunsState.exec_has_next,
+                                                size="1",
+                                                variant="soft",
+                                            ),
+                                            justify="center",
+                                            align="center",
                                             spacing="3",
                                             width="100%",
+                                            padding_top="0.5rem",
                                         ),
-                                        height="calc(100vh - 500px)",
-                                        overflow_y="auto",
                                         width="100%",
-                                        padding_right="0.5rem",
+                                        spacing="3",
                                     ),
                                     rx.center(
                                         rx.text(

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -47,8 +48,11 @@ func (m *mockScheduledRepo) Update(ctx context.Context, sr *domscheduled.Schedul
 func (m *mockScheduledRepo) Delete(ctx context.Context, id uint) error {
 	return m.Called(ctx, id).Error(0)
 }
-func (m *mockScheduledRepo) Toggle(ctx context.Context, id uint, active bool) error {
-	return m.Called(ctx, id, active).Error(0)
+func (m *mockScheduledRepo) Toggle(ctx context.Context, id uint, active bool, nextRunAt *time.Time) error {
+	return m.Called(ctx, id, active, nextRunAt).Error(0)
+}
+func (m *mockScheduledRepo) UpdateTimestamps(ctx context.Context, id uint, lastRunAt, nextRunAt time.Time) error {
+	return m.Called(ctx, id, lastRunAt, nextRunAt).Error(0)
 }
 
 type mockProjectRepo struct{ mock.Mock }
@@ -130,6 +134,9 @@ func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(id string) ([]string, err
 	return nil, nil
 }
 func (s *analyticsRepoStub) GetRunsByScheduledRunID(id string) ([]string, error) { return nil, nil }
+func (s *analyticsRepoStub) GetRunsByScheduledRunIDPaginated(id string, _, _ int) ([]string, int, error) {
+	return nil, 0, nil
+}
 
 type analyticsTSRepoStub struct{}
 
@@ -266,7 +273,7 @@ func TestToggleScheduledRunByID_NotFound_ReturnsError(t *testing.T) {
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_miss").Return((*domscheduled.ScheduledRun)(nil), nil)
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
-	err := uc.ToggleScheduledRunByID(ctx, "sched_miss", true)
+	_, err := uc.ToggleScheduledRunByID(ctx, "sched_miss", true)
 	assert.Error(t, err)
 }
 
@@ -276,33 +283,47 @@ func TestToggleScheduledRunByID_RepoError_Propagates(t *testing.T) {
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return((*domscheduled.ScheduledRun)(nil), errors.New("db error"))
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
-	err := uc.ToggleScheduledRunByID(ctx, "sched_1", false)
+	_, err := uc.ToggleScheduledRunByID(ctx, "sched_1", false)
 	assert.Error(t, err)
 }
 
 func TestToggleScheduledRunByID_Success_Activate(t *testing.T) {
 	t.Parallel()
 	schedRepo := &mockScheduledRepo{}
-	sr := &domscheduled.ScheduledRun{ID: 7, ScheduledRunID: "sched_3"}
-	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_3").Return(sr, nil)
-	schedRepo.On("Toggle", mock.Anything, uint(7), true).Return(nil)
+	sr := &domscheduled.ScheduledRun{ID: 7, ScheduledRunID: "sched_3", IsActive: true}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_3").Return(sr, nil).Once()
+	schedRepo.On("Toggle", mock.Anything, uint(7), true, mock.Anything).Return(nil)
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
-	err := uc.ToggleScheduledRunByID(ctx, "sched_3", true)
+	resp, err := uc.ToggleScheduledRunByID(ctx, "sched_3", true)
 	require.NoError(t, err)
+	assert.True(t, resp.IsActive)
 	schedRepo.AssertExpectations(t)
 }
 
 func TestToggleScheduledRunByID_Success_Deactivate(t *testing.T) {
 	t.Parallel()
 	schedRepo := &mockScheduledRepo{}
-	sr := &domscheduled.ScheduledRun{ID: 8, ScheduledRunID: "sched_4"}
-	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_4").Return(sr, nil)
-	schedRepo.On("Toggle", mock.Anything, uint(8), false).Return(nil)
+	sr := &domscheduled.ScheduledRun{ID: 8, ScheduledRunID: "sched_4", IsActive: false}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_4").Return(sr, nil).Once()
+	schedRepo.On("Toggle", mock.Anything, uint(8), false, mock.Anything).Return(nil)
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
-	err := uc.ToggleScheduledRunByID(ctx, "sched_4", false)
+	resp, err := uc.ToggleScheduledRunByID(ctx, "sched_4", false)
 	require.NoError(t, err)
+	assert.False(t, resp.IsActive)
+}
+
+func TestToggleScheduledRunByID_ToggleError_Propagates(t *testing.T) {
+	t.Parallel()
+	schedRepo := &mockScheduledRepo{}
+	sr := &domscheduled.ScheduledRun{ID: 9, ScheduledRunID: "sched_5"}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_5").Return(sr, nil)
+	schedRepo.On("Toggle", mock.Anything, uint(9), true, mock.Anything).Return(errors.New("toggle failed"))
+	uc := newUseCase(schedRepo, &mockProjectRepo{})
+
+	_, err := uc.ToggleScheduledRunByID(ctx, "sched_5", true)
+	assert.Error(t, err)
 }
 
 // -- ToggleScheduledRun (by DB ID) ------------------------------------------
@@ -310,7 +331,7 @@ func TestToggleScheduledRunByID_Success_Deactivate(t *testing.T) {
 func TestToggleScheduledRun_DelegatesToRepo(t *testing.T) {
 	t.Parallel()
 	schedRepo := &mockScheduledRepo{}
-	schedRepo.On("Toggle", mock.Anything, uint(3), true).Return(nil)
+	schedRepo.On("Toggle", mock.Anything, uint(3), true, mock.Anything).Return(nil)
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
 	require.NoError(t, uc.ToggleScheduledRun(ctx, 3, true))
@@ -527,4 +548,51 @@ func TestUpdateScheduledRun_InvalidNewCron_ReturnsError(t *testing.T) {
 	req := &UpdateScheduledRunRequest{CronExpression: "not valid"}
 	_, err := uc.UpdateScheduledRun(ctx, "sched_7", req)
 	assert.Error(t, err)
+}
+
+// -- ToggleScheduledRunByID: nextRunAt argument assertions -------------------
+
+func TestToggleScheduledRunByID_Enable_PassesNonNilNextRunAt(t *testing.T) {
+	t.Parallel()
+	schedRepo := &mockScheduledRepo{}
+	sr := &domscheduled.ScheduledRun{
+		ID:             20,
+		ScheduledRunID: "sched_10",
+		CronExpression: "* * * * *",
+	}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_10").Return(sr, nil)
+	schedRepo.On("Toggle", mock.Anything, uint(20), true,
+		mock.MatchedBy(func(t *time.Time) bool { return t != nil }),
+	).Return(nil)
+	uc := newUseCase(schedRepo, &mockProjectRepo{})
+
+	resp, err := uc.ToggleScheduledRunByID(ctx, "sched_10", true)
+	require.NoError(t, err)
+	assert.True(t, resp.IsActive)
+	assert.NotNil(t, resp.NextRunAt)
+	schedRepo.AssertExpectations(t)
+}
+
+func TestToggleScheduledRunByID_Disable_PassesNilNextRunAt(t *testing.T) {
+	t.Parallel()
+	schedRepo := &mockScheduledRepo{}
+	next := time.Now().Add(time.Hour)
+	sr := &domscheduled.ScheduledRun{
+		ID:             21,
+		ScheduledRunID: "sched_11",
+		IsActive:       true,
+		CronExpression: "* * * * *",
+		NextRunAt:      &next,
+	}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_11").Return(sr, nil)
+	schedRepo.On("Toggle", mock.Anything, uint(21), false,
+		mock.MatchedBy(func(t *time.Time) bool { return t == nil }),
+	).Return(nil)
+	uc := newUseCase(schedRepo, &mockProjectRepo{})
+
+	resp, err := uc.ToggleScheduledRunByID(ctx, "sched_11", false)
+	require.NoError(t, err)
+	assert.False(t, resp.IsActive)
+	assert.Nil(t, resp.NextRunAt)
+	schedRepo.AssertExpectations(t)
 }

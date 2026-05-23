@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -61,41 +60,6 @@ func TestExecuteHTTPRun(t *testing.T) {
 	assert.NotZero(t, route.Requests, "expected requests to be recorded")
 	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
 	assert.NotEmpty(t, result.History, "expected history samples")
-}
-
-func TestNetworkStatusCode_Nil(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, 0, networkStatusCode(nil))
-}
-
-func TestNetworkStatusCode_ConnectionRefused(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, 502, networkStatusCode(fmt.Errorf("dial tcp: connection refused")))
-}
-
-func TestNetworkStatusCode_NoSuchHost(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, 502, networkStatusCode(fmt.Errorf("dial tcp: no such host")))
-}
-
-func TestNetworkStatusCode_Dial(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, 502, networkStatusCode(fmt.Errorf("dial tcp 127.0.0.1:9999: connect: connection refused")))
-}
-
-func TestNetworkStatusCode_Timeout(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, 504, networkStatusCode(fmt.Errorf("context deadline exceeded (Client.Timeout exceeded while awaiting headers)")))
-}
-
-func TestNetworkStatusCode_IOTimeout(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, 504, networkStatusCode(fmt.Errorf("read tcp: i/o timeout")))
-}
-
-func TestNetworkStatusCode_UnknownError(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, 502, networkStatusCode(fmt.Errorf("some unexpected transport error")))
 }
 
 func TestSetupRoute_BodyTemplate_JSONObject(t *testing.T) {

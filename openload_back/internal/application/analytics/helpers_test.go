@@ -420,6 +420,9 @@ func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(scheduledRunID string) ([
 func (s *analyticsRepoStub) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
 	return nil, nil
 }
+func (s *analyticsRepoStub) GetRunsByScheduledRunIDPaginated(scheduledRunID string, _, _ int) ([]string, int, error) {
+	return nil, 0, nil
+}
 func (s *analyticsRepoStub) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
 	return &domanalytics.PaginatedRuns{}, nil
 }

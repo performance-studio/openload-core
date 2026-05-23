@@ -56,9 +56,13 @@ class ScheduledRunsState(rx.State):
     execution_sort_by: str = "created_at"  # Field to sort by
     execution_sort_order: str = "desc"  # "asc" or "desc"
     execution_sort_combined: str = "Date ↓"  # Combined sort label for UI
+    exec_page: int = 1
+    exec_page_size: int = 10
+    exec_total: int = 0
 
     # UI state
     is_loading: bool = False
+    is_toggling: bool = False
     error_message: str = ""
     deletion_in_progress: bool = False
     is_deleted: bool = False
@@ -136,14 +140,20 @@ class ScheduledRunsState(rx.State):
             self.is_loading = False
 
     def load_scheduled_run_executions(self, scheduled_run_id: str) -> None:
-        """Load execution history for a scheduled run."""
+        """Load paginated execution history for a scheduled run."""
         try:
-            result = get_scheduled_run_executions(scheduled_run_id)
+            result = get_scheduled_run_executions(
+                scheduled_run_id,
+                page=self.exec_page,
+                page_size=self.exec_page_size,
+            )
             self.related_runs = [r.model_dump() for r in result.runs]
+            self.exec_total = result.total
         except Exception as e:
             logger.error(f"Load executions error: {e}", exc_info=True)
             self.error_message = str(e)
             self.related_runs = []
+            self.exec_total = 0
 
     def toggle_scheduled_run_action(self, scheduled_run_id: str, is_active: bool) -> None:
         """Toggle active status of a scheduled run."""
@@ -172,20 +182,28 @@ class ScheduledRunsState(rx.State):
         except Exception as e:
             self.error_message = str(e)
 
-    def toggle_current_scheduled_run(self) -> None:
-        """Toggle the current scheduled run (enable/disable)."""
-        if self.current_scheduled_run.scheduled_run_id:
-            new_state = not self.current_scheduled_run.is_active
-            try:
-                response = toggle_scheduled_run(self.current_scheduled_run.scheduled_run_id, new_state)
-                # Only update UI if API call succeeded
-                if response.ok:
-                    # Reload full scheduled run detail to get updated next_run_at
-                    self.load_scheduled_run_detail(self.current_scheduled_run.scheduled_run_id)
-                else:
-                    self.error_message = response.error
-            except Exception as e:
-                self.error_message = str(e)
+    def toggle_current_scheduled_run(self):
+        """Toggle the current scheduled run (enable/disable).
+
+        Patches current_scheduled_run in-place from the response — no full-page
+        spinner and no execution history re-fetch.
+        """
+        if not self.current_scheduled_run.scheduled_run_id:
+            return
+        self.is_toggling = True
+        yield
+        new_state = not self.current_scheduled_run.is_active
+        try:
+            response = toggle_scheduled_run(self.current_scheduled_run.scheduled_run_id, new_state)
+            if response.ok and response.data:
+                updated = ScheduledRunData(**response.data)
+                self.current_scheduled_run = updated
+            elif not response.ok:
+                self.error_message = response.error
+        except Exception as e:
+            self.error_message = str(e)
+        finally:
+            self.is_toggling = False
 
     def open_delete_confirm(self) -> None:
         """Open the delete confirmation dialog."""
@@ -283,6 +301,37 @@ class ScheduledRunsState(rx.State):
             self.execution_sort_order = order
 
     @rx.var
+    def exec_total_pages(self) -> int:
+        """Total number of execution history pages."""
+        return max(1, (self.exec_total + self.exec_page_size - 1) // self.exec_page_size)
+
+    @rx.var
+    def exec_has_prev(self) -> bool:
+        """Whether a previous page exists."""
+        return self.exec_page > 1
+
+    @rx.var
+    def exec_has_next(self) -> bool:
+        """Whether a next page exists."""
+        return self.exec_page < self.exec_total_pages
+
+    def exec_go_prev(self) -> None:
+        """Navigate to the previous execution history page."""
+        if self.exec_has_prev:
+            self.exec_page -= 1
+            sched_id = self.current_scheduled_run.scheduled_run_id
+            if sched_id:
+                self.load_scheduled_run_executions(sched_id)
+
+    def exec_go_next(self) -> None:
+        """Navigate to the next execution history page."""
+        if self.exec_has_next:
+            self.exec_page += 1
+            sched_id = self.current_scheduled_run.scheduled_run_id
+            if sched_id:
+                self.load_scheduled_run_executions(sched_id)
+
+    @rx.var
     def detail_page_back_url_encoded(self) -> str:
         """Returns the URL-encoded back URL pointing to this scheduled run's detail page."""
         sched_id = self.current_scheduled_run.scheduled_run_id
@@ -359,6 +408,8 @@ class ScheduledRunsState(rx.State):
     def on_mount_detail(self) -> None:
         """On mount for scheduled run detail page."""
         self.is_deleted = False
+        self.exec_page = 1
+        self.exec_total = 0
         sched_id = self._scheduled_run_id_from_params
         if sched_id:
             self.load_scheduled_run_detail(sched_id)

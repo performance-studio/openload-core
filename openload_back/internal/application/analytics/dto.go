@@ -1,6 +1,9 @@
 package analytics
 
-import domexec "openload-backend/internal/domain/execution"
+import (
+	domanalytics "openload-backend/internal/domain/analytics"
+	domexec "openload-backend/internal/domain/execution"
+)
 
 // Request/response DTOs for the analytics application use case.
 
@@ -88,6 +91,14 @@ type ScenarioRequest struct {
 	Order     int                      `json:"order"`
 	TargetURL string                   `json:"target_url"`
 	Routes    []RouteDefinitionRequest `json:"routes"`
+}
+
+// ExecutionsPaginatedResponse is the response DTO for the paginated execution history endpoint.
+type ExecutionsPaginatedResponse struct {
+	Runs     []domanalytics.Run `json:"runs"`
+	Total    int                `json:"total"`
+	Page     int                `json:"page"`
+	PageSize int                `json:"page_size"`
 }
 
 // RunProgressResponse is the response DTO for the live progress endpoint.

@@ -11,172 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	domexec "openload-backend/internal/domain/execution"
+	"openload-backend/internal/infrastructure/execution/helpers/injector"
 
 	"github.com/coder/websocket"
 )
-
-// -- routeKey -----------------------------------------------------------------
-
-func TestRouteKey_Format(t *testing.T) {
-	t.Parallel()
-	route := domexec.RouteDefinition{Method: "WS", Path: "/ws/chat"}
-	if got := routeKey(route); got != "WS /ws/chat" {
-		t.Errorf("want 'WS /ws/chat', got %q", got)
-	}
-}
-
-// -- isAllDigits --------------------------------------------------------------
-
-func TestIsAllDigits_Digits(t *testing.T) {
-	t.Parallel()
-	if !isAllDigits("1234") {
-		t.Error("'1234': want true")
-	}
-}
-
-func TestIsAllDigits_Negative(t *testing.T) {
-	t.Parallel()
-	if !isAllDigits("-42") {
-		t.Error("'-42': want true")
-	}
-}
-
-func TestIsAllDigits_Empty_False(t *testing.T) {
-	t.Parallel()
-	if isAllDigits("") {
-		t.Error("empty: want false")
-	}
-}
-
-func TestIsAllDigits_Float_False(t *testing.T) {
-	t.Parallel()
-	if isAllDigits("1.5") {
-		t.Error("'1.5': want false")
-	}
-}
-
-func TestIsAllDigits_Alpha_False(t *testing.T) {
-	t.Parallel()
-	if isAllDigits("abc") {
-		t.Error("'abc': want false")
-	}
-}
-
-// -- jsonEncodeValue ----------------------------------------------------------
-
-func TestJsonEncodeValue_Int_Passthrough(t *testing.T) {
-	t.Parallel()
-	if got := jsonEncodeValue("10"); got != "10" {
-		t.Errorf("want '10', got %q", got)
-	}
-}
-
-func TestJsonEncodeValue_True_Passthrough(t *testing.T) {
-	t.Parallel()
-	if got := jsonEncodeValue("true"); got != "true" {
-		t.Errorf("want 'true', got %q", got)
-	}
-}
-
-func TestJsonEncodeValue_Null_Passthrough(t *testing.T) {
-	t.Parallel()
-	if got := jsonEncodeValue("null"); got != "null" {
-		t.Errorf("want 'null', got %q", got)
-	}
-}
-
-func TestJsonEncodeValue_String_Quoted(t *testing.T) {
-	t.Parallel()
-	if got := jsonEncodeValue("hello"); got != `"hello"` {
-		t.Errorf("want '\"hello\"', got %q", got)
-	}
-}
-
-// -- autoDetectType -----------------------------------------------------------
-
-func TestAutoDetectType_Int(t *testing.T) {
-	t.Parallel()
-	if got := autoDetectType("7"); got != int64(7) {
-		t.Errorf("want int64(7), got %v (%T)", got, got)
-	}
-}
-
-func TestAutoDetectType_Bool(t *testing.T) {
-	t.Parallel()
-	if got := autoDetectType("true"); got != true {
-		t.Errorf("want true (bool), got %v (%T)", got, got)
-	}
-}
-
-func TestAutoDetectType_Float(t *testing.T) {
-	t.Parallel()
-	got := autoDetectType("2.71")
-	if f, ok := got.(float64); !ok || f != 2.71 {
-		t.Errorf("want float64(2.71), got %v (%T)", got, got)
-	}
-}
-
-func TestAutoDetectType_False(t *testing.T) {
-	t.Parallel()
-	if got := autoDetectType("false"); got != false {
-		t.Errorf("want false (bool), got %v (%T)", got, got)
-	}
-}
-
-func TestAutoDetectType_String(t *testing.T) {
-	t.Parallel()
-	if got := autoDetectType("world"); got != "world" {
-		t.Errorf("want 'world' (string), got %v (%T)", got, got)
-	}
-}
-
-// -- extractMessageText -------------------------------------------------------
-
-func TestExtractMessageText_NilPayload_Empty(t *testing.T) {
-	t.Parallel()
-	if got := extractMessageText(nil, "k", noRotateIdx); got != "" {
-		t.Errorf("nil: want '', got %q", got)
-	}
-}
-
-func TestExtractMessageText_MapWithTextBody(t *testing.T) {
-	t.Parallel()
-	payload := map[string]interface{}{"text_body": "hello ws"}
-	if got := extractMessageText(payload, "k", noRotateIdx); got != "hello ws" {
-		t.Errorf("want 'hello ws', got %q", got)
-	}
-}
-
-func TestExtractMessageText_MapWithoutTextBody_StringifiesMap(t *testing.T) {
-	t.Parallel()
-	payload := map[string]interface{}{"other": "field"}
-	got := extractMessageText(payload, "k", noRotateIdx)
-	// Should produce some non-empty representation via fmt.Sprintf
-	if got == "" {
-		t.Error("map without text_body: want non-empty string")
-	}
-}
-
-func TestExtractMessageText_PlainString(t *testing.T) {
-	t.Parallel()
-	if got := extractMessageText("raw message", "k", noRotateIdx); got != "raw message" {
-		t.Errorf("want 'raw message', got %q", got)
-	}
-}
-
-func TestExtractMessageText_RoundRobinTextBody_RotatesWithIndex(t *testing.T) {
-	t.Parallel()
-	payload := map[string]interface{}{
-		"text_body": map[string]interface{}{
-			"values":   []interface{}{"alpha", "beta"},
-			"strategy": "round-robin",
-		},
-	}
-	got0 := extractMessageText(payload, "rr-test", 0)
-	got1 := extractMessageText(payload, "rr-test", 1)
-	assert.Equal(t, "alpha", got0)
-	assert.Equal(t, "beta", got1)
-}
 
 // -- applyInjections (local WS package version) -------------------------------
 
@@ -282,7 +120,7 @@ func TestWebsocketStatusCode_GenericError_ReturnsAbnormal(t *testing.T) {
 func TestBuildWebSocketRouteURL_HTTP_ConvertedToWS(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{Method: "WS", Path: "/ws"}
-	got, err := buildWebSocketRouteURL("http://example.com", route, noRotateIdx)
+	got, err := buildWebSocketRouteURL("http://example.com", route, injector.NoRotateIdx)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -294,7 +132,7 @@ func TestBuildWebSocketRouteURL_HTTP_ConvertedToWS(t *testing.T) {
 func TestBuildWebSocketRouteURL_HTTPS_ConvertedToWSS(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{Method: "WS", Path: "/ws"}
-	got, err := buildWebSocketRouteURL("https://example.com", route, noRotateIdx)
+	got, err := buildWebSocketRouteURL("https://example.com", route, injector.NoRotateIdx)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -306,7 +144,7 @@ func TestBuildWebSocketRouteURL_HTTPS_ConvertedToWSS(t *testing.T) {
 func TestBuildWebSocketRouteURL_NoScheme_DefaultsWS(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{Method: "WS", Path: "/ws"}
-	got, err := buildWebSocketRouteURL("example.com", route, noRotateIdx)
+	got, err := buildWebSocketRouteURL("example.com", route, injector.NoRotateIdx)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -318,127 +156,13 @@ func TestBuildWebSocketRouteURL_NoScheme_DefaultsWS(t *testing.T) {
 func TestBuildWebSocketRouteURL_PathAppended(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{Method: "WS", Path: "/chat"}
-	got, err := buildWebSocketRouteURL("http://example.com", route, noRotateIdx)
+	got, err := buildWebSocketRouteURL("http://example.com", route, injector.NoRotateIdx)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got != "ws://example.com/chat" {
 		t.Errorf("want 'ws://example.com/chat', got %q", got)
 	}
-}
-
-// -- resolveParamValue (WS package) -------------------------------------------
-
-func TestResolveParamValue_PlainString(t *testing.T) {
-	t.Parallel()
-	got := resolveParamValue("hello", "key", noRotateIdx)
-	if got != "hello" {
-		t.Errorf("plain string: want 'hello', got %q", got)
-	}
-}
-
-func TestResolveParamValue_SingleValueMap(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{"values": []any{"only"}}
-	got := resolveParamValue(val, "key", noRotateIdx)
-	if got != "only" {
-		t.Errorf("single value: want 'only', got %q", got)
-	}
-}
-
-func TestResolveParamValue_RandomStrategy_ReturnsAValue(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{
-		"values":   []any{"a", "b", "c"},
-		"strategy": "random",
-	}
-	got := resolveParamValue(val, "key", noRotateIdx)
-	if got != "a" && got != "b" && got != "c" {
-		t.Errorf("random: want one of a/b/c, got %q", got)
-	}
-}
-
-func TestResolveParamValue_RoundRobinWithRotateIdx(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{
-		"values":   []any{"x", "y", "z"},
-		"strategy": "round-robin",
-	}
-	got0 := resolveParamValue(val, "key", 0)
-	got1 := resolveParamValue(val, "key", 1)
-	got2 := resolveParamValue(val, "key", 2)
-	if got0 != "x" || got1 != "y" || got2 != "z" {
-		t.Errorf("round-robin with rotateIdx: want x/y/z, got %q/%q/%q", got0, got1, got2)
-	}
-}
-
-func TestResolveParamValue_EmptyValues_ReturnsEmpty(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{"values": []any{}}
-	got := resolveParamValue(val, "key", noRotateIdx)
-	if got != "" {
-		t.Errorf("empty values: want '', got %q", got)
-	}
-}
-
-// -- resolveParamValue (extra branches) --------------------------------------
-
-func TestResolveParamValue_RoundRobin_InternalCounter(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{
-		"values":   []any{"alpha", "beta"},
-		"strategy": "round-robin",
-	}
-	// noRotateIdx (-1) → uses internal counter, should advance per call.
-	got1 := resolveParamValue(val, "unique-stable-key-rr-internal-1", noRotateIdx)
-	got2 := resolveParamValue(val, "unique-stable-key-rr-internal-1", noRotateIdx)
-	// Both should be alpha or beta; consecutive calls should differ (round-robin).
-	assert.True(t, got1 == "alpha" || got1 == "beta")
-	assert.True(t, got2 == "alpha" || got2 == "beta")
-	assert.NotEqual(t, got1, got2, "round-robin with internal counter should rotate")
-}
-
-func TestResolveParamValue_StringSlice_Values(t *testing.T) {
-	t.Parallel()
-	// rawValues as []string (not []any) — different type switch branch.
-	val := map[string]any{
-		"values": []string{"x", "y"},
-	}
-	got := resolveParamValue(val, "str-slice-key", 0)
-	assert.Equal(t, "x", got)
-}
-
-func TestResolveParamValue_NoStrategy_ReturnsFirstValue(t *testing.T) {
-	t.Parallel()
-	// No "strategy" key → switch default case → returns values[0].
-	val := map[string]any{
-		"values": []any{"alpha", "beta", "gamma"},
-	}
-	got := resolveParamValue(val, "no-strat-key", noRotateIdx)
-	assert.Equal(t, "alpha", got)
-}
-
-func TestResolveParamValue_NoValuesKey_ReturnsMapString(t *testing.T) {
-	t.Parallel()
-	// Map without "values" key → returns fmt.Sprint(val).
-	val := map[string]any{"other": "field"}
-	got := resolveParamValue(val, "key", noRotateIdx)
-	assert.NotEmpty(t, got)
-}
-
-// -- buildRouteURL (extra branches) ------------------------------------------
-
-func TestBuildRouteURL_PathParamWithBraces(t *testing.T) {
-	t.Parallel()
-	// Path param key already includes braces — should not double-wrap.
-	route := domexec.RouteDefinition{
-		Method:     "GET",
-		Path:       "/users/{id}",
-		PathParams: map[string]any{"{id}": "99"},
-	}
-	got, err := buildRouteURL("http://example.com", route, noRotateIdx)
-	require.NoError(t, err)
-	assert.Equal(t, "http://example.com/users/99", got)
 }
 
 // -- recordWithKind (extra branches) ------------------------------------------
@@ -470,65 +194,6 @@ func TestRecordWithKind_FailureWithMultiValueQueryParam(t *testing.T) {
 	result := acc.toResult()
 	require.Len(t, result.ErrorEvents, 1)
 	assert.NotEmpty(t, result.ErrorEvents[0].QueryParams)
-}
-
-// -- buildRouteURL ------------------------------------------------------------
-
-func TestBuildRouteURL_AppendsPath(t *testing.T) {
-	t.Parallel()
-	route := domexec.RouteDefinition{Method: "GET", Path: "/health"}
-	got, err := buildRouteURL("http://example.com", route, noRotateIdx)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got != "http://example.com/health" {
-		t.Errorf("want 'http://example.com/health', got %q", got)
-	}
-}
-
-func TestBuildRouteURL_WithQueryParams(t *testing.T) {
-	t.Parallel()
-	route := domexec.RouteDefinition{
-		Method:      "GET",
-		Path:        "/search",
-		QueryParams: map[string]any{"q": "hello"},
-	}
-	got, err := buildRouteURL("http://example.com", route, noRotateIdx)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got != "http://example.com/search?q=hello" {
-		t.Errorf("want query string, got %q", got)
-	}
-}
-
-func TestBuildRouteURL_WithPathParams(t *testing.T) {
-	t.Parallel()
-	route := domexec.RouteDefinition{
-		Method:     "GET",
-		Path:       "/users/{id}",
-		PathParams: map[string]any{"id": "42"},
-	}
-	got, err := buildRouteURL("http://example.com", route, noRotateIdx)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got != "http://example.com/users/42" {
-		t.Errorf("want '/users/42', got %q", got)
-	}
-}
-
-func TestBuildRouteURL_CustomScheme(t *testing.T) {
-	t.Parallel()
-	scheme := "wss"
-	route := domexec.RouteDefinition{Method: "WS", Path: "/ws", Scheme: &scheme}
-	got, err := buildRouteURL("ws://example.com", route, noRotateIdx)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(got) < 3 || got[:3] != "wss" {
-		t.Errorf("want wss:// prefix, got %q", got)
-	}
 }
 
 // -- httpStatusCode -----------------------------------------------------------
@@ -681,7 +346,7 @@ func TestBuildScenarioHTTPBody_EmptyBodyPayloadAndTemplate_ReturnsNil(t *testing
 func TestBuildWebSocketRouteURL_HTTPToWS_ConvertsScheme(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{Method: "WS", Path: "/chat"}
-	got, err := buildWebSocketRouteURL("http://example.com", route, noRotateIdx)
+	got, err := buildWebSocketRouteURL("http://example.com", route, injector.NoRotateIdx)
 	require.NoError(t, err)
 	assert.True(t, len(got) >= 2 && got[:2] == "ws", "want ws:// scheme, got %q", got)
 }
@@ -689,7 +354,7 @@ func TestBuildWebSocketRouteURL_HTTPToWS_ConvertsScheme(t *testing.T) {
 func TestBuildWebSocketRouteURL_HTTPSToWSS_ConvertsScheme(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{Method: "WS", Path: "/"}
-	got, err := buildWebSocketRouteURL("https://example.com", route, noRotateIdx)
+	got, err := buildWebSocketRouteURL("https://example.com", route, injector.NoRotateIdx)
 	require.NoError(t, err)
 	assert.Contains(t, got, "wss://")
 }
@@ -697,7 +362,7 @@ func TestBuildWebSocketRouteURL_HTTPSToWSS_ConvertsScheme(t *testing.T) {
 func TestBuildWebSocketRouteURL_EmptyScheme_DefaultsToWS(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{Method: "WS", Path: "/"}
-	got, err := buildWebSocketRouteURL("example.com", route, noRotateIdx)
+	got, err := buildWebSocketRouteURL("example.com", route, injector.NoRotateIdx)
 	require.NoError(t, err)
 	assert.Contains(t, got, "ws")
 }
@@ -705,24 +370,8 @@ func TestBuildWebSocketRouteURL_EmptyScheme_DefaultsToWS(t *testing.T) {
 func TestBuildWebSocketRouteURL_InvalidURL_ReturnsError(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{Method: "WS", Path: "/"}
-	_, err := buildWebSocketRouteURL("http://\x00invalid", route, noRotateIdx)
+	_, err := buildWebSocketRouteURL("http://\x00invalid", route, injector.NoRotateIdx)
 	assert.Error(t, err)
-}
-
-// -- buildRouteURL error path --------------------------------------------------
-
-func TestBuildRouteURL_InvalidURL_ReturnsError(t *testing.T) {
-	t.Parallel()
-	route := domexec.RouteDefinition{Method: "WS", Path: "/"}
-	_, err := buildRouteURL("http://\x00invalid", route, noRotateIdx)
-	assert.Error(t, err)
-}
-
-// -- isAllDigits edge cases ---------------------------------------------------
-
-func TestIsAllDigits_OnlyMinus_ReturnsFalse(t *testing.T) {
-	t.Parallel()
-	assert.False(t, isAllDigits("-"), `"-" with no digits: want false`)
 }
 
 // -- renderBodyTemplate edge cases -------------------------------------------

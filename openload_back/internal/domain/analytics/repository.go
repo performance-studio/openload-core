@@ -37,6 +37,7 @@ type Repository interface {
 	DeleteRun(runID string) error
 	DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error)
 	GetRunsByScheduledRunID(scheduledRunID string) ([]string, error)
+	GetRunsByScheduledRunIDPaginated(scheduledRunID string, page, pageSize int) (runIDs []string, total int, err error)
 }
 
 type TimeSeriesRepository interface {

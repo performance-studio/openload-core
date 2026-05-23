@@ -4,9 +4,9 @@ import httpx
 
 from ...shared.models import (
     MutationResponse,
-    RunEntity,
     ScheduledRunEntity,
 )
+from ...shared.models.response import ExecutionsResponse
 from ._base import BaseAPIClient
 
 
@@ -70,7 +70,7 @@ class ScheduledAPIClient(BaseAPIClient):
 
     @classmethod
     def toggle_scheduled_run(cls, scheduled_run_id: str, is_active: bool) -> MutationResponse:
-        """Toggle a scheduled run's active status."""
+        """Toggle a scheduled run's active status. Returns updated entity in data on success."""
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
@@ -79,7 +79,7 @@ class ScheduledAPIClient(BaseAPIClient):
                 json={"is_active": is_active},
             )
             response.raise_for_status()
-            return MutationResponse(ok=True)
+            return MutationResponse(ok=True, data=response.json())
         except httpx.HTTPError as exc:
             return MutationResponse(ok=False, error=str(exc))
 
@@ -106,13 +106,18 @@ class ScheduledAPIClient(BaseAPIClient):
             return MutationResponse(ok=False, error=str(exc))
 
     @classmethod
-    def get_scheduled_run_executions(cls, scheduled_run_id: str) -> list[RunEntity]:
-        """Get all runs executed by a scheduled run."""
+    def get_scheduled_run_executions(
+        cls, scheduled_run_id: str, page: int = 1, page_size: int = 10
+    ) -> ExecutionsResponse:
+        """Get paginated execution history for a scheduled run."""
         try:
             client = cls._get_client()
             base_url = cls._get_base_url()
-            response = client.get(f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}/executions")
+            response = client.get(
+                f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}/executions",
+                params={"page": page, "page_size": page_size},
+            )
             response.raise_for_status()
-            return [RunEntity.model_validate(r) for r in response.json()]
+            return ExecutionsResponse.model_validate(response.json())
         except httpx.HTTPError:
-            return []
+            return ExecutionsResponse()

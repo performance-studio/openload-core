@@ -29,6 +29,7 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	"openload-backend/internal/infrastructure/execution/helpers/injector"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
@@ -164,7 +165,7 @@ func newRunAccumulator(routes []domexec.RouteDefinition, workers, rampUpSec, dur
 		history:     make(map[int]*historyAccumulator, durationSec),
 	}
 	for _, route := range routes {
-		key := routeKey(route)
+		key := injector.RouteKey(route)
 		result.routes[key] = newRouteAccumulator(route.Method, route.Path, route.SLA)
 	}
 	return result
@@ -180,7 +181,7 @@ func (a *runAccumulator) record(route domexec.RouteDefinition, responseTimeMS fl
 		ts = float64(a.durationSec)
 	}
 
-	key := routeKey(route)
+	key := injector.RouteKey(route)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -497,7 +498,7 @@ func (r *Runner) executeGRPCRun(ctx context.Context, plan domexec.Plan) (domexec
 			defer activeUsers.Add(-1)
 
 			vars := make(map[string]string)
-			chooser := newWeightedRouteChooser(plan.Routes)
+			chooser := injector.NewWeightedRouteChooser(plan.Routes)
 
 			for {
 				select {
@@ -698,43 +699,3 @@ func grpcErrorBody(respBody []byte) string {
 	return ""
 }
 
-func routeKey(route domexec.RouteDefinition) string {
-	return route.Method + " " + route.Path
-}
-
-// ── Weighted route chooser ────────────────────────────────────────────────────
-
-type weightedRouteChooser struct {
-	routes       []domexec.RouteDefinition
-	cumulWeights []int
-	totalWeight  int
-}
-
-func newWeightedRouteChooser(routes []domexec.RouteDefinition) *weightedRouteChooser {
-	sum := 0
-	cumul := make([]int, len(routes))
-	for i, r := range routes {
-		sum += infraexec.MaxInt(r.Weight, 1)
-		cumul[i] = sum
-	}
-	if sum == 0 {
-		sum = 1
-	}
-	return &weightedRouteChooser{routes: routes, cumulWeights: cumul, totalWeight: sum}
-}
-
-func (c *weightedRouteChooser) Next() domexec.RouteDefinition {
-	if len(c.routes) == 0 {
-		return domexec.RouteDefinition{}
-	}
-	if len(c.routes) == 1 {
-		return c.routes[0]
-	}
-	r := rand.Intn(c.totalWeight)
-	for i, cumul := range c.cumulWeights {
-		if r < cumul {
-			return c.routes[i]
-		}
-	}
-	return c.routes[len(c.routes)-1]
-}

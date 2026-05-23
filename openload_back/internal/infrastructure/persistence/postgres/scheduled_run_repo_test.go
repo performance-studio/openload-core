@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
@@ -142,7 +143,7 @@ func TestScheduledRunToggle_CommitsTransaction(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	err := repo.Toggle(ctxScheduled, 1, true)
+	err := repo.Toggle(ctxScheduled, 1, true, nil)
 	assert.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -157,7 +158,57 @@ func TestScheduledRunToggle_RollsBackOnError(t *testing.T) {
 	mock.ExpectExec(`UPDATE "scheduled_runs" SET "is_active"`).WillReturnError(dbErr)
 	mock.ExpectRollback()
 
-	err := repo.Toggle(ctxScheduled, 5, false)
+	err := repo.Toggle(ctxScheduled, 5, false, nil)
+	assert.ErrorIs(t, err, dbErr)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestScheduledRunToggle_WithNonNilNextRunAt_CommitsTransaction(t *testing.T) {
+	t.Parallel()
+	db, mock := newMockDB(t)
+	repo := NewScheduledRunRepository(db)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE "scheduled_runs" SET "is_active"`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	nextRun := time.Now().Add(time.Hour)
+	err := repo.Toggle(ctxScheduled, 2, true, &nextRun)
+	assert.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// ── UpdateTimestamps ──────────────────────────────────────────────────────────
+
+func TestScheduledRunUpdateTimestamps_CommitsTransaction(t *testing.T) {
+	t.Parallel()
+	db, mock := newMockDB(t)
+	repo := NewScheduledRunRepository(db)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE "scheduled_runs"`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	now := time.Now()
+	err := repo.UpdateTimestamps(ctxScheduled, 1, now, now.Add(time.Hour))
+	assert.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestScheduledRunUpdateTimestamps_RollsBackOnError(t *testing.T) {
+	t.Parallel()
+	db, mock := newMockDB(t)
+	repo := NewScheduledRunRepository(db)
+
+	dbErr := errors.New("timestamps error")
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE "scheduled_runs"`).WillReturnError(dbErr)
+	mock.ExpectRollback()
+
+	now := time.Now()
+	err := repo.UpdateTimestamps(ctxScheduled, 99, now, now.Add(time.Hour))
 	assert.ErrorIs(t, err, dbErr)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

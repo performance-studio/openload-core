@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/rand"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +18,8 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	"openload-backend/internal/infrastructure/execution/helpers/injector"
+	execstatus "openload-backend/internal/infrastructure/execution/helpers/status"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 
 	"github.com/coder/websocket"
@@ -47,9 +47,6 @@ const routeReservoirSize = 10_000
 const historyReservoirSize = 500
 const maxStoredErrors = 10_000
 
-// noRotateIdx signals resolveParamValue to use its internal per-key round-robin counter
-// rather than an externally-supplied slot index.
-const noRotateIdx int64 = -1
 
 type routeAccumulator struct {
 	Method               string
@@ -150,13 +147,13 @@ func newRunAccumulator(routes []domexec.RouteDefinition, scenarios []domexec.Sce
 	}
 
 	for _, route := range routes {
-		key := routeKey(route)
+		key := injector.RouteKey(route)
 		result.routes[key] = newRouteAccumulator(route.Method, route.Path, route.SLA)
 	}
 
 	for _, scenario := range scenarios {
 		for _, route := range scenario.Routes {
-			key := routeKey(route)
+			key := injector.RouteKey(route)
 			if _, exists := result.routes[key]; !exists {
 				acc := newRouteAccumulator(route.Method, route.Path, route.SLA)
 				acc.ScenarioRole = scenario.Role
@@ -206,7 +203,7 @@ func (a *runAccumulator) recordWithKind(route domexec.RouteDefinition, responseT
 		ts = maxTS
 	}
 
-	key := routeKey(route)
+	key := injector.RouteKey(route)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -490,7 +487,7 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 			case <-ctx.Done():
 				waitWithHardStop(ctx, &wg, 3*time.Second)
 				result := accumulator.toResult()
-				r.applyWebSocketStatus(&result, plan.WebSocketFailurePercentage)
+				execstatus.ApplyFailureStatus(&result, plan.WebSocketFailurePercentage)
 				return result, nil
 			case <-ticker.C:
 			}
@@ -532,7 +529,7 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 	}
 
 	result := accumulator.toResult()
-	r.applyWebSocketStatus(&result, plan.WebSocketFailurePercentage)
+	execstatus.ApplyFailureStatus(&result, plan.WebSocketFailurePercentage)
 	return result, nil
 }
 
@@ -622,7 +619,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 	client := &http.Client{}
 	route = domexec.ResolveRouteTemplates(route, vars)
 	route = domexec.ApplyInjections(route, vars)
-	targetURL, err := buildRouteURL(baseURL, route, noRotateIdx)
+	targetURL, err := injector.BuildRouteURL(baseURL, route, injector.NoRotateIdx)
 	if err != nil {
 		acc.recordMessage(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 		return
@@ -691,7 +688,7 @@ func buildScenarioHTTPBody(route domexec.RouteDefinition, iterationCount int) ([
 		return []byte(renderedBody), renderedBody, nil
 	}
 
-	bodyBytes, err := buildRequestBody(route)
+	bodyBytes, err := injector.BuildRequestBody(route)
 	if err != nil {
 		return nil, "", err
 	}
@@ -716,7 +713,7 @@ func renderBodyTemplate(template string, params []domexec.BodyParam, iterationCo
 			value := param.Values[iterationCount%len(param.Values)]
 			quotedValue, _ := json.Marshal(value)
 			body = strings.ReplaceAll(body, `"$`+param.Name+`"`, string(quotedValue))
-			body = strings.ReplaceAll(body, "$"+param.Name, jsonEncodeValue(value))
+			body = strings.ReplaceAll(body, "$"+param.Name, injector.JSONEncodeValue(value))
 		}
 	}
 
@@ -747,7 +744,7 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 	vars map[string]string, acc *runAccumulator, activeUsers *atomic.Int32, baseURL string) {
 	route = domexec.ResolveRouteTemplates(route, vars)
 	route = domexec.ApplyInjections(route, vars)
-	targetURL, err := buildWebSocketRouteURL(baseURL, route, noRotateIdx)
+	targetURL, err := buildWebSocketRouteURL(baseURL, route, injector.NoRotateIdx)
 	if err != nil {
 		acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 		return
@@ -755,11 +752,11 @@ func (r *Runner) executeScenarioWebSocketRoute(ctx context.Context, route domexe
 
 	// Extract the intended message body before dialling so it can be reported even on dial failure.
 	bodyStableKey := route.Method + " " + route.Path + "|body"
-	intendedMsg := extractMessageText(route.BodyPayload, bodyStableKey, noRotateIdx)
+	intendedMsg := injector.ExtractMessageText(route.BodyPayload, bodyStableKey, injector.NoRotateIdx)
 	intendedMsg = domexec.ResolveTemplates(intendedMsg, vars)
 	intendedMsg = applyInjections(intendedMsg, vars)
 
-	conn, dialResp, reqHeaders, respHeaders, dialLatency, dialErr := dialWebSocket(ctx, targetURL, route, noRotateIdx)
+	conn, dialResp, reqHeaders, respHeaders, dialLatency, dialErr := dialWebSocket(ctx, targetURL, route, injector.NoRotateIdx)
 	if dialErr != nil {
 		acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), recordOpts{
 			RequestBody:     intendedMsg,
@@ -841,7 +838,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 	var fixedTargetURL string
 	if !route.RotateOnReconnect {
 		var err error
-		fixedTargetURL, err = buildWebSocketRouteURL(baseURL, route, noRotateIdx)
+		fixedTargetURL, err = buildWebSocketRouteURL(baseURL, route, injector.NoRotateIdx)
 		if err != nil {
 			acc.recordHandshake(route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 			return
@@ -861,7 +858,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 		}
 
 		targetURL := fixedTargetURL
-		dialRotateIdx := noRotateIdx
+		dialRotateIdx := injector.NoRotateIdx
 		if route.RotateOnReconnect {
 			var err error
 			// Advance a single per-route counter once so every query/path param
@@ -894,7 +891,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 			conn, dialResp, reqHeaders, respHeaders, dialLatency, dialErr = dialWebSocket(ctx, targetURL, route, dialRotateIdx)
 			if dialErr != nil {
 				bodyStableKey := route.Method + " " + route.Path + "|body"
-				intendedMsg := extractMessageText(route.BodyPayload, bodyStableKey, dialRotateIdx)
+				intendedMsg := injector.ExtractMessageText(route.BodyPayload, bodyStableKey, dialRotateIdx)
 				intendedMsg = domexec.ResolveTemplates(intendedMsg, vars)
 				intendedMsg = applyInjections(intendedMsg, vars)
 				acc.recordHandshake(route, dialLatency, false, websocketStatusCode(dialErr, dialResp), 0, int(activeUsers.Load()), recordOpts{
@@ -918,6 +915,7 @@ func (r *Runner) executeWebSocketRouteWithPool(ctx context.Context, route domexe
 		isNewConn := !exists || conn == nil
 		switch r.executeMessageLoop(ctx, route, vars, acc, activeUsers, conn, endTime, targetURL, dialLatency, isNewConn, dialRotateIdx, dialReqHeaders) {
 		case wsLoopDone:
+			delete(connPool, targetURL)
 			return
 		case wsLoopReconnect:
 			if connPool[targetURL] != nil {
@@ -969,7 +967,7 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 
 		// Send message with template resolution and injections
 		bodyStableKey := route.Method + " " + route.Path + "|body"
-		msg := extractMessageText(route.BodyPayload, bodyStableKey, rotateIdx)
+		msg := injector.ExtractMessageText(route.BodyPayload, bodyStableKey, rotateIdx)
 		msg = domexec.ResolveTemplates(msg, vars)
 		msg = applyInjections(msg, vars)
 		recordReadFailure := func(responseTimeMS float64, statusCode int) {
@@ -1052,6 +1050,14 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 					return wsLoopDone
 				}
 				if msg != "" {
+					// Guard: test duration ended while the read was in-flight.
+					// Without this check, the deadline-exceeded error from a
+					// normal run end would be misreported as a 1006 failure and
+					// pile into the last timestamp bucket — the N-1 second spike.
+					if ctx.Err() != nil {
+						_ = conn.Close(closeCode, closeReason)
+						return wsLoopDone
+					}
 					acc.recordMessage(route, recvLatency, false, websocketStatusCode(err, nil), 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: dialReqHeaders})
 				}
 				return wsLoopReconnect
@@ -1099,12 +1105,6 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 	return wsLoopDone
 }
 
-// Helpers
-
-func routeKey(route domexec.RouteDefinition) string {
-	return route.Method + " " + route.Path
-}
-
 // dialWebSocket opens a WebSocket connection and returns the connection, HTTP upgrade response,
 // the outgoing request headers (reqHeaders), the server response headers (respHeaders),
 // dial latency, and any error.
@@ -1116,7 +1116,7 @@ func dialWebSocket(ctx context.Context, targetURL string, route domexec.RouteDef
 	headers := make(http.Header)
 	for key, val := range route.Headers {
 		stableKey := route.Method + " " + route.Path + "|header|" + key
-		headers.Set(key, resolveHeaderValue(val, stableKey, rotateIdx))
+		headers.Set(key, injector.ResolveHeaderValue(val, stableKey, rotateIdx))
 	}
 	reqHeaders := marshalHeaders(headers)
 
@@ -1142,20 +1142,23 @@ func closeAllConnections(connPool map[string]*websocket.Conn) {
 }
 
 // ctxWithReadDeadline returns a context that expires at the earlier of:
-// the parent context deadline and now+readTimeout. The returned context is
-// detached from parent cancellation so a parent cancel does not race with the read;
-// the deadline still naturally stops the read when the run ends.
+// the parent context deadline and now+readTimeout.
+// Inherits parent cancellation so that when the run ends (parent deadline or
+// explicit cancel), the in-flight read is interrupted immediately and
+// ctx.Err() is guaranteed non-nil when conn.Read returns — eliminating the
+// timing race that caused false 1006 errors at end-of-test.
 // The caller must call cancel() when the read completes.
 func ctxWithReadDeadline(parent context.Context, readTimeout time.Duration) (context.Context, context.CancelFunc) {
 	deadline := time.Now().Add(readTimeout)
 	if d, ok := parent.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	return context.WithDeadline(context.WithoutCancel(parent), deadline)
+	return context.WithDeadline(parent, deadline)
 }
 
 // ctxWithWriteDeadline returns a context capped at the parent deadline or
 // the per-route write timeout (whichever is sooner).
+// Inherits parent cancellation for the same reason as ctxWithReadDeadline.
 // The caller must call cancel() when the write completes.
 func ctxWithWriteDeadline(parent context.Context, timeoutMS int) (context.Context, context.CancelFunc) {
 	writeTimeout := infraexec.CalculateRequestTimeout(parent, timeoutMS)
@@ -1163,7 +1166,7 @@ func ctxWithWriteDeadline(parent context.Context, timeoutMS int) (context.Contex
 	if d, ok := parent.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	return context.WithDeadline(context.WithoutCancel(parent), deadline)
+	return context.WithDeadline(parent, deadline)
 }
 
 func websocketStatusCode(err error, httpResp *http.Response) int {
@@ -1194,56 +1197,6 @@ func websocketStatusCode(err error, httpResp *http.Response) int {
 	return int(websocket.StatusAbnormalClosure)
 }
 
-func (r *Runner) applyWebSocketStatus(result *domexec.Result, failureThresholdPercent int) {
-	if result.Status == "" {
-		result.Status = domanalytics.RunStatusCompleted
-	}
-
-	if len(result.Routes) == 0 {
-		return
-	}
-
-	// Calculate failure rate across all routes
-	totalRequests := 0
-	totalFailures := 0
-	for _, route := range result.Routes {
-		totalRequests += route.Requests
-		totalFailures += route.Failures
-	}
-
-	if totalRequests == 0 {
-		result.Status = domanalytics.RunStatusFailed
-		return
-	}
-
-	failurePercent := float64(totalFailures) / float64(totalRequests) * 100.0
-	if failurePercent > float64(failureThresholdPercent) {
-		result.Status = domanalytics.RunStatusCompletedWithErrors
-	} else {
-		result.Status = domanalytics.RunStatusCompleted
-	}
-}
-
-func extractMessageText(payload interface{}, stableKey string, rotateIdx int64) string {
-	if payload == nil {
-		return ""
-	}
-
-	// If it's a map, try to extract text_body field (for BodyPayload structure)
-	if m, ok := payload.(map[string]interface{}); ok {
-		if text, exists := m["text_body"]; exists {
-			if str, ok := text.(string); ok {
-				return str
-			}
-			// text_body is a parameterized value (e.g. round-robin list) — resolve like URL params.
-			return resolveParamValue(text, stableKey, rotateIdx)
-		}
-	}
-
-	// Otherwise convert to string directly
-	return fmt.Sprintf("%v", payload)
-}
-
 func applyInjections(msg string, vars map[string]string) string {
 	for key, val := range vars {
 		msg = strings.ReplaceAll(msg, "$"+key, val)
@@ -1251,55 +1204,8 @@ func applyInjections(msg string, vars map[string]string) string {
 	return msg
 }
 
-func resolveHeaderValue(val any, stableKey string, rotateIdx int64) string {
-	m, ok := val.(map[string]any)
-	if !ok {
-		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
-	}
-
-	rawValues, hasValues := m["values"]
-	if !hasValues {
-		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
-	}
-
-	var values []string
-	switch v := rawValues.(type) {
-	case []any:
-		for _, item := range v {
-			values = append(values, fmt.Sprint(item))
-		}
-	case []string:
-		values = v
-	}
-	if len(values) == 0 {
-		return ""
-	}
-	if len(values) == 1 {
-		return domexec.ResolveTemplates(values[0], nil)
-	}
-
-	strategy, _ := m["strategy"].(string)
-	selected := values[0]
-	switch strategy {
-	case "random":
-		selected = values[rand.Intn(len(values))]
-	case "round-robin":
-		if rotateIdx >= 0 {
-			selected = values[int(rotateIdx)%len(values)]
-			break
-		}
-		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
-		counter := actual.(*atomic.Int64)
-		idx := int(counter.Add(1)-1) % len(values)
-		selected = values[idx]
-	}
-
-	return domexec.ResolveTemplates(selected, nil)
-}
-
-
 func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition, rotateIdx int64) (string, error) {
-	resolvedURL, err := buildRouteURL(baseURL, route, rotateIdx)
+	resolvedURL, err := injector.BuildRouteURL(baseURL, route, rotateIdx)
 	if err != nil {
 		return "", err
 	}
@@ -1315,138 +1221,4 @@ func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition, rotat
 	return parsedURL.String(), nil
 }
 
-func buildRouteURL(targetURL string, route domexec.RouteDefinition, rotateIdx int64) (string, error) {
-	parsedURL, err := url.Parse(strings.TrimSpace(targetURL))
-	if err != nil {
-		return "", err
-	}
 
-	resolvedPath := route.Path
-	for key, val := range route.PathParams {
-		placeholder := key
-		if !strings.HasPrefix(placeholder, "{") {
-			placeholder = "{" + placeholder + "}"
-		}
-		stableKey := route.Method + " " + route.Path + "|path|" + key
-		resolvedPath = strings.ReplaceAll(resolvedPath, placeholder, resolveParamValue(val, stableKey, rotateIdx))
-	}
-
-	parsedURL.Path = strings.TrimRight(parsedURL.Path, "/") + resolvedPath
-	if route.Scheme != nil && strings.TrimSpace(*route.Scheme) != "" {
-		parsedURL.Scheme = strings.TrimSpace(*route.Scheme)
-	}
-
-	queryValues := parsedURL.Query()
-	for key, value := range route.QueryParams {
-		stableKey := route.Method + " " + route.Path + "|query|" + key
-		queryValues.Set(key, resolveParamValue(value, stableKey, rotateIdx))
-	}
-	parsedURL.RawQuery = queryValues.Encode()
-	return parsedURL.String(), nil
-}
-
-func isAllDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	start := 0
-	if s[0] == '-' {
-		start = 1
-		if len(s) == 1 {
-			return false
-		}
-	}
-	for i := start; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func jsonEncodeValue(raw string) string {
-	if isAllDigits(raw) {
-		return raw
-	}
-	if raw == "true" || raw == "false" || raw == "null" {
-		return raw
-	}
-	b, _ := json.Marshal(raw)
-	return string(b)
-}
-
-func buildRequestBody(route domexec.RouteDefinition) ([]byte, error) {
-	if len(route.BodyPayload) == 0 {
-		return nil, nil
-	}
-	return json.Marshal(route.BodyPayload)
-}
-
-func autoDetectType(s string) any {
-	t := strings.TrimSpace(s)
-	switch strings.ToLower(t) {
-	case "true":
-		return true
-	case "false":
-		return false
-	}
-	if !strings.ContainsAny(t, ".eE") {
-		if n, err := strconv.ParseInt(t, 10, 64); err == nil {
-			return n
-		}
-	}
-	if f, err := strconv.ParseFloat(t, 64); err == nil {
-		return f
-	}
-	return s
-}
-
-var roundRobinCounters sync.Map
-
-func resolveParamValue(val any, stableKey string, rotateIdx int64) string {
-	m, ok := val.(map[string]any)
-	if !ok {
-		raw := fmt.Sprint(autoDetectType(fmt.Sprint(val)))
-		return domexec.ResolveTemplates(raw, nil)
-	}
-
-	rawValues, hasValues := m["values"]
-	if !hasValues {
-		return fmt.Sprint(val)
-	}
-
-	var values []string
-	switch v := rawValues.(type) {
-	case []any:
-		for _, item := range v {
-			values = append(values, fmt.Sprint(item))
-		}
-	case []string:
-		values = v
-	}
-	if len(values) == 0 {
-		return ""
-	}
-	if len(values) == 1 {
-		return domexec.ResolveTemplates(values[0], nil)
-	}
-
-	strategy, _ := m["strategy"].(string)
-	selected := values[0]
-	switch strategy {
-	case "random":
-		selected = values[rand.Intn(len(values))]
-	case "round-robin":
-		if rotateIdx >= 0 {
-			// Use externally-provided index so all params in one URL-build share the same slot.
-			selected = values[int(rotateIdx)%len(values)]
-			break
-		}
-		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
-		counter := actual.(*atomic.Int64)
-		idx := int(counter.Add(1)-1) % len(values)
-		selected = values[idx]
-	}
-
-	return domexec.ResolveTemplates(selected, nil)
-}

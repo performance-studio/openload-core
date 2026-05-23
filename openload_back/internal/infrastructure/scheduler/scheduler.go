@@ -149,12 +149,10 @@ func (s *Scheduler) executeRun(ctx context.Context, sr *domscheduled.ScheduledRu
 	// Start execution (non-blocking)
 	s.analyticsUC.StartRunExecution(run, createReq)
 
-	// Update last_run_at and next_run_at
+	// Update last_run_at and next_run_at — targeted update only, avoids overwriting
+	// other fields and correctly handles zero-value bools in GORM struct updates.
 	nextRun := schedule.Next(now)
-	sr.LastRunAt = &now
-	sr.NextRunAt = &nextRun
-
-	if err := s.scheduledRepo.Update(ctx, sr); err != nil {
+	if err := s.scheduledRepo.UpdateTimestamps(ctx, sr.ID, now, nextRun); err != nil {
 		log.Errorw("scheduler update run timestamps", "run_id", sr.ScheduledRunID, "error", err)
 		return
 	}

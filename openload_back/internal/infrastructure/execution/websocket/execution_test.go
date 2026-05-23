@@ -393,3 +393,43 @@ func TestExecute_WebSocketKind_WithHTTPScenariosOnly_ReturnsResult(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
 }
+
+// -- regression: no false 1006 in multi-VU run at test end -------------------
+
+// TestExecuteWebSocketRun_MultiWorker_NoFalse1006AtTestEnd is an integration
+// regression test for the N-1-second 1006 spike.
+//
+// An echo server responds to every message immediately, so all reads succeed
+// during the run. At the end of the 2-second duration the run context fires;
+// after the ctxWithReadDeadline fix, readCtx inherits the cancellation and the
+// ctx.Err() guard returns wsLoopDone without recording any failure. With 5 VUs
+// there is enough timing pressure to expose the race that existed before the fix.
+func TestExecuteWebSocketRun_MultiWorker_NoFalse1006AtTestEnd(t *testing.T) {
+	srv := newEchoWSServer(t)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "regression-no-false-1006",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       5, // 5 concurrent VUs for timing pressure
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:            "WS",
+				Path:              "/",
+				ReadTimeoutMS:     500,
+				MessageIntervalMS: 50,
+				BodyPayload:       map[string]any{"text_body": "ping"},
+			},
+		},
+		WebSocketFailurePercentage: 100, // don't let failure-% change the status
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	for _, rr := range result.Routes {
+		assert.Equal(t, 0, rr.Failures,
+			"route %s %s: no false 1006 failures should appear at test end", rr.Method, rr.Path)
+	}
+}

@@ -227,6 +227,26 @@ func (r *AnalyticsRepository) GetRunsByScheduledRunID(scheduledRunID string) ([]
 	return runIDs, nil
 }
 
+func (r *AnalyticsRepository) GetRunsByScheduledRunIDPaginated(scheduledRunID string, page, pageSize int) ([]string, int, error) {
+	var total int64
+	if err := r.db.Model(&domanalytics.Run{}).
+		Where("scheduled_run_id = ?", scheduledRunID).
+		Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	offset := (page - 1) * pageSize
+	var runIDs []string
+	if err := r.db.Model(&domanalytics.Run{}).
+		Where("scheduled_run_id = ?", scheduledRunID).
+		Order("id desc").
+		Offset(offset).Limit(pageSize).
+		Pluck("run_id", &runIDs).Error; err != nil {
+		return nil, 0, err
+	}
+	return runIDs, int(total), nil
+}
+
 func (r *AnalyticsRepository) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
 	var runs []domanalytics.Run
 	var total int64
