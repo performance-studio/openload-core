@@ -1,5 +1,6 @@
 """Scheduled runs state - manages scheduled load test runs."""
 
+import asyncio
 import logging
 
 import reflex as rx
@@ -56,9 +57,14 @@ class ScheduledRunsState(rx.State):
     execution_sort_by: str = "created_at"  # Field to sort by
     execution_sort_order: str = "desc"  # "asc" or "desc"
     execution_sort_combined: str = "Date ↓"  # Combined sort label for UI
+    exec_page: int = 1
+    exec_page_size: int = 10
+    exec_total: int = 0
 
     # UI state
     is_loading: bool = False
+    is_exec_loading: bool = False
+    is_toggling: bool = False
     error_message: str = ""
     deletion_in_progress: bool = False
     is_deleted: bool = False
@@ -136,25 +142,39 @@ class ScheduledRunsState(rx.State):
             self.is_loading = False
 
     def load_scheduled_run_executions(self, scheduled_run_id: str) -> None:
-        """Load execution history for a scheduled run."""
+        """Load paginated execution history for a scheduled run."""
         try:
-            result = get_scheduled_run_executions(scheduled_run_id)
+            result = get_scheduled_run_executions(
+                scheduled_run_id,
+                page=self.exec_page,
+                page_size=self.exec_page_size,
+            )
             self.related_runs = [r.model_dump() for r in result.runs]
+            self.exec_total = result.total
         except Exception as e:
             logger.error(f"Load executions error: {e}", exc_info=True)
             self.error_message = str(e)
             self.related_runs = []
+            self.exec_total = 0
 
     def toggle_scheduled_run_action(self, scheduled_run_id: str, is_active: bool) -> None:
         """Toggle active status of a scheduled run."""
         try:
             response = toggle_scheduled_run(scheduled_run_id, is_active)
-            # Only update local state if API call succeeded
             if response.ok:
-                for run in self.scheduled_runs:
-                    if run.scheduled_run_id == scheduled_run_id:
-                        run.is_active = is_active
-                        break
+                # Reflex does not detect in-place list mutations — reassign the whole list.
+                # API returns the full updated entity; fall back to patching is_active if absent.
+                updated = response.data
+                if updated:
+                    self.scheduled_runs = [
+                        ScheduledRunData(**updated) if r.scheduled_run_id == scheduled_run_id else r
+                        for r in self.scheduled_runs
+                    ]
+                else:
+                    self.scheduled_runs = [
+                        r.model_copy(update={"is_active": is_active}) if r.scheduled_run_id == scheduled_run_id else r
+                        for r in self.scheduled_runs
+                    ]
             else:
                 self.error_message = response.error
         except Exception as e:
@@ -172,20 +192,34 @@ class ScheduledRunsState(rx.State):
         except Exception as e:
             self.error_message = str(e)
 
-    def toggle_current_scheduled_run(self) -> None:
-        """Toggle the current scheduled run (enable/disable)."""
-        if self.current_scheduled_run.scheduled_run_id:
+    @rx.event(background=True)
+    async def toggle_current_scheduled_run(self):
+        """Toggle the current scheduled run (enable/disable).
+
+        Runs in background so the HTTP call doesn't hold the state lock.
+        is_toggling is set atomically before the call; the spinner shows
+        immediately without a yield.
+        """
+        async with self:
+            if self.is_toggling or not self.current_scheduled_run.scheduled_run_id:
+                return
+            self.is_toggling = True
+            sched_id = self.current_scheduled_run.scheduled_run_id
             new_state = not self.current_scheduled_run.is_active
-            try:
-                response = toggle_scheduled_run(self.current_scheduled_run.scheduled_run_id, new_state)
-                # Only update UI if API call succeeded
-                if response.ok:
-                    # Reload full scheduled run detail to get updated next_run_at
-                    self.load_scheduled_run_detail(self.current_scheduled_run.scheduled_run_id)
-                else:
+
+        try:
+            response = await asyncio.to_thread(toggle_scheduled_run, sched_id, new_state)
+            async with self:
+                if response.ok and response.data:
+                    self.current_scheduled_run = ScheduledRunData(**response.data)
+                elif not response.ok:
                     self.error_message = response.error
-            except Exception as e:
+        except Exception as e:
+            async with self:
                 self.error_message = str(e)
+        finally:
+            async with self:
+                self.is_toggling = False
 
     def open_delete_confirm(self) -> None:
         """Open the delete confirmation dialog."""
@@ -283,6 +317,85 @@ class ScheduledRunsState(rx.State):
             self.execution_sort_order = order
 
     @rx.var
+    def exec_total_pages(self) -> int:
+        """Total number of execution history pages."""
+        return max(1, (self.exec_total + self.exec_page_size - 1) // self.exec_page_size)
+
+    @rx.var
+    def exec_has_prev(self) -> bool:
+        """Whether a previous page exists."""
+        return self.exec_page > 1
+
+    @rx.var
+    def exec_has_next(self) -> bool:
+        """Whether a next page exists."""
+        return self.exec_page < self.exec_total_pages
+
+    @rx.event(background=True)
+    async def exec_go_prev(self):
+        """Navigate to the previous execution history page."""
+        async with self:
+            if not self.exec_has_prev or self.is_exec_loading:
+                return
+            old_page = self.exec_page
+            self.exec_page -= 1
+            self.is_exec_loading = True
+            sched_id = self.current_scheduled_run.scheduled_run_id
+            page = self.exec_page
+            page_size = self.exec_page_size
+
+        if not sched_id:
+            async with self:
+                self.exec_page = old_page
+                self.is_exec_loading = False
+            return
+
+        try:
+            result = await asyncio.to_thread(get_scheduled_run_executions, sched_id, page, page_size)
+            async with self:
+                self.related_runs = [r.model_dump() for r in result.runs]
+                self.exec_total = result.total
+        except Exception as e:
+            async with self:
+                self.exec_page = old_page
+                self.error_message = str(e)
+        finally:
+            async with self:
+                self.is_exec_loading = False
+
+    @rx.event(background=True)
+    async def exec_go_next(self):
+        """Navigate to the next execution history page."""
+        async with self:
+            if not self.exec_has_next or self.is_exec_loading:
+                return
+            old_page = self.exec_page
+            self.exec_page += 1
+            self.is_exec_loading = True
+            sched_id = self.current_scheduled_run.scheduled_run_id
+            page = self.exec_page
+            page_size = self.exec_page_size
+
+        if not sched_id:
+            async with self:
+                self.exec_page = old_page
+                self.is_exec_loading = False
+            return
+
+        try:
+            result = await asyncio.to_thread(get_scheduled_run_executions, sched_id, page, page_size)
+            async with self:
+                self.related_runs = [r.model_dump() for r in result.runs]
+                self.exec_total = result.total
+        except Exception as e:
+            async with self:
+                self.exec_page = old_page
+                self.error_message = str(e)
+        finally:
+            async with self:
+                self.is_exec_loading = False
+
+    @rx.var
     def detail_page_back_url_encoded(self) -> str:
         """Returns the URL-encoded back URL pointing to this scheduled run's detail page."""
         sched_id = self.current_scheduled_run.scheduled_run_id
@@ -359,6 +472,8 @@ class ScheduledRunsState(rx.State):
     def on_mount_detail(self) -> None:
         """On mount for scheduled run detail page."""
         self.is_deleted = False
+        self.exec_page = 1
+        self.exec_total = 0
         sched_id = self._scheduled_run_id_from_params
         if sched_id:
             self.load_scheduled_run_detail(sched_id)

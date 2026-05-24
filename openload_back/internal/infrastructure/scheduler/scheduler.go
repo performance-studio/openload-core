@@ -137,6 +137,21 @@ func (s *Scheduler) executeRun(ctx context.Context, sr *domscheduled.ScheduledRu
 	// (ConfigJSON doesn't include them due to json:"-" tags)
 	createReq.ProjectID = sr.ProjectID
 	createReq.ServiceID = sr.ServiceID
+	// Tag the stored config_json with scheduling metadata so the analytics
+	// run detail page can show run_type and cron_expression in Planned Payload.
+	createReq.RunType = "scheduled"
+	createReq.CronExpression = sr.CronExpression
+
+	// Legacy runs created before duration_seconds validation may have stored 0 in ConfigJSON
+	// but have a valid value in the dedicated DB column. Reconcile here.
+	if createReq.LoadShape.DurationSeconds == 0 && sr.DurationSeconds > 0 {
+		createReq.LoadShape.DurationSeconds = sr.DurationSeconds
+	}
+	if createReq.LoadShape.DurationSeconds <= 0 {
+		log.Errorw("scheduler skipping misconfigured run: duration_seconds is 0; edit the scheduled run to fix it",
+			"run_id", sr.ScheduledRunID)
+		return
+	}
 
 	// Create run draft with scheduled run ID
 	scheduledRunIDStr := sr.ScheduledRunID
@@ -149,12 +164,10 @@ func (s *Scheduler) executeRun(ctx context.Context, sr *domscheduled.ScheduledRu
 	// Start execution (non-blocking)
 	s.analyticsUC.StartRunExecution(run, createReq)
 
-	// Update last_run_at and next_run_at
+	// Update last_run_at and next_run_at — targeted update only, avoids overwriting
+	// other fields and correctly handles zero-value bools in GORM struct updates.
 	nextRun := schedule.Next(now)
-	sr.LastRunAt = &now
-	sr.NextRunAt = &nextRun
-
-	if err := s.scheduledRepo.Update(ctx, sr); err != nil {
+	if err := s.scheduledRepo.UpdateTimestamps(ctx, sr.ID, now, nextRun); err != nil {
 		log.Errorw("scheduler update run timestamps", "run_id", sr.ScheduledRunID, "error", err)
 		return
 	}

@@ -11,7 +11,6 @@ import (
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
-	infraexec "openload-backend/internal/infrastructure/execution"
 
 	"github.com/coder/websocket"
 )
@@ -277,74 +276,6 @@ func TestCloseAllConnections_NilConnDoesNotPanic(t *testing.T) {
 
 // â”€â”€ applyWebSocketStatus â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-func TestApplyWebSocketStatus_EmptyStatus_BecomesCompleted(t *testing.T) {
-	t.Parallel()
-	r := New(infraexec.NewProgressRegistry())
-	result := &domexec.Result{}
-	r.applyWebSocketStatus(result, 10)
-	if result.Status != domanalytics.RunStatusCompleted {
-		t.Errorf("want %q, got %q", domanalytics.RunStatusCompleted, result.Status)
-	}
-}
-
-func TestApplyWebSocketStatus_ZeroRequests_Failed(t *testing.T) {
-	t.Parallel()
-	r := New(infraexec.NewProgressRegistry())
-	result := &domexec.Result{
-		Routes: []domexec.RouteResult{{Requests: 0, Failures: 0}},
-	}
-	r.applyWebSocketStatus(result, 10)
-	if result.Status != domanalytics.RunStatusFailed {
-		t.Errorf("want %q, got %q", domanalytics.RunStatusFailed, result.Status)
-	}
-}
-
-func TestApplyWebSocketStatus_BelowThreshold_Completed(t *testing.T) {
-	t.Parallel()
-	r := New(infraexec.NewProgressRegistry())
-	result := &domexec.Result{
-		Routes: []domexec.RouteResult{{Requests: 100, Failures: 5}}, // 5% failures, threshold 10%
-	}
-	r.applyWebSocketStatus(result, 10)
-	if result.Status != domanalytics.RunStatusCompleted {
-		t.Errorf("want %q, got %q", domanalytics.RunStatusCompleted, result.Status)
-	}
-}
-
-func TestApplyWebSocketStatus_AboveThreshold_CompletedWithErrors(t *testing.T) {
-	t.Parallel()
-	r := New(infraexec.NewProgressRegistry())
-	result := &domexec.Result{
-		Routes: []domexec.RouteResult{{Requests: 100, Failures: 20}}, // 20% failures, threshold 10%
-	}
-	r.applyWebSocketStatus(result, 10)
-	if result.Status != domanalytics.RunStatusCompletedWithErrors {
-		t.Errorf("want %q, got %q", domanalytics.RunStatusCompletedWithErrors, result.Status)
-	}
-}
-
-func TestApplyWebSocketStatus_ExactlyAtThreshold_Completed(t *testing.T) {
-	t.Parallel()
-	r := New(infraexec.NewProgressRegistry())
-	result := &domexec.Result{
-		Routes: []domexec.RouteResult{{Requests: 100, Failures: 10}}, // 10% failures = threshold, not strictly >
-	}
-	r.applyWebSocketStatus(result, 10)
-	if result.Status != domanalytics.RunStatusCompleted {
-		t.Errorf("want %q, got %q", domanalytics.RunStatusCompleted, result.Status)
-	}
-}
-
-func TestApplyWebSocketStatus_NoRoutes_PreservesStatus(t *testing.T) {
-	t.Parallel()
-	r := New(infraexec.NewProgressRegistry())
-	result := &domexec.Result{Status: domanalytics.RunStatusCompleted}
-	r.applyWebSocketStatus(result, 10)
-	if result.Status != domanalytics.RunStatusCompleted {
-		t.Errorf("want %q, got %q", domanalytics.RunStatusCompleted, result.Status)
-	}
-}
-
 // -- recordHandshake ----------------------------------------------------------
 
 func TestRecordHandshake_CountsAsHandshake(t *testing.T) {
@@ -450,88 +381,6 @@ func TestToResult_SLACheck_Fails(t *testing.T) {
 	}
 }
 
-// -- resolveHeaderValue -------------------------------------------------------
-
-func TestResolveHeaderValue_StringInput_ReturnsDirectly(t *testing.T) {
-	t.Parallel()
-	got := resolveHeaderValue("bearer token", "key", noRotateIdx)
-	if got != "bearer token" {
-		t.Errorf("want 'bearer token', got %q", got)
-	}
-}
-
-func TestResolveHeaderValue_SingleValue_ReturnsIt(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{"values": []any{"only-value"}}
-	got := resolveHeaderValue(val, "key", noRotateIdx)
-	if got != "only-value" {
-		t.Errorf("want 'only-value', got %q", got)
-	}
-}
-
-func TestResolveHeaderValue_EmptyValues_ReturnsEmpty(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{"values": []any{}}
-	got := resolveHeaderValue(val, "key", noRotateIdx)
-	if got != "" {
-		t.Errorf("want empty, got %q", got)
-	}
-}
-
-func TestResolveHeaderValue_RandomStrategy_ReturnsValue(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{
-		"values":   []any{"a", "b", "c"},
-		"strategy": "random",
-	}
-	got := resolveHeaderValue(val, "key", noRotateIdx)
-	if got != "a" && got != "b" && got != "c" {
-		t.Errorf("random: want one of a/b/c, got %q", got)
-	}
-}
-
-func TestResolveHeaderValue_RoundRobin_UsesRotateIdx(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{
-		"values":   []any{"x", "y", "z"},
-		"strategy": "round-robin",
-	}
-	got0 := resolveHeaderValue(val, "key", 0)
-	got1 := resolveHeaderValue(val, "key", 1)
-	got2 := resolveHeaderValue(val, "key", 2)
-	if got0 != "x" || got1 != "y" || got2 != "z" {
-		t.Errorf("round-robin: want x/y/z, got %q/%q/%q", got0, got1, got2)
-	}
-}
-
-func TestResolveHeaderValue_NoValuesKey_ReturnsFormatted(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{"other": "field"}
-	got := resolveHeaderValue(val, "key", noRotateIdx)
-	if got == "" {
-		t.Error("no values key: want non-empty, got empty")
-	}
-}
-
-func TestResolveHeaderValue_StringSlice_Values(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{"values": []string{"hdr-a", "hdr-b"}}
-	got := resolveHeaderValue(val, "hdr-str-slice-key", 0)
-	assert.Equal(t, "hdr-a", got)
-}
-
-func TestResolveHeaderValue_RoundRobin_InternalCounter(t *testing.T) {
-	t.Parallel()
-	val := map[string]any{
-		"values":   []any{"token1", "token2"},
-		"strategy": "round-robin",
-	}
-	got1 := resolveHeaderValue(val, "hdr-rr-internal-counter-unique", noRotateIdx)
-	got2 := resolveHeaderValue(val, "hdr-rr-internal-counter-unique", noRotateIdx)
-	assert.True(t, got1 == "token1" || got1 == "token2")
-	assert.NotEqual(t, got1, got2, "round-robin internal counter should rotate")
-}
-
 // -- Snapshot with many errors ------------------------------------------------
 
 func TestSnapshot_MoreThan100Errors_CapsAtRecentErrorsMax(t *testing.T) {
@@ -589,6 +438,44 @@ func TestCtxWithWriteDeadline_SetsDeadline(t *testing.T) {
 	_, ok := writeCtx.Deadline()
 	if !ok {
 		t.Fatal("expected deadline to be set")
+	}
+}
+
+// TestCtxWithReadDeadline_CancelPropagates verifies that cancelling the parent
+// immediately cancels the readCtx — i.e. the contexts are NOT decoupled.
+// This is the regression guard for the logical timing race: without parent
+// propagation, ctx and readCtx shared the same deadline nanosecond via
+// independent timers, producing false 1006 errors at N-1 second of every test.
+func TestCtxWithReadDeadline_CancelPropagates(t *testing.T) {
+	t.Parallel()
+	parent, cancel := context.WithCancel(context.Background())
+	readCtx, readCancel := ctxWithReadDeadline(parent, 5*time.Second)
+	defer readCancel()
+
+	cancel() // cancel parent immediately
+
+	select {
+	case <-readCtx.Done():
+		// Propagation confirmed: readCtx is a true child of parent.
+	case <-time.After(50 * time.Millisecond):
+		t.Fatal("readCtx was not cancelled when parent was cancelled — contexts may be decoupled")
+	}
+}
+
+// TestCtxWithWriteDeadline_CancelPropagates mirrors the read-deadline test for
+// the write path.
+func TestCtxWithWriteDeadline_CancelPropagates(t *testing.T) {
+	t.Parallel()
+	parent, cancel := context.WithCancel(context.Background())
+	writeCtx, writeCancel := ctxWithWriteDeadline(parent, 5000)
+	defer writeCancel()
+
+	cancel()
+
+	select {
+	case <-writeCtx.Done():
+	case <-time.After(50 * time.Millisecond):
+		t.Fatal("writeCtx was not cancelled when parent was cancelled — contexts may be decoupled")
 	}
 }
 

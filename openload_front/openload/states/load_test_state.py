@@ -1271,7 +1271,10 @@ class LoadTestState(GrpcRouteState):
             "scenarios": scenario_list,
             "project_iid": self.selected_project_iid,
             "service_iid": self.selected_service_iid,
+            "run_type": self.run_type,
         }
+        if self.run_type == "scheduled" and self.cron_expression:
+            payload["cron_expression"] = self.cron_expression
         if self.selected_dataset_id:
             payload["dataset_id"] = self.selected_dataset_id
         return payload
@@ -1909,6 +1912,10 @@ class LoadTestState(GrpcRouteState):
         self.active_tab = config.get("kind", "http")
         self.load_profile = config.get("load_profile", "smoke")
         self.load_mode = config.get("load_mode", "workers")
+        self.run_type = config.get("run_type", "single")
+        self.cron_expression = config.get("cron_expression", "")
+        cron_fields = self.cron_expression.strip().split()
+        self.cron_valid = len(cron_fields) == 5 or self.cron_expression.strip() == ""
 
         load_shape = config.get("load_shape", {})
         self.load_value = str(load_shape.get("load_value", "10"))

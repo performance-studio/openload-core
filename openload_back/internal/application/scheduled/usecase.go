@@ -3,6 +3,7 @@ package scheduled
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +12,12 @@ import (
 	domproject "openload-backend/internal/domain/project"
 	domscheduled "openload-backend/internal/domain/scheduled"
 )
+
+// ErrNotFound is returned when a scheduled run does not exist.
+var ErrNotFound = errors.New("scheduled run not found")
+
+// ErrValidation is returned for input validation failures (client errors).
+var ErrValidation = errors.New("validation")
 
 // UseCase handles scheduled run operations.
 type UseCase struct {
@@ -36,6 +43,9 @@ func NewUseCase(
 func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledRunRequest) (*ScheduledRunResponse, error) {
 	if req.CronExpression == "" {
 		return nil, fmt.Errorf("cron_expression is required")
+	}
+	if req.LoadShape.DurationSeconds <= 0 {
+		return nil, fmt.Errorf("load_shape.duration_seconds must be greater than 0")
 	}
 
 	projectIID, serviceIID, err := uc.resolveProjectService(req.ProjectIID, req.ServiceIID, &req.ProjectID, &req.ServiceID)
@@ -106,7 +116,7 @@ func (uc *UseCase) GetScheduledRun(ctx context.Context, scheduledRunID string) (
 		return nil, err
 	}
 	if sr == nil {
-		return nil, fmt.Errorf("scheduled run not found")
+		return nil, ErrNotFound
 	}
 	return entityToResponse(sr), nil
 }
@@ -163,7 +173,7 @@ func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID st
 		return err
 	}
 	if sr == nil {
-		return fmt.Errorf("scheduled run not found")
+		return ErrNotFound
 	}
 
 	// Cascade-delete all execution runs linked to this scheduled run in bulk.
@@ -174,27 +184,39 @@ func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID st
 	return uc.scheduledRepo.Delete(ctx, sr.ID)
 }
 
-// ToggleScheduledRun toggles the active status of a scheduled run.
-func (uc *UseCase) ToggleScheduledRun(ctx context.Context, id uint, active bool) error {
-	return uc.scheduledRepo.Toggle(ctx, id, active)
-}
-
 // ToggleScheduledRunByID toggles the active status of a scheduled run by scheduled_run_id.
-func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID string, active bool) error {
+// Returns the updated entity so callers can refresh their state without an extra GET.
+// Also persists next_run_at to DB so the scheduler always has an accurate trigger time.
+func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID string, active bool) (*ScheduledRunResponse, error) {
 	sr, err := uc.scheduledRepo.GetByScheduledRunID(ctx, scheduledRunID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if sr == nil {
-		return fmt.Errorf("scheduled run not found")
+		return nil, ErrNotFound
 	}
-	return uc.scheduledRepo.Toggle(ctx, sr.ID, active)
+
+	sr.IsActive = active
+	if !active {
+		sr.NextRunAt = nil
+	} else {
+		nextRun, calcErr := calculateNextRunTime(sr.CronExpression)
+		if calcErr != nil {
+			return nil, fmt.Errorf("invalid cron expression %q: %w", sr.CronExpression, calcErr)
+		}
+		sr.NextRunAt = nextRun
+	}
+
+	if err := uc.scheduledRepo.Toggle(ctx, sr.ID, active, sr.NextRunAt); err != nil {
+		return nil, err
+	}
+	return entityToResponse(sr), nil
 }
 
 // UpdateScheduledRun updates an existing scheduled run.
 func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string, req *UpdateScheduledRunRequest) (*ScheduledRunResponse, error) {
 	if req.CronExpression == "" {
-		return nil, fmt.Errorf("cron_expression is required")
+		return nil, fmt.Errorf("%w: cron_expression is required", ErrValidation)
 	}
 
 	sr, err := uc.scheduledRepo.GetByScheduledRunID(ctx, scheduledRunID)
@@ -202,7 +224,16 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 		return nil, err
 	}
 	if sr == nil {
-		return nil, fmt.Errorf("scheduled run not found")
+		return nil, ErrNotFound
+	}
+
+	// If duration_seconds is absent or zero in the request, fall back to the
+	// stored value so legacy runs (created before validation was added) remain editable.
+	if req.LoadShape.DurationSeconds <= 0 {
+		req.LoadShape.DurationSeconds = sr.DurationSeconds
+	}
+	if req.LoadShape.DurationSeconds <= 0 {
+		return nil, fmt.Errorf("%w: load_shape.duration_seconds must be greater than 0", ErrValidation)
 	}
 
 	projectIID, serviceIID, err := uc.resolveProjectService(req.ProjectIID, req.ServiceIID, &req.ProjectID, &req.ServiceID)
@@ -221,7 +252,7 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 	if req.CronExpression != sr.CronExpression {
 		newNextRun, err := calculateNextRunTime(req.CronExpression)
 		if err != nil {
-			return nil, fmt.Errorf("invalid cron expression: %w", err)
+			return nil, fmt.Errorf("%w: invalid cron expression: %v", ErrValidation, err)
 		}
 		nextRunAt = newNextRun
 	} else {

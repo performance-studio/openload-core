@@ -253,3 +253,103 @@ func TestDeleteRunsByScheduledRunID_RollsBack_WhenRunDeleteFails(t *testing.T) {
 	assert.ErrorIs(t, err, dbErr)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// ── GetRunsByScheduledRunIDPaginated ──────────────────────────────────────────
+
+func TestGetRunsByScheduledRunIDPaginated_ReturnsPage(t *testing.T) {
+	t.Parallel()
+	db, mock := newMockDB(t)
+	repo := NewAnalyticsRepository(db)
+
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "runs" WHERE scheduled_run_id`).
+		WithArgs("sched_1").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
+	// page=1 → offset=0; GORM omits OFFSET clause when offset=0, so only 2 args (id, limit)
+	mock.ExpectQuery(`SELECT .* FROM "runs" WHERE scheduled_run_id`).
+		WithArgs("sched_1", 2).
+		WillReturnRows(sqlmock.NewRows([]string{"run_id"}).AddRow("run_3").AddRow("run_2"))
+
+	ids, total, err := repo.GetRunsByScheduledRunIDPaginated("sched_1", 1, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 3, total)
+	assert.Equal(t, []string{"run_3", "run_2"}, ids)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGetRunsByScheduledRunIDPaginated_SecondPage(t *testing.T) {
+	t.Parallel()
+	db, mock := newMockDB(t)
+	repo := NewAnalyticsRepository(db)
+
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "runs" WHERE scheduled_run_id`).
+		WithArgs("sched_1").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(6))
+	// page=2, pageSize=2 → offset=2; GORM includes OFFSET: 3 args (id, limit, offset)
+	mock.ExpectQuery(`SELECT .* FROM "runs" WHERE scheduled_run_id`).
+		WithArgs("sched_1", 2, 2).
+		WillReturnRows(sqlmock.NewRows([]string{"run_id"}).AddRow("run_4").AddRow("run_3"))
+
+	ids, total, err := repo.GetRunsByScheduledRunIDPaginated("sched_1", 2, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 6, total)
+	assert.Equal(t, []string{"run_4", "run_3"}, ids)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGetRunsByScheduledRunIDPaginated_EmptyResult(t *testing.T) {
+	t.Parallel()
+	db, mock := newMockDB(t)
+	repo := NewAnalyticsRepository(db)
+
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "runs" WHERE scheduled_run_id`).
+		WithArgs("sched_empty").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	// page=1 → offset=0; GORM omits OFFSET
+	mock.ExpectQuery(`SELECT .* FROM "runs" WHERE scheduled_run_id`).
+		WithArgs("sched_empty", 10).
+		WillReturnRows(sqlmock.NewRows([]string{"run_id"}))
+
+	ids, total, err := repo.GetRunsByScheduledRunIDPaginated("sched_empty", 1, 10)
+	require.NoError(t, err)
+	assert.Equal(t, 0, total)
+	assert.Empty(t, ids)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGetRunsByScheduledRunIDPaginated_CountError(t *testing.T) {
+	t.Parallel()
+	db, mock := newMockDB(t)
+	repo := NewAnalyticsRepository(db)
+
+	dbErr := errors.New("count failed")
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "runs" WHERE scheduled_run_id`).
+		WithArgs("sched_x").
+		WillReturnError(dbErr)
+
+	ids, total, err := repo.GetRunsByScheduledRunIDPaginated("sched_x", 1, 10)
+	assert.ErrorIs(t, err, dbErr)
+	assert.Nil(t, ids)
+	assert.Equal(t, 0, total)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGetRunsByScheduledRunIDPaginated_PluckError(t *testing.T) {
+	t.Parallel()
+	db, mock := newMockDB(t)
+	repo := NewAnalyticsRepository(db)
+
+	dbErr := errors.New("pluck failed")
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "runs" WHERE scheduled_run_id`).
+		WithArgs("sched_x").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(5))
+	// page=1 → offset=0; GORM omits OFFSET
+	mock.ExpectQuery(`SELECT .* FROM "runs" WHERE scheduled_run_id`).
+		WithArgs("sched_x", 10).
+		WillReturnError(dbErr)
+
+	ids, total, err := repo.GetRunsByScheduledRunIDPaginated("sched_x", 1, 10)
+	assert.ErrorIs(t, err, dbErr)
+	assert.Nil(t, ids)
+	assert.Equal(t, 0, total)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

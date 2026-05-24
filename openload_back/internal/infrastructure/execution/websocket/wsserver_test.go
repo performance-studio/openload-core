@@ -16,6 +16,7 @@ import (
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
+	"openload-backend/internal/infrastructure/execution/helpers/injector"
 )
 
 // newEchoWSServer returns a test HTTP server that upgrades to WebSocket and echoes every message.
@@ -177,7 +178,7 @@ func TestDialWebSocket_Success(t *testing.T) {
 	srv := newEchoWSServer(t)
 
 	wsURL := "ws" + srv.URL[len("http"):]
-	conn, resp, _, _, latency, err := dialWebSocket(context.Background(), wsURL, domexec.RouteDefinition{}, noRotateIdx)
+	conn, resp, _, _, latency, err := dialWebSocket(context.Background(), wsURL, domexec.RouteDefinition{}, injector.NoRotateIdx)
 	require.NoError(t, err)
 	require.NotNil(t, conn)
 	defer conn.Close(websocket.StatusNormalClosure, "")
@@ -191,7 +192,7 @@ func TestDialWebSocket_ConnectionRefused_ReturnsError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	_, _, _, _, _, err := dialWebSocket(ctx, "ws://127.0.0.1:1", domexec.RouteDefinition{}, noRotateIdx)
+	_, _, _, _, _, err := dialWebSocket(ctx, "ws://127.0.0.1:1", domexec.RouteDefinition{}, injector.NoRotateIdx)
 	assert.Error(t, err)
 }
 
@@ -212,7 +213,7 @@ func TestDialWebSocket_WithHeader(t *testing.T) {
 	route := domexec.RouteDefinition{
 		Headers: map[string]any{"X-Auth": "secret-token"},
 	}
-	conn, _, _, _, _, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, _, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	if err == nil && conn != nil {
 		conn.Close(websocket.StatusNormalClosure, "")
 	}
@@ -419,14 +420,14 @@ func TestExecuteMessageLoop_EchoServer_RecordsExchanges(t *testing.T) {
 		BodyPayload: map[string]any{"text_body": "loop-msg"},
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(200 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopDone, loopResult)
 
 	result := acc.toResult()
@@ -449,14 +450,14 @@ func TestExecuteMessageLoop_ContextCancelled_ReturnsDone(t *testing.T) {
 		BodyPayload: map[string]any{"text_body": "cancel-test"},
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // cancel immediately
 
 	endTime := time.Now().Add(5 * time.Second)
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopDone, loopResult)
 }
 
@@ -477,14 +478,14 @@ func TestExecuteMessageLoop_PassiveRoute_NewConn_RecordsHandshake(t *testing.T) 
 		ReadTimeoutMS: 100,
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(200 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
 
-	r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 
 	result := acc.toResult()
 	assert.NotEmpty(t, result.Routes)
@@ -509,14 +510,14 @@ func TestExecuteMessageLoop_ServerClosesConn_ReturnsReconnect(t *testing.T) {
 		BodyPayload: map[string]any{"text_body": "close-test"},
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(2 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	// Server closed → should reconnect or done depending on timing
 	assert.True(t, loopResult == wsLoopReconnect || loopResult == wsLoopDone)
 }
@@ -538,14 +539,14 @@ func TestExecuteMessageLoop_ServerGoingAway_PassiveRoute_ReturnsReconnect(t *tes
 		ReadTimeoutMS: 500,
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(2 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 }
 
 func TestExecuteMessageLoop_PoolReusedConn_NoHandshakeRecord(t *testing.T) {
@@ -564,7 +565,7 @@ func TestExecuteMessageLoop_PoolReusedConn_NoHandshakeRecord(t *testing.T) {
 		ReadTimeoutMS: 100,
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(200 * time.Millisecond)
@@ -572,7 +573,7 @@ func TestExecuteMessageLoop_PoolReusedConn_NoHandshakeRecord(t *testing.T) {
 	defer cancel()
 
 	// isNewConn=false → pool-reused, dialLatency shouldn't be used for handshake
-	r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, false, noRotateIdx, "")
+	r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, false, injector.NoRotateIdx, "")
 }
 
 // -- executeWebSocketRouteWithPool edge cases ---------------------------------
@@ -587,7 +588,7 @@ func TestExecuteWebSocketRouteWithPool_ReusesConnection(t *testing.T) {
 
 	// Pre-populate pool with an existing connection.
 	wsURL := "ws" + srv.URL[len("http"):]
-	existingConn, _, _, _, _, err := dialWebSocket(context.Background(), wsURL, domexec.RouteDefinition{}, noRotateIdx)
+	existingConn, _, _, _, _, err := dialWebSocket(context.Background(), wsURL, domexec.RouteDefinition{}, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	connPool := map[string]*websocket.Conn{wsURL + "/": existingConn}
@@ -714,14 +715,14 @@ func TestExecuteMessageLoop_WithMsg_ReadTimeout_RecordsFailure(t *testing.T) {
 		ReadTimeoutMS: 100,
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(500 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	// msg != "" and read timeout → records failure and reconnects
 	assert.Equal(t, wsLoopReconnect, loopResult)
 
@@ -750,14 +751,14 @@ func TestExecuteMessageLoop_ValidatorFails_RecordsFailure(t *testing.T) {
 		},
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(300 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
 
-	r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 
 	result := acc.toResult()
 	require.NotEmpty(t, result.Routes)
@@ -784,7 +785,7 @@ func TestExecuteMessageLoop_WithExtractor_ExtractsVarFromResponse(t *testing.T) 
 		},
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(300 * time.Millisecond)
@@ -792,7 +793,7 @@ func TestExecuteMessageLoop_WithExtractor_ExtractsVarFromResponse(t *testing.T) 
 	defer cancel()
 
 	vars := map[string]string{}
-	r.executeMessageLoop(ctx, route, vars, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	r.executeMessageLoop(ctx, route, vars, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 
 	// The extractor may or may not succeed depending on echo format, but it should run without panic.
 	result := acc.toResult()
@@ -816,14 +817,14 @@ func TestExecuteMessageLoop_WithMessageInterval_Sleeps(t *testing.T) {
 		MessageIntervalMS: 50, // sleep 50ms between messages
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(200 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopDone, loopResult)
 }
 
@@ -843,14 +844,14 @@ func TestExecuteMessageLoop_NonStandardClose_WithMsg_RecordsFailure(t *testing.T
 		BodyPayload: map[string]any{"text_body": "test"},
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(2 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.True(t, loopResult == wsLoopReconnect || loopResult == wsLoopDone)
 }
 
@@ -873,7 +874,7 @@ func TestExecuteMessageLoop_CtxCancelledDuringInterval_ReturnsDone(t *testing.T)
 		MessageIntervalMS: 500,
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -881,7 +882,7 @@ func TestExecuteMessageLoop_CtxCancelledDuringInterval_ReturnsDone(t *testing.T)
 	go func() { time.Sleep(80 * time.Millisecond); cancel() }()
 
 	endTime := time.Now().Add(5 * time.Second)
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopDone, loopResult)
 }
 
@@ -903,16 +904,16 @@ func TestExecuteMessageLoop_PassiveRoute_CtxCancelledDuringRead_ReturnsDone(t *t
 		ReadTimeoutMS: 200, // read times out after 200ms
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	// Cancel ctx partway through the read window (read context is decoupled, so
-	// read keeps going until its own deadline at 200ms, then ctx.Err() != nil → wsLoopDone).
+	// Cancel ctx partway through the read window. readCtx is a child of ctx, so
+	// ctx cancellation propagates immediately; conn.Read returns, ctx.Err()!=nil → wsLoopDone.
 	go func() { time.Sleep(80 * time.Millisecond); cancel() }()
 
 	endTime := time.Now().Add(5 * time.Second)
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopDone, loopResult)
 }
 
@@ -936,14 +937,14 @@ func TestExecuteMessageLoop_ReceivedCountGe2_NonStandardClose_SilentReconnect(t 
 		ReadTimeoutMS: 1000,
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(5 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopReconnect, loopResult)
 
 	result := acc.toResult()
@@ -969,14 +970,14 @@ func TestExecuteMessageLoop_ReceivedCountGe2_GoingAway_SilentReconnect(t *testin
 		ReadTimeoutMS: 1000,
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(5 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopReconnect, loopResult)
 }
 
@@ -997,14 +998,14 @@ func TestExecuteMessageLoop_ReceivedCountGe2_NetworkDrop_SilentReconnect(t *test
 		ReadTimeoutMS: 1000,
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(5 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopReconnect, loopResult)
 }
 
@@ -1027,7 +1028,7 @@ func TestExecuteMessageLoop_PassiveRoute_ReceivedGe1_CtxCancelledDuringTimeout_R
 		ReadTimeoutMS: 400,
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1036,7 +1037,7 @@ func TestExecuteMessageLoop_PassiveRoute_ReceivedGe1_CtxCancelledDuringTimeout_R
 	go func() { time.Sleep(120 * time.Millisecond); cancel() }()
 
 	endTime := time.Now().Add(5 * time.Second)
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopDone, loopResult)
 }
 
@@ -1278,7 +1279,7 @@ func TestExecuteMessageLoop_WriteError_ReturnsReconnect(t *testing.T) {
 		BodyPayload: map[string]any{"text_body": "write-error-test"},
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	// Force-close the client conn so the next Write call in executeMessageLoop fails.
@@ -1289,7 +1290,7 @@ func TestExecuteMessageLoop_WriteError_ReturnsReconnect(t *testing.T) {
 	defer cancel()
 
 	// ctx is NOT cancelled → after Write fails, ctx.Err()==nil → acc.recordMessage + wsLoopReconnect.
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopReconnect, loopResult)
 
 	result := acc.toResult()
@@ -1424,7 +1425,7 @@ func TestWebsocketStatusCode_WSCloseError_ReturnsCloseCode(t *testing.T) {
 	srv := newPolicyViolationServer(t)
 
 	wsURL := "ws" + srv.URL[len("http"):]
-	conn, _, _, _, _, err := dialWebSocket(context.Background(), wsURL, domexec.RouteDefinition{}, noRotateIdx)
+	conn, _, _, _, _, err := dialWebSocket(context.Background(), wsURL, domexec.RouteDefinition{}, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	// Read to receive the PolicyViolation close frame → closeErr is a WS CloseError.
@@ -1817,14 +1818,14 @@ func TestExecuteMessageLoop_CustomCloseCode_IsApplied(t *testing.T) {
 		CloseCode:   1000, // non-zero → covers if route.CloseCode > 0 branch
 	}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(150 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopDone, loopResult)
 }
 
@@ -1844,14 +1845,14 @@ func TestExecuteMessageLoop_PassiveRoute_CloseImmediately_RecordsHandshake(t *te
 	// BodyPayload with empty text_body → msg="" so recordReadFailure hits the recordHandshake branch.
 	route := domexec.RouteDefinition{Method: "WS", Path: "/", ReadTimeoutMS: 500, BodyPayload: map[string]any{"text_body": ""}}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(5 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopReconnect, loopResult)
 	result := acc.toResult()
 	assert.NotEmpty(t, result.Routes, "handshake failure should be recorded")
@@ -1874,14 +1875,14 @@ func TestExecuteMessageLoop_PassiveRoute_ReadTimeout_IsNewConn_RecordsHandshakeA
 	// BodyPayload with empty text_body → msg="" so DeadlineExceeded hits the passive-route isNewConn block.
 	route := domexec.RouteDefinition{Method: "WS", Path: "/", ReadTimeoutMS: 50, BodyPayload: map[string]any{"text_body": ""}}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(5 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopReconnect, loopResult)
 	result := acc.toResult()
 	assert.NotEmpty(t, result.Routes, "handshake should be recorded for new-conn read timeout")
@@ -1890,8 +1891,8 @@ func TestExecuteMessageLoop_PassiveRoute_ReadTimeout_IsNewConn_RecordsHandshakeA
 func TestExecuteMessageLoop_PassiveRoute_ReadTimeout_CtxCancelled_ReturnsDone(t *testing.T) {
 	t.Parallel()
 	// Passive server; ctx is cancelled ~20ms into a 100ms read window.
-	// readCtx is decoupled (WithoutCancel) so the read waits until its own deadline.
-	// After DeadlineExceeded: ctx.Err()!=nil → covers conn.Close + return wsLoopDone (lines 1045-1047).
+	// readCtx is a child of ctx, so cancellation propagates; conn.Read unblocks early.
+	// After ctx cancellation: ctx.Err()!=nil → covers conn.Close + return wsLoopDone.
 	srv := newPassiveWSServer(t)
 
 	r := newTestRunner()
@@ -1903,22 +1904,22 @@ func TestExecuteMessageLoop_PassiveRoute_ReadTimeout_CtxCancelled_ReturnsDone(t 
 	// BodyPayload with empty text_body → msg="" so DeadlineExceeded hits the passive-route block.
 	route := domexec.RouteDefinition{Method: "WS", Path: "/", ReadTimeoutMS: 100, BodyPayload: map[string]any{"text_body": ""}}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(20 * time.Millisecond); cancel() }()
 
 	endTime := time.Now().Add(5 * time.Second)
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopDone, loopResult)
 }
 
 func TestExecuteMessageLoop_PassiveRoute_ReceivedOnce_CtxCancelledDuringTimeout_ReturnsDone(t *testing.T) {
 	t.Parallel()
 	// Server pushes 1 message then goes passive. Client reads 1 (receivedCount=1) then waits.
-	// ctx is cancelled ~80ms into the 200ms second read → after DeadlineExceeded:
-	// msg=="" && receivedCount>0 → skips first block; msg=="" && ctx.Err()!=nil → wsLoopDone (lines 1051-1053).
+	// ctx is cancelled ~80ms into the 200ms second read; readCtx propagates the cancel.
+	// msg=="" && receivedCount>0 → skips first block; msg=="" && ctx.Err()!=nil → wsLoopDone.
 	srv := newPushNThenPassiveServer(t, 1)
 
 	r := newTestRunner()
@@ -1930,7 +1931,7 @@ func TestExecuteMessageLoop_PassiveRoute_ReceivedOnce_CtxCancelledDuringTimeout_
 	// BodyPayload with empty text_body → msg="" so the ctx-cancelled-after-receive path is taken.
 	route := domexec.RouteDefinition{Method: "WS", Path: "/", ReadTimeoutMS: 200, BodyPayload: map[string]any{"text_body": ""}}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1938,7 +1939,7 @@ func TestExecuteMessageLoop_PassiveRoute_ReceivedOnce_CtxCancelledDuringTimeout_
 	go func() { time.Sleep(80 * time.Millisecond); cancel() }()
 
 	endTime := time.Now().Add(5 * time.Second)
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopDone, loopResult)
 }
 
@@ -1959,14 +1960,14 @@ func TestExecuteMessageLoop_PassiveRoute_InstantPush_NormalClose_SilentReconnect
 	// BodyPayload with empty text_body → msg="" so silent-reconnect branch is taken after receivedCount>=2.
 	route := domexec.RouteDefinition{Method: "WS", Path: "/", ReadTimeoutMS: 500, BodyPayload: map[string]any{"text_body": ""}}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(5 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopReconnect, loopResult)
 }
 
@@ -1985,14 +1986,14 @@ func TestExecuteMessageLoop_PassiveRoute_InstantPush_GoingAwayClose_SilentReconn
 	// BodyPayload with empty text_body → msg="" so GoingAway silent-reconnect branch is taken.
 	route := domexec.RouteDefinition{Method: "WS", Path: "/", ReadTimeoutMS: 500, BodyPayload: map[string]any{"text_body": ""}}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(5 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopReconnect, loopResult)
 }
 
@@ -2011,13 +2012,100 @@ func TestExecuteMessageLoop_PassiveRoute_InstantPush_NetworkDrop_SilentReconnect
 	// BodyPayload with empty text_body → msg="" so network-drop silent-reconnect branch is taken.
 	route := domexec.RouteDefinition{Method: "WS", Path: "/", ReadTimeoutMS: 500, BodyPayload: map[string]any{"text_body": ""}}
 
-	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, noRotateIdx)
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
 	require.NoError(t, err)
 
 	endTime := time.Now().Add(5 * time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
-	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, noRotateIdx, "")
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
 	assert.Equal(t, wsLoopReconnect, loopResult)
+}
+
+// -- regression: no false 1006 on active route at test end --------------------
+
+// TestExecuteMessageLoop_ActiveRoute_ContextExpiry_NoFalseFailure is the core
+// regression test for the N-1-second 1006 spike.
+//
+// Setup: passive server (never echoes) + active route (text_body="ping").
+// The ctx deadline (80ms) fires before the ReadTimeoutMS (500ms).
+// After the ctxWithReadDeadline fix, readCtx propagates the ctx cancellation
+// immediately, so conn.Read returns with ctx.Err()!=nil. The ctx.Err() guard
+// (fix 3) then returns wsLoopDone without recording any failure.
+//
+// Before the fixes: readCtx was decoupled (WithoutCancel), so ctx.Err() could
+// still be nil when conn.Read returned, causing a false 1006 to be recorded.
+func TestExecuteMessageLoop_ActiveRoute_ContextExpiry_NoFalseFailure(t *testing.T) {
+	t.Parallel()
+	srv := newPassiveWSServer(t) // never echoes; read blocks until timeout
+
+	r := newTestRunner()
+	acc := newRunAccumulator(nil, nil, 1, 0, 5)
+	users := &atomic.Int32{}
+	users.Store(1)
+
+	wsURL := "ws" + srv.URL[len("http"):]
+	// Non-empty text_body → active route (msg != ""); ReadTimeoutMS > ctx deadline.
+	route := domexec.RouteDefinition{
+		Method:        "WS",
+		Path:          "/",
+		ReadTimeoutMS: 500,
+		BodyPayload:   map[string]any{"text_body": "ping"},
+	}
+
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx)
+	require.NoError(t, err)
+
+	// ctx expires at 80ms; read timeout is 500ms — ctx fires first.
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	endTime := time.Now().Add(5 * time.Second)
+
+	loopResult := r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "")
+
+	assert.Equal(t, wsLoopDone, loopResult, "ctx expiry on active route must return wsLoopDone")
+
+	result := acc.toResult()
+	totalFailures := 0
+	for _, rr := range result.Routes {
+		totalFailures += rr.Failures
+	}
+	assert.Equal(t, 0, totalFailures, "no failures should be recorded when ctx expires mid-read (no false 1006)")
+}
+
+// -- regression: connPool cleaned up on wsLoopDone (double-close prevention) --
+
+// TestExecuteWebSocketRouteWithPool_ConnRemovedFromPoolOnWsLoopDone verifies
+// that executeWebSocketRouteWithPool removes the connection from connPool when
+// executeMessageLoop returns wsLoopDone.
+//
+// Without fix 4, the entry remained in the pool after wsLoopDone. The deferred
+// closeAllConnections in executeVU then attempted a second Close on an already-
+// closed connection — undefined behaviour in the websocket library.
+func TestExecuteWebSocketRouteWithPool_ConnRemovedFromPoolOnWsLoopDone(t *testing.T) {
+	t.Parallel()
+	srv := newPassiveWSServer(t)
+
+	r := newTestRunner()
+	acc := newRunAccumulator(nil, nil, 1, 0, 5)
+	users := &atomic.Int32{}
+	users.Store(1)
+
+	route := domexec.RouteDefinition{
+		Method:        "WS",
+		Path:          "/",
+		ReadTimeoutMS: 500,
+		BodyPayload:   map[string]any{"text_body": ""},
+	}
+
+	connPool := make(map[string]*websocket.Conn)
+
+	// ctx expires quickly → executeMessageLoop returns wsLoopDone.
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+
+	r.executeWebSocketRouteWithPool(ctx, route, map[string]string{}, acc, users, srv.URL, 5, connPool)
+
+	assert.Empty(t, connPool, "connPool must be empty after wsLoopDone to prevent double-close in executeVU's deferred closeAllConnections")
 }

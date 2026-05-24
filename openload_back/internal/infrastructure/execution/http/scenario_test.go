@@ -248,26 +248,6 @@ func TestExtractVars_InvalidJSONPath_SkipsExtractor(t *testing.T) {
 	assert.False(t, exists, "nonexistent JSONPath should not populate vars")
 }
 
-// -- buildRouteURL coverage ---------------------------------------------------
-
-func TestBuildRouteURL_PathParam_BareKey(t *testing.T) {
-	t.Parallel()
-	route := domexec.RouteDefinition{
-		Method: "GET", Path: "/users/{id}",
-		PathParams: map[string]any{"id": "99"},
-	}
-	got, err := buildRouteURL("http://example.com", route)
-	require.NoError(t, err)
-	assert.Equal(t, "http://example.com/users/99", got)
-}
-
-func TestBuildRouteURL_InvalidTargetURL_ReturnsError(t *testing.T) {
-	t.Parallel()
-	route := domexec.RouteDefinition{Method: "GET", Path: "/"}
-	_, err := buildRouteURL("://invalid-url", route)
-	assert.Error(t, err)
-}
-
 // -- appendError query-param coverage via record ------------------------------
 
 func TestRecord_FailureWithQueryParamURL_ParsesQueryParams(t *testing.T) {

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -47,7 +48,10 @@ func (h *ScheduledHandler) GetScheduledRun(c fiber.Ctx) error {
 
 	resp, err := h.uc.GetScheduledRun(c.Context(), scheduledRunID)
 	if err != nil {
-		return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		if errors.Is(err, appscheduled.ErrNotFound) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		}
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
 	return c.JSON(resp)
@@ -102,6 +106,9 @@ func (h *ScheduledHandler) DeleteScheduledRun(c fiber.Ctx) error {
 	}
 
 	if err := h.uc.DeleteScheduledRunByID(c.Context(), scheduledRunID); err != nil {
+		if errors.Is(err, appscheduled.ErrNotFound) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		}
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
@@ -120,14 +127,15 @@ func (h *ScheduledHandler) ToggleScheduledRun(c fiber.Ctx) error {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "invalid request body"})
 	}
 
-	if err := h.uc.ToggleScheduledRunByID(c.Context(), scheduledRunID, req.IsActive); err != nil {
+	updated, err := h.uc.ToggleScheduledRunByID(c.Context(), scheduledRunID, req.IsActive)
+	if err != nil {
+		if errors.Is(err, appscheduled.ErrNotFound) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		}
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
-	return c.JSON(fiber.Map{
-		"message":   "scheduled run toggled",
-		"is_active": req.IsActive,
-	})
+	return c.JSON(updated)
 }
 
 // UpdateScheduledRun updates an existing scheduled run.
@@ -144,23 +152,38 @@ func (h *ScheduledHandler) UpdateScheduledRun(c fiber.Ctx) error {
 
 	resp, err := h.uc.UpdateScheduledRun(c.Context(), scheduledRunID, &req)
 	if err != nil {
-		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+		if errors.Is(err, appscheduled.ErrNotFound) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		}
+		if errors.Is(err, appscheduled.ErrValidation) {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+		}
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
 	return c.JSON(resp)
 }
 
-// GetScheduledRunExecutions retrieves all runs executed by a scheduled run.
+// GetScheduledRunExecutions retrieves a paginated execution history for a scheduled run.
 func (h *ScheduledHandler) GetScheduledRunExecutions(c fiber.Ctx) error {
 	scheduledRunID := c.Params("scheduled_run_id")
 	if scheduledRunID == "" {
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": "scheduled_run_id is required"})
 	}
 
-	runs, err := h.analyticsUC.GetScheduledRunExecutions(scheduledRunID)
+	page := 1
+	pageSize := 10
+	if p, err := strconv.Atoi(c.Query("page", "1")); err == nil && p > 0 {
+		page = p
+	}
+	if ps, err := strconv.Atoi(c.Query("page_size", "10")); err == nil && ps > 0 {
+		pageSize = ps
+	}
+
+	result, err := h.analyticsUC.GetScheduledRunExecutions(scheduledRunID, page, pageSize)
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
-	return c.JSON(runs)
+	return c.JSON(result)
 }

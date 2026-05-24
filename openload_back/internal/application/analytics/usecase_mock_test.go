@@ -66,9 +66,9 @@ func (m *mockAnalyticsRepo) DeleteRunsByScheduledRunID(scheduledRunID string) ([
 	v, _ := args.Get(0).([]string)
 	return v, args.Error(1)
 }
-func (m *mockAnalyticsRepo) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
-	args := m.Called(scheduledRunID)
-	return args.Get(0).([]string), args.Error(1)
+func (m *mockAnalyticsRepo) GetRunsByScheduledRunIDPaginated(scheduledRunID string, page, pageSize int) ([]string, int, error) {
+	args := m.Called(scheduledRunID, page, pageSize)
+	return args.Get(0).([]string), args.Int(1), args.Error(2)
 }
 
 // mockAnalyticsTSRepo implements domanalytics.TimeSeriesRepository using testify/mock.
@@ -479,27 +479,96 @@ func TestMockGetScheduledRunExecutions_Empty(t *testing.T) {
 	t.Parallel()
 	repo := &mockAnalyticsRepo{}
 	tsRepo := &mockAnalyticsTSRepo{}
-	repo.On("GetRunsByScheduledRunID", "sched_1").Return([]string{}, nil)
+	repo.On("GetRunsByScheduledRunIDPaginated", "sched_1", 1, 10).Return([]string{}, 0, nil)
 	uc := newMockUC(repo, tsRepo)
 
-	runs, err := uc.GetScheduledRunExecutions("sched_1")
+	result, err := uc.GetScheduledRunExecutions("sched_1", 1, 10)
 	require.NoError(t, err)
-	assert.Empty(t, runs)
+	assert.Empty(t, result.Runs)
+	assert.Equal(t, 0, result.Total)
 }
 
 func TestMockGetScheduledRunExecutions_WithRuns(t *testing.T) {
 	t.Parallel()
 	repo := &mockAnalyticsRepo{}
 	tsRepo := &mockAnalyticsTSRepo{}
-	repo.On("GetRunsByScheduledRunID", "sched_2").Return([]string{"run_1"}, nil)
-	repo.On("GetRun", "run_1").Return(&domanalytics.Run{RunID: "run_1"}, nil)
+	repo.On("GetRunsByScheduledRunIDPaginated", "sched_2", 1, 10).Return([]string{"run_1"}, 1, nil)
+	repo.On("ListRunsByIDs", []string{"run_1"}).Return([]domanalytics.Run{{RunID: "run_1"}}, nil)
 	tsRepo.On("HasHistoryBatch", []string{"run_1"}).Return(map[string]bool{}, nil)
 	uc := newMockUC(repo, tsRepo)
 
-	runs, err := uc.GetScheduledRunExecutions("sched_2")
+	result, err := uc.GetScheduledRunExecutions("sched_2", 1, 10)
 	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	assert.Equal(t, "run_1", runs[0].RunID)
+	require.Len(t, result.Runs, 1)
+	assert.Equal(t, "run_1", result.Runs[0].RunID)
+	assert.Equal(t, 1, result.Total)
+	assert.Equal(t, 1, result.Page)
+	assert.Equal(t, 10, result.PageSize)
+}
+
+func TestMockGetScheduledRunExecutions_PageClamping(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	// page=0 should be clamped to 1; page_size=0 clamped to 10
+	repo.On("GetRunsByScheduledRunIDPaginated", "sched_3", 1, 10).Return([]string{}, 0, nil)
+	uc := newMockUC(repo, tsRepo)
+
+	result, err := uc.GetScheduledRunExecutions("sched_3", 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Page)
+	assert.Equal(t, 10, result.PageSize)
+}
+
+func TestMockGetScheduledRunExecutions_LargePageSizePassedThrough(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	repo.On("GetRunsByScheduledRunIDPaginated", "sched_4", 1, 999).Return([]string{}, 0, nil)
+	uc := newMockUC(repo, tsRepo)
+
+	result, err := uc.GetScheduledRunExecutions("sched_4", 1, 999)
+	require.NoError(t, err)
+	assert.Equal(t, 999, result.PageSize)
+}
+
+func TestMockGetScheduledRunExecutions_SecondPage(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	repo.On("GetRunsByScheduledRunIDPaginated", "sched_5", 2, 5).Return([]string{"run_6"}, 6, nil)
+	repo.On("ListRunsByIDs", []string{"run_6"}).Return([]domanalytics.Run{{RunID: "run_6"}}, nil)
+	tsRepo.On("HasHistoryBatch", []string{"run_6"}).Return(map[string]bool{}, nil)
+	uc := newMockUC(repo, tsRepo)
+
+	result, err := uc.GetScheduledRunExecutions("sched_5", 2, 5)
+	require.NoError(t, err)
+	assert.Equal(t, 2, result.Page)
+	assert.Equal(t, 6, result.Total)
+	require.Len(t, result.Runs, 1)
+	assert.Equal(t, "run_6", result.Runs[0].RunID)
+}
+
+func TestMockGetScheduledRunExecutions_OrderPreserved(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	// Paginated returns IDs newest-first; ListRunsByIDs may return them in any order.
+	repo.On("GetRunsByScheduledRunIDPaginated", "sched_6", 1, 10).
+		Return([]string{"run_3", "run_1", "run_2"}, 3, nil)
+	// Return in different order than the IDs slice to verify reassembly.
+	repo.On("ListRunsByIDs", []string{"run_3", "run_1", "run_2"}).
+		Return([]domanalytics.Run{{RunID: "run_1"}, {RunID: "run_2"}, {RunID: "run_3"}}, nil)
+	tsRepo.On("HasHistoryBatch", mock.Anything).Return(map[string]bool{}, nil)
+	uc := newMockUC(repo, tsRepo)
+
+	result, err := uc.GetScheduledRunExecutions("sched_6", 1, 10)
+	require.NoError(t, err)
+	require.Len(t, result.Runs, 3)
+	// Must match the paginated order, not the ListRunsByIDs order.
+	assert.Equal(t, "run_3", result.Runs[0].RunID)
+	assert.Equal(t, "run_1", result.Runs[1].RunID)
+	assert.Equal(t, "run_2", result.Runs[2].RunID)
 }
 
 // -- GetRunErrorEvents --------------------------------------------------------

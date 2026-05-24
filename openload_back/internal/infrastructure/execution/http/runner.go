@@ -13,8 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +22,9 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	"openload-backend/internal/infrastructure/execution/helpers/injector"
+	"openload-backend/internal/infrastructure/execution/helpers/ramp"
+	execstatus "openload-backend/internal/infrastructure/execution/helpers/status"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
@@ -131,7 +132,7 @@ func newRunAccumulator(
 	}
 
 	for _, route := range routes {
-		key := routeKey(route)
+		key := injector.RouteKey(route)
 		result.routes[key] = &routeAccumulator{
 			Method: route.Method,
 			Path:   route.Path,
@@ -156,22 +157,6 @@ func marshalRequestHeaders(h http.Header) string {
 	return string(b)
 }
 
-// networkStatusCode maps a transport-level error to a synthetic HTTP status code.
-// Used when client.Do returns an error with no HTTP response (no status from server).
-func networkStatusCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "timeout") || strings.Contains(msg, "i/o timeout") || strings.Contains(msg, "deadline exceeded") {
-		return 504 // Gateway Timeout
-	}
-	if strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host") || strings.Contains(msg, "dial") {
-		return 502 // Bad Gateway — could not reach upstream
-	}
-	return 502
-}
-
 func (a *runAccumulator) record(
 	route domexec.RouteDefinition,
 	responseTimeMS float64,
@@ -189,7 +174,7 @@ func (a *runAccumulator) record(
 		ts = maxTS
 	}
 
-	key := routeKey(route)
+	key := injector.RouteKey(route)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -289,7 +274,7 @@ func (a *runAccumulator) recordWithRole(
 		ts = maxTS
 	}
 
-	key := routeKeyWithRole(route, role)
+	key := injector.RouteKeyWithRole(route, role)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -461,7 +446,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 			bucket = &historyAccumulator{Timestamp: i}
 		}
 		if bucket.UserCount == 0 {
-			bucket.UserCount = usersAtSecond(i, a.workers, a.rampUpSec)
+			bucket.UserCount = ramp.UsersAtSecond(i, a.workers, a.rampUpSec)
 		}
 
 		history = append(history, domexec.HistoryPoint{
@@ -525,7 +510,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 	defer cancel()
 	defer r.progressRegistry.Deregister(plan.RunID)
 
-	chooser := newWeightedRouteChooser(plan.Routes)
+	chooser := ramp.NewWeightedRouteChooser(plan.Routes)
 	activeUsers := atomic.Int32{}
 
 	// Size the connection pool based on expected concurrency.
@@ -708,7 +693,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 					}
 				} else if warmupDurationSec <= 0 || initialWorkers <= 0 {
 					// No warmup: use standard staggered delay
-					delay := workerStartDelay(index, numWorkers, rampUpSec)
+					delay := ramp.WorkerStartDelay(index, numWorkers, rampUpSec)
 					if delay > 0 {
 						select {
 						case <-ctx.Done():
@@ -874,12 +859,12 @@ func executeSetupRouteWithMetrics(
 		}
 	}
 
-	requestURL, err := buildRouteURL(targetURL, route)
+	requestURL, err := injector.BuildRouteURL(targetURL, route, injector.NoRotateIdx)
 	if err != nil {
 		return time.Since(start).Seconds() * 1000, false, "", "", "", "", "", 400
 	}
 
-	bodyBytes, err := buildRequestBody(route)
+	bodyBytes, err := injector.BuildRequestBody(route)
 	if err != nil {
 		return time.Since(start).Seconds() * 1000, false, requestURL, "", "", "", "", 400
 	}
@@ -909,7 +894,7 @@ func executeSetupRouteWithMetrics(
 
 	for key, value := range route.Headers {
 		stableKey := route.Method + " " + route.Path + "|header|" + key
-		req.Header.Set(key, resolveHeaderValue(value, stableKey))
+		req.Header.Set(key, injector.ResolveHeaderValue(value, stableKey, injector.NoRotateIdx))
 	}
 	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -924,7 +909,7 @@ func executeSetupRouteWithMetrics(
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return time.Since(start).Seconds() * 1000, false, requestURL, hdrs, bodyStr, "", "", networkStatusCode(err)
+		return time.Since(start).Seconds() * 1000, false, requestURL, hdrs, bodyStr, "", "", execstatus.NetworkStatusCode(err)
 	}
 	defer resp.Body.Close()
 
@@ -980,7 +965,7 @@ func executeRouteRequest(
 ) routeRequestResult {
 	route = domexec.ResolveRouteTemplates(route, vars)
 	route = domexec.ApplyInjections(route, vars)
-	route = applyBodyParams(route, iterationCount)
+	route = injector.ApplyBodyParams(route, iterationCount)
 
 	// Try to parse BodyTemplate as JSON object; fall back to raw bytes for arrays/strings.
 	var rawTemplateBody []byte
@@ -995,12 +980,12 @@ func executeRouteRequest(
 
 	startedAt := time.Now()
 
-	requestURL, err := buildRouteURL(targetURL, route)
+	requestURL, err := injector.BuildRouteURL(targetURL, route, injector.NoRotateIdx)
 	if err != nil {
 		return routeRequestResult{recorded: true, responseTimeMS: elapsedMilliseconds(startedAt), statusCode: 400}
 	}
 
-	bodyBytes, err := buildRequestBody(route)
+	bodyBytes, err := injector.BuildRequestBody(route)
 	if err != nil {
 		return routeRequestResult{recorded: true, responseTimeMS: elapsedMilliseconds(startedAt), statusCode: 400, actualURL: requestURL}
 	}
@@ -1036,7 +1021,7 @@ func executeRouteRequest(
 
 	for key, value := range route.Headers {
 		stableKey := route.Method + " " + route.Path + "|header|" + key
-		req.Header.Set(key, resolveHeaderValue(value, stableKey))
+		req.Header.Set(key, injector.ResolveHeaderValue(value, stableKey, injector.NoRotateIdx))
 	}
 	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -1055,7 +1040,7 @@ func executeRouteRequest(
 			recorded:       true,
 			responseTimeMS: elapsedMilliseconds(startedAt),
 			success:        false,
-			statusCode:     networkStatusCode(err),
+			statusCode:     execstatus.NetworkStatusCode(err),
 			bodyStr:        bodyStr,
 			actualURL:      requestURL,
 			actualHeaders:  actualHeaders,
@@ -1141,292 +1126,4 @@ func elapsedMilliseconds(startedAt time.Time) float64 {
 	return float64(time.Since(startedAt).Microseconds()) / 1000.0
 }
 
-func buildRouteURL(targetURL string, route domexec.RouteDefinition) (string, error) {
-	parsedURL, err := url.Parse(strings.TrimSpace(targetURL))
-	if err != nil {
-		return "", err
-	}
 
-	// Substitute path parameters: keys are like "{id}" or "id", values replace {key} in path.
-	resolvedPath := route.Path
-	for key, val := range route.PathParams {
-		placeholder := key
-		// Support both "{id}" and bare "id" as the map key.
-		if !strings.HasPrefix(placeholder, "{") {
-			placeholder = "{" + placeholder + "}"
-		}
-		stableKey := route.Method + " " + route.Path + "|path|" + key
-		resolvedPath = strings.ReplaceAll(resolvedPath, placeholder, resolveParamValue(val, stableKey))
-	}
-
-	parsedURL.Path = strings.TrimRight(parsedURL.Path, "/") + resolvedPath
-	if route.Scheme != nil && strings.TrimSpace(*route.Scheme) != "" {
-		parsedURL.Scheme = strings.TrimSpace(*route.Scheme)
-	}
-
-	queryValues := parsedURL.Query()
-	for key, value := range route.QueryParams {
-		stableKey := route.Method + " " + route.Path + "|query|" + key
-		queryValues.Set(key, resolveParamValue(value, stableKey))
-	}
-	parsedURL.RawQuery = queryValues.Encode()
-	return parsedURL.String(), nil
-}
-
-// isAllDigits returns true if s is a non-empty sequence of ASCII digits (0-9),
-// optionally prefixed with a single '-' for negative integers.
-func isAllDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	start := 0
-	if s[0] == '-' {
-		start = 1
-		if len(s) == 1 {
-			return false
-		}
-	}
-	for i := start; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-// jsonEncodeValue auto-resolves a raw string value to its JSON representation:
-// - All-digit values (integers) → substituted as-is (JSON number, no quotes)
-// - "true", "false", "null" → substituted as-is (JSON literals)
-// - Everything else → JSON-encoded as a string (quoted + escaped)
-func jsonEncodeValue(raw string) string {
-	if isAllDigits(raw) {
-		return raw
-	}
-	if raw == "true" || raw == "false" || raw == "null" {
-		return raw
-	}
-	b, _ := json.Marshal(raw)
-	return string(b)
-}
-
-// applyBodyParams substitutes $varname placeholders in BodyTemplate and parses the result into BodyPayload.
-// Each param's value is selected round-robin using iterationCount % len(values).
-// Uses json.Decoder with UseNumber to preserve integer representation through unmarshal/marshal
-// (prevents float64 round-trip from corrupting e.g. large integer IDs).
-func applyBodyParams(route domexec.RouteDefinition, iterationCount int) domexec.RouteDefinition {
-	if len(route.BodyParams) == 0 || route.BodyTemplate == "" {
-		return route
-	}
-
-	pairs := make([]string, 0, len(route.BodyParams)*2)
-	for _, param := range route.BodyParams {
-		if len(param.Values) == 0 {
-			continue
-		}
-		value := param.Values[iterationCount%len(param.Values)]
-		pairs = append(pairs, "$"+param.Name, jsonEncodeValue(value))
-	}
-
-	body := strings.NewReplacer(pairs...).Replace(route.BodyTemplate)
-	dec := json.NewDecoder(strings.NewReader(body))
-	dec.UseNumber()
-	var parsed map[string]any
-	if err := dec.Decode(&parsed); err == nil {
-		route.BodyPayload = parsed
-	}
-	return route
-}
-
-func buildRequestBody(route domexec.RouteDefinition) ([]byte, error) {
-	if len(route.BodyPayload) == 0 {
-		return nil, nil
-	}
-
-	return json.Marshal(route.BodyPayload)
-}
-
-type weightedRouteChooser struct {
-	routes      []domexec.RouteDefinition
-	totalWeight int
-}
-
-func newWeightedRouteChooser(routes []domexec.RouteDefinition) weightedRouteChooser {
-	totalWeight := 0
-	for _, route := range routes {
-		totalWeight += infraexec.MaxInt(route.Weight, 1)
-	}
-
-	return weightedRouteChooser{routes: routes, totalWeight: totalWeight}
-}
-
-func (c weightedRouteChooser) Next() domexec.RouteDefinition {
-	if len(c.routes) == 1 {
-		return c.routes[0]
-	}
-
-	pick := rand.Intn(infraexec.MaxInt(c.totalWeight, 1))
-	running := 0
-	for _, route := range c.routes {
-		running += infraexec.MaxInt(route.Weight, 1)
-		if pick < running {
-			return route
-		}
-	}
-
-	panic("unreachable: pick is always < totalWeight")
-}
-
-func workerStartDelay(index int, workers int, rampUpSec int) time.Duration {
-	if workers <= 1 || rampUpSec <= 1 {
-		return 0
-	}
-
-	step := float64(rampUpSec) / float64(workers)
-	return time.Duration(step * float64(index) * float64(time.Second))
-}
-
-func usersAtSecond(second int, workers int, rampUpSec int) int {
-	if workers <= 1 || rampUpSec <= 1 {
-		return workers
-	}
-
-	active := int(math.Ceil(float64(second) * float64(workers) / float64(rampUpSec)))
-	if active < 1 {
-		return 1
-	}
-	if active > workers {
-		return workers
-	}
-	return active
-}
-
-// autoDetectType parses a string value and returns the most specific Go type:
-// boolean → bool, integer → int64, float → float64, otherwise the original string.
-func autoDetectType(s string) any {
-	t := strings.TrimSpace(s)
-	// Boolean
-	switch strings.ToLower(t) {
-	case "true":
-		return true
-	case "false":
-		return false
-	}
-	// Integer (no decimal point, no exponent-only notation)
-	if !strings.ContainsAny(t, ".eE") {
-		if n, err := strconv.ParseInt(t, 10, 64); err == nil {
-			return n
-		}
-	}
-	// Float
-	if f, err := strconv.ParseFloat(t, 64); err == nil {
-		return f
-	}
-	return s
-}
-
-// resolveParamValue extracts a typed value from a param.
-// The frontend sends either a plain string or a structured map:
-//
-//	{"values": ["1","2","3"], "strategy": "round-robin"}
-//
-// stableKey must uniquely identify the param across requests (e.g. "GET /pet/{id}|path|{id}")
-// so that the round-robin counter persists correctly across goroutine invocations.
-// The returned string is used for URL substitution; type detection happens at JSON body level.
-var roundRobinCounters sync.Map // stableKey → *atomic.Int64
-
-func resolveParamValue(val any, stableKey string) string {
-	m, ok := val.(map[string]any)
-	if !ok {
-		// Plain value — auto-detect type then convert to string for URL use
-		raw := fmt.Sprint(autoDetectType(fmt.Sprint(val)))
-		return domexec.ResolveTemplates(raw, nil)
-	}
-
-	rawValues, hasValues := m["values"]
-	if !hasValues {
-		return fmt.Sprint(val)
-	}
-
-	var values []string
-	switch v := rawValues.(type) {
-	case []any:
-		for _, item := range v {
-			values = append(values, fmt.Sprint(item))
-		}
-	case []string:
-		values = v
-	}
-	if len(values) == 0 {
-		return ""
-	}
-	if len(values) == 1 {
-		return domexec.ResolveTemplates(values[0], nil)
-	}
-
-	strategy, _ := m["strategy"].(string)
-	selected := values[0]
-	switch strategy {
-	case "random":
-		selected = values[rand.Intn(len(values))]
-	case "round-robin":
-		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
-		counter := actual.(*atomic.Int64)
-		idx := int(counter.Add(1)-1) % len(values)
-		selected = values[idx]
-	}
-
-	return domexec.ResolveTemplates(selected, nil)
-}
-
-func resolveHeaderValue(val any, stableKey string) string {
-	m, ok := val.(map[string]any)
-	if !ok {
-		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
-	}
-
-	rawValues, hasValues := m["values"]
-	if !hasValues {
-		return domexec.ResolveTemplates(fmt.Sprint(val), nil)
-	}
-
-	var values []string
-	switch v := rawValues.(type) {
-	case []any:
-		for _, item := range v {
-			values = append(values, fmt.Sprint(item))
-		}
-	case []string:
-		values = v
-	}
-	if len(values) == 0 {
-		return ""
-	}
-	if len(values) == 1 {
-		return domexec.ResolveTemplates(values[0], nil)
-	}
-
-	strategy, _ := m["strategy"].(string)
-	selected := values[0]
-	switch strategy {
-	case "random":
-		selected = values[rand.Intn(len(values))]
-	case "round-robin":
-		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
-		counter := actual.(*atomic.Int64)
-		idx := int(counter.Add(1)-1) % len(values)
-		selected = values[idx]
-	}
-
-	return domexec.ResolveTemplates(selected, nil)
-}
-
-func routeKey(route domexec.RouteDefinition) string {
-	return fmt.Sprintf("%s %s", route.Method, route.Path)
-}
-
-func routeKeyWithRole(route domexec.RouteDefinition, role string) string {
-	if role == "" {
-		return routeKey(route)
-	}
-	return fmt.Sprintf("%s %s [%s]", route.Method, route.Path, role)
-}

@@ -1,6 +1,9 @@
 package scheduled
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Repository defines persistence operations for scheduled runs.
 type Repository interface {
@@ -11,7 +14,10 @@ type Repository interface {
 	ListActive(ctx context.Context) ([]ScheduledRun, error)
 	Update(ctx context.Context, sr *ScheduledRun) error
 	Delete(ctx context.Context, id uint) error
-	Toggle(ctx context.Context, id uint, active bool) error
+	// Toggle sets is_active and next_run_at atomically. Pass nil nextRunAt when disabling.
+	Toggle(ctx context.Context, id uint, active bool, nextRunAt *time.Time) error
+	// UpdateTimestamps updates only last_run_at and next_run_at for a scheduled run.
+	UpdateTimestamps(ctx context.Context, id uint, lastRunAt, nextRunAt time.Time) error
 }
 
 // ListFilter for querying scheduled runs.

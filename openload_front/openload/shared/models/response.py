@@ -94,9 +94,7 @@ class ScheduledRunsResponse(BaseModel):
     scheduled_runs: list[dict] = []
 
 
-class ExecutionsResponse(BaseModel):
-    """Response for execution history endpoint."""
-
-    model_config = ConfigDict(extra="ignore")
+class ExecutionsResponse(PagedResponse):
+    """Paginated response for execution history endpoint."""
 
     runs: list[RunEntity] = []

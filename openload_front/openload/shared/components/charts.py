@@ -1,6 +1,26 @@
 import reflex as rx
 
+from reflex_base.constants import EventTriggers
+from reflex_base.vars.base import Var
+from reflex_base.vars.object import ObjectVar
+from reflex_components_recharts.cartesian import Brush as _BaseBrush
+
 from ...states.run_analytics_state import RunAnalyticsState
+
+
+def _brush_change_event_spec(data: ObjectVar) -> tuple[Var[int], Var[int]]:
+    return (data.startIndex, data.endIndex)
+
+
+class Brush(_BaseBrush):
+    """Brush subclass that forwards startIndex/endIndex to the on_change handler."""
+
+    @classmethod
+    def get_event_triggers(cls) -> dict:
+        return {EventTriggers.ON_CHANGE: _brush_change_event_spec}
+
+
+_synced_brush = Brush.create
 
 
 def performance_chart() -> rx.Component:
@@ -52,10 +72,13 @@ def performance_chart() -> rx.Component:
         rx.cond(
             RunAnalyticsState.is_run_live,
             rx.recharts.reference_line(stroke="none"),
-            rx.recharts.brush(
+            _synced_brush(
                 data_key="name",
                 height=30,
                 stroke=rx.color("accent", 6),
+                start_index=RunAnalyticsState.brush_start_index,
+                end_index=RunAnalyticsState.brush_end_idx,
+                on_change=RunAnalyticsState.set_brush_range,
             ),
         ),
         data=RunAnalyticsState.chart_display_data,
@@ -176,10 +199,13 @@ def response_time_chart() -> rx.Component:
         rx.cond(
             RunAnalyticsState.is_run_live,
             rx.recharts.reference_line(stroke="none"),
-            rx.recharts.brush(
+            _synced_brush(
                 data_key="name",
                 height=30,
                 stroke=rx.color("accent", 6),
+                start_index=RunAnalyticsState.brush_start_index,
+                end_index=RunAnalyticsState.brush_end_idx,
+                on_change=RunAnalyticsState.set_brush_range,
             ),
         ),
         data=RunAnalyticsState.chart_display_data,
