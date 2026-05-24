@@ -946,16 +946,21 @@ class RunAnalyticsState(rx.State):
             return [
                 {
                     **d,
-                    "p50": d.get(p50_key, 0.0),
-                    "p75": d.get(p75_key, 0.0),
-                    "p95": d.get(p95_key, 0.0),
-                    "p99": d.get(p99_key, 0.0),
+                    "p50": round(d.get(p50_key, 0.0), 2),
+                    "p75": round(d.get(p75_key, 0.0), 2),
+                    "p95": round(d.get(p95_key, 0.0), 2),
+                    "p99": round(d.get(p99_key, 0.0), 2),
                     "sla_p99": sla,
                 }
                 for d in self.analytics_chart_data
             ]
 
         # --- Route selected ---
+        # The backend history endpoint returns global (cross-route) percentile time-series only.
+        # Per-route breakdown exists only as aggregate stats in RequestStatEntity (not per-second).
+        # Using aggregate stats for every time point produces a flat horizontal line — that's the bug.
+        # Fix: use the global time-series percentiles (which vary per second) for the chart,
+        # and scale requests/failures by the route's traffic share. The SLA line is route-specific.
         stat = next(
             (s for s in self.filtered_request_stats if s.name == self.selected_route),
             None,
@@ -971,20 +976,20 @@ class RunAnalyticsState(rx.State):
         req_fraction = stat.requests / total_reqs
         fail_fraction = (stat.failures / total_fails) if (total_fails > 0 and stat.failures > 0) else 0.0
 
-        p50 = getattr(stat, _percentile_key(metric_mode, result_filter, "p50"), 0.0)
-        p75 = getattr(stat, _percentile_key(metric_mode, result_filter, "p75"), 0.0)
-        p95 = getattr(stat, _percentile_key(metric_mode, result_filter, "p95"), 0.0)
-        p99 = getattr(stat, _percentile_key(metric_mode, result_filter, "p99"), 0.0)
+        p50_key = _percentile_key(metric_mode, result_filter, "p50")
+        p75_key = _percentile_key(metric_mode, result_filter, "p75")
+        p95_key = _percentile_key(metric_mode, result_filter, "p95")
+        p99_key = _percentile_key(metric_mode, result_filter, "p99")
 
         return [
             {
                 "name": d["name"],
                 "requests": round(d.get("requests", 0) * req_fraction, 2),
                 "failures": round(d.get("failures", 0) * fail_fraction, 2),
-                "p50": round(p50, 2),
-                "p75": round(p75, 2),
-                "p95": round(p95, 2),
-                "p99": round(p99, 2),
+                "p50": round(d.get(p50_key, 0.0), 2),
+                "p75": round(d.get(p75_key, 0.0), 2),
+                "p95": round(d.get(p95_key, 0.0), 2),
+                "p99": round(d.get(p99_key, 0.0), 2),
                 "sla_p99": sla,
             }
             for d in self.analytics_chart_data

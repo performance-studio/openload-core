@@ -285,10 +285,9 @@ func TestGetScheduledRunExecutions_ResponseContainsPaginationFields(t *testing.T
 	assert.Equal(t, float64(10), result["page_size"])
 }
 
-func TestGetScheduledRunExecutions_PageSizeClamped_LargePage(t *testing.T) {
+func TestGetScheduledRunExecutions_LargePageSize_PassedThrough(t *testing.T) {
 	analyticsRepo := &mockAnalyticsRepoH{}
-	// page_size=999 is clamped to 100 by the use case
-	analyticsRepo.On("GetRunsByScheduledRunIDPaginated", "sched_4", 1, 100).
+	analyticsRepo.On("GetRunsByScheduledRunIDPaginated", "sched_4", 1, 999).
 		Return([]string{}, 0, nil)
 	app := newScheduledApp(&mockSchedRepoH{}, analyticsRepo)
 

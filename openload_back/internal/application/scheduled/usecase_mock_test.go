@@ -337,18 +337,6 @@ func TestToggleScheduledRunByID_ToggleError_Propagates(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// -- ToggleScheduledRun (by DB ID) ------------------------------------------
-
-func TestToggleScheduledRun_DelegatesToRepo(t *testing.T) {
-	t.Parallel()
-	schedRepo := &mockScheduledRepo{}
-	schedRepo.On("Toggle", mock.Anything, uint(3), true, mock.Anything).Return(nil)
-	uc := newUseCase(schedRepo, &mockProjectRepo{})
-
-	require.NoError(t, uc.ToggleScheduledRun(ctx, 3, true))
-	schedRepo.AssertExpectations(t)
-}
-
 // -- DeleteScheduledRun (by DB ID) ------------------------------------------
 
 func TestDeleteScheduledRun_DelegatesToRepo(t *testing.T) {
@@ -393,7 +381,10 @@ func TestCreateScheduledRun_DuplicateCronExpression_ReturnsError(t *testing.T) {
 	schedRepo.On("List", mock.Anything, mock.Anything).Return(existing, nil)
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
-	req := &CreateScheduledRunRequest{CronExpression: "0 * * * *"}
+	req := &CreateScheduledRunRequest{
+		CronExpression: "0 * * * *",
+		LoadShape:      LoadShapeRequest{DurationSeconds: 10},
+	}
 	_, err := uc.CreateScheduledRun(ctx, req)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "already exists")
@@ -409,6 +400,7 @@ func TestCreateScheduledRun_Success(t *testing.T) {
 	req := &CreateScheduledRunRequest{
 		Name:           "My Schedule",
 		CronExpression: "0 * * * *",
+		LoadShape:      LoadShapeRequest{DurationSeconds: 60},
 	}
 	resp, err := uc.CreateScheduledRun(ctx, req)
 	require.NoError(t, err)
@@ -493,7 +485,10 @@ func TestUpdateScheduledRun_NotFound_ReturnsError(t *testing.T) {
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_miss").Return((*domscheduled.ScheduledRun)(nil), nil)
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
-	req := &UpdateScheduledRunRequest{CronExpression: "0 * * * *"}
+	req := &UpdateScheduledRunRequest{
+		CronExpression: "0 * * * *",
+		LoadShape:      LoadShapeRequest{DurationSeconds: 10},
+	}
 	_, err := uc.UpdateScheduledRun(ctx, "sched_miss", req)
 	assert.ErrorIs(t, err, ErrNotFound)
 }
@@ -514,6 +509,7 @@ func TestUpdateScheduledRun_Success_SameCron(t *testing.T) {
 	req := &UpdateScheduledRunRequest{
 		Name:           "Updated",
 		CronExpression: "0 * * * *", // same → no recalculation
+		LoadShape:      LoadShapeRequest{DurationSeconds: 60},
 	}
 	resp, err := uc.UpdateScheduledRun(ctx, "sched_5", req)
 	require.NoError(t, err)
@@ -537,6 +533,7 @@ func TestUpdateScheduledRun_NewCron_RecalculatesNextRun(t *testing.T) {
 	req := &UpdateScheduledRunRequest{
 		Name:           "Updated",
 		CronExpression: "30 * * * *", // different
+		LoadShape:      LoadShapeRequest{DurationSeconds: 60},
 	}
 	resp, err := uc.UpdateScheduledRun(ctx, "sched_6", req)
 	require.NoError(t, err)

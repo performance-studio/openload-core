@@ -308,9 +308,6 @@ func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string, page, pageSiz
 	if pageSize < 1 {
 		pageSize = 10
 	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
 
 	runIDs, total, err := u.repo.GetRunsByScheduledRunIDPaginated(scheduledRunID, page, pageSize)
 	if err != nil {

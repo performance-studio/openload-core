@@ -7,6 +7,61 @@ from ...states import ScheduledRunsState
 from .common import scheduled_run_card
 
 
+def _skeleton_run_card() -> rx.Component:
+    """Skeleton placeholder that matches the shape of scheduled_run_card."""
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.vstack(
+                    rx.skeleton(height="1.5rem", width="200px"),
+                    rx.hstack(
+                        rx.skeleton(height="1.25rem", width="60px"),
+                        rx.skeleton(height="1.25rem", width="80px"),
+                        spacing="2",
+                    ),
+                    spacing="1",
+                    align="start",
+                    width="100%",
+                ),
+                rx.spacer(),
+                rx.skeleton(height="1.25rem", width="55px"),
+                width="100%",
+                align="center",
+                spacing="3",
+            ),
+            rx.divider(),
+            rx.hstack(
+                rx.vstack(
+                    rx.skeleton(height="0.875rem", width="40px"),
+                    rx.skeleton(height="0.875rem", width="110px"),
+                    spacing="1",
+                ),
+                rx.vstack(
+                    rx.skeleton(height="0.875rem", width="50px"),
+                    rx.skeleton(height="0.875rem", width="90px"),
+                    spacing="1",
+                ),
+                rx.vstack(
+                    rx.skeleton(height="0.875rem", width="55px"),
+                    rx.skeleton(height="0.875rem", width="130px"),
+                    spacing="1",
+                ),
+                rx.vstack(
+                    rx.skeleton(height="0.875rem", width="55px"),
+                    rx.skeleton(height="0.875rem", width="130px"),
+                    spacing="1",
+                ),
+                width="100%",
+                spacing="4",
+                align="start",
+            ),
+            spacing="3",
+            width="100%",
+        ),
+        width="100%",
+    )
+
+
 @rx.page(route="/scheduled-runs", title="Scheduled Runs", on_load=ScheduledRunsState.on_mount_list)
 def scheduled_runs() -> rx.Component:
     """Scheduled runs list page."""
@@ -101,7 +156,15 @@ def scheduled_runs() -> rx.Component:
                 rx.box(
                     rx.cond(
                         ScheduledRunsState.is_loading,
-                        rx.center(rx.spinner()),
+                        rx.vstack(
+                            _skeleton_run_card(),
+                            _skeleton_run_card(),
+                            _skeleton_run_card(),
+                            _skeleton_run_card(),
+                            _skeleton_run_card(),
+                            spacing="3",
+                            width="100%",
+                        ),
                         rx.cond(
                             ScheduledRunsState.filtered_scheduled_runs.length() > 0,
                             rx.vstack(

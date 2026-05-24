@@ -524,16 +524,16 @@ func TestMockGetScheduledRunExecutions_PageClamping(t *testing.T) {
 	assert.Equal(t, 10, result.PageSize)
 }
 
-func TestMockGetScheduledRunExecutions_PageSizeCappedAt100(t *testing.T) {
+func TestMockGetScheduledRunExecutions_LargePageSizePassedThrough(t *testing.T) {
 	t.Parallel()
 	repo := &mockAnalyticsRepo{}
 	tsRepo := &mockAnalyticsTSRepo{}
-	repo.On("GetRunsByScheduledRunIDPaginated", "sched_4", 1, 100).Return([]string{}, 0, nil)
+	repo.On("GetRunsByScheduledRunIDPaginated", "sched_4", 1, 999).Return([]string{}, 0, nil)
 	uc := newMockUC(repo, tsRepo)
 
 	result, err := uc.GetScheduledRunExecutions("sched_4", 1, 999)
 	require.NoError(t, err)
-	assert.Equal(t, 100, result.PageSize)
+	assert.Equal(t, 999, result.PageSize)
 }
 
 func TestMockGetScheduledRunExecutions_SecondPage(t *testing.T) {

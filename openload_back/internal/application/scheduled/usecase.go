@@ -41,6 +41,9 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 	if req.CronExpression == "" {
 		return nil, fmt.Errorf("cron_expression is required")
 	}
+	if req.LoadShape.DurationSeconds <= 0 {
+		return nil, fmt.Errorf("load_shape.duration_seconds must be greater than 0")
+	}
 
 	projectIID, serviceIID, err := uc.resolveProjectService(req.ProjectIID, req.ServiceIID, &req.ProjectID, &req.ServiceID)
 	if err != nil {
@@ -178,11 +181,6 @@ func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID st
 	return uc.scheduledRepo.Delete(ctx, sr.ID)
 }
 
-// ToggleScheduledRun toggles the active status of a scheduled run.
-func (uc *UseCase) ToggleScheduledRun(ctx context.Context, id uint, active bool) error {
-	return uc.scheduledRepo.Toggle(ctx, id, active, nil)
-}
-
 // ToggleScheduledRunByID toggles the active status of a scheduled run by scheduled_run_id.
 // Returns the updated entity so callers can refresh their state without an extra GET.
 // Also persists next_run_at to DB so the scheduler always has an accurate trigger time.
@@ -218,6 +216,9 @@ func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID st
 func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string, req *UpdateScheduledRunRequest) (*ScheduledRunResponse, error) {
 	if req.CronExpression == "" {
 		return nil, fmt.Errorf("cron_expression is required")
+	}
+	if req.LoadShape.DurationSeconds <= 0 {
+		return nil, fmt.Errorf("load_shape.duration_seconds must be greater than 0")
 	}
 
 	sr, err := uc.scheduledRepo.GetByScheduledRunID(ctx, scheduledRunID)
