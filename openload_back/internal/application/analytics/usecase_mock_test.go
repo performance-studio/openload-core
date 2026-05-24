@@ -66,10 +66,6 @@ func (m *mockAnalyticsRepo) DeleteRunsByScheduledRunID(scheduledRunID string) ([
 	v, _ := args.Get(0).([]string)
 	return v, args.Error(1)
 }
-func (m *mockAnalyticsRepo) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
-	args := m.Called(scheduledRunID)
-	return args.Get(0).([]string), args.Error(1)
-}
 func (m *mockAnalyticsRepo) GetRunsByScheduledRunIDPaginated(scheduledRunID string, page, pageSize int) ([]string, int, error) {
 	args := m.Called(scheduledRunID, page, pageSize)
 	return args.Get(0).([]string), args.Int(1), args.Error(2)

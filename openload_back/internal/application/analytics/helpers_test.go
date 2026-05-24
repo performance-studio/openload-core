@@ -417,9 +417,6 @@ func (s *analyticsRepoStub) DeleteRun(runID string) error { return nil }
 func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
 	return nil, nil
 }
-func (s *analyticsRepoStub) GetRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
-	return nil, nil
-}
 func (s *analyticsRepoStub) GetRunsByScheduledRunIDPaginated(scheduledRunID string, _, _ int) ([]string, int, error) {
 	return nil, 0, nil
 }

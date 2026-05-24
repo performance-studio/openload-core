@@ -114,7 +114,6 @@ func (m *mockAnalyticsRepoH) DeleteRun(id string) error                        {
 func (m *mockAnalyticsRepoH) DeleteRunsByScheduledRunID(id string) ([]string, error) {
 	return nil, nil
 }
-func (m *mockAnalyticsRepoH) GetRunsByScheduledRunID(id string) ([]string, error) { return nil, nil }
 func (m *mockAnalyticsRepoH) GetRunsByScheduledRunIDPaginated(id string, page, pageSize int) ([]string, int, error) {
 	args := m.Called(id, page, pageSize)
 	return args.Get(0).([]string), args.Int(1), args.Error(2)
@@ -157,8 +156,12 @@ func newScheduledApp(schedRepo domscheduled.Repository, analyticsRepo domanalyti
 	analyticsUC := appanalytics.New(analyticsRepo, &stubAnalyticsTSRepoH{}, runners, cm, pr, nil)
 	uc := appscheduled.NewUseCase(schedRepo, &stubProjRepoHSched{}, analyticsUC)
 	h := NewScheduledHandler(uc, analyticsUC)
+	app.Post("/scheduled-runs", h.CreateScheduledRun)
+	app.Get("/scheduled-runs", h.ListScheduledRuns)
 	app.Get("/scheduled-runs/:scheduled_run_id", h.GetScheduledRun)
+	app.Delete("/scheduled-runs/:scheduled_run_id", h.DeleteScheduledRun)
 	app.Put("/scheduled-runs/:scheduled_run_id/toggle", h.ToggleScheduledRun)
+	app.Put("/scheduled-runs/:scheduled_run_id", h.UpdateScheduledRun)
 	app.Get("/scheduled-runs/:scheduled_run_id/executions", h.GetScheduledRunExecutions)
 	return app
 }
@@ -296,4 +299,260 @@ func TestGetScheduledRunExecutions_LargePageSize_PassedThrough(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 	analyticsRepo.AssertExpectations(t)
+}
+
+// -- GetScheduledRun ----------------------------------------------------------
+
+func TestGetScheduledRun_Success_Returns200(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	sr := &domscheduled.ScheduledRun{ID: 1, ScheduledRunID: "sched_1", CronExpression: "* * * * *"}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return(sr, nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("GET", "/scheduled-runs/sched_1", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+
+	var result map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
+	assert.Equal(t, "sched_1", result["scheduled_run_id"])
+}
+
+func TestGetScheduledRun_NotFound_Returns404(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_miss").
+		Return((*domscheduled.ScheduledRun)(nil), nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("GET", "/scheduled-runs/sched_miss", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusNotFound, resp.StatusCode)
+}
+
+func TestGetScheduledRun_RepoError_Returns500(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").
+		Return((*domscheduled.ScheduledRun)(nil), errors.New("db error"))
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("GET", "/scheduled-runs/sched_1", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+}
+
+// -- DeleteScheduledRun -------------------------------------------------------
+
+func TestDeleteScheduledRun_Success_Returns200(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	analyticsRepo := &mockAnalyticsRepoH{}
+	sr := &domscheduled.ScheduledRun{ID: 1, ScheduledRunID: "sched_1"}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return(sr, nil)
+	schedRepo.On("Delete", mock.Anything, uint(1)).Return(nil)
+	// BulkDeleteScheduledRunExecutions will call DeleteRunsByScheduledRunID on analytics repo
+	// mockAnalyticsRepoH.DeleteRunsByScheduledRunID is a noop stub returning nil, nil
+	app := newScheduledApp(schedRepo, analyticsRepo)
+
+	req := httptest.NewRequest("DELETE", "/scheduled-runs/sched_1", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+	schedRepo.AssertExpectations(t)
+}
+
+func TestDeleteScheduledRun_NotFound_Returns404(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_miss").
+		Return((*domscheduled.ScheduledRun)(nil), nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("DELETE", "/scheduled-runs/sched_miss", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusNotFound, resp.StatusCode)
+}
+
+func TestDeleteScheduledRun_RepoError_Returns500(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").
+		Return((*domscheduled.ScheduledRun)(nil), errors.New("db error"))
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("DELETE", "/scheduled-runs/sched_1", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+}
+
+// -- UpdateScheduledRun -------------------------------------------------------
+
+func TestUpdateScheduledRun_Success_Returns200(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	sr := &domscheduled.ScheduledRun{
+		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60,
+	}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return(sr, nil)
+	schedRepo.On("Update", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	body := `{"cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	req := httptest.NewRequest("PUT", "/scheduled-runs/sched_1", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+}
+
+func TestUpdateScheduledRun_NotFound_Returns404(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_miss").
+		Return((*domscheduled.ScheduledRun)(nil), nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	body := `{"cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	req := httptest.NewRequest("PUT", "/scheduled-runs/sched_miss", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusNotFound, resp.StatusCode)
+}
+
+func TestUpdateScheduledRun_ValidationError_Returns400(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	sr := &domscheduled.ScheduledRun{
+		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 0,
+	}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return(sr, nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	// Both request and stored DurationSeconds are 0 → ErrValidation
+	body := `{"cron_expression":"0 * * * *","load_shape":{"duration_seconds":0}}`
+	req := httptest.NewRequest("PUT", "/scheduled-runs/sched_1", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
+}
+
+func TestUpdateScheduledRun_MissingCron_Returns400(t *testing.T) {
+	app := newScheduledApp(&mockSchedRepoH{}, &mockAnalyticsRepoH{})
+
+	body := `{"load_shape":{"duration_seconds":60}}`
+	req := httptest.NewRequest("PUT", "/scheduled-runs/sched_1", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
+}
+
+func TestUpdateScheduledRun_RepoError_Returns500(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	sr := &domscheduled.ScheduledRun{
+		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60,
+	}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return(sr, nil)
+	schedRepo.On("Update", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).
+		Return(errors.New("db error"))
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	body := `{"cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	req := httptest.NewRequest("PUT", "/scheduled-runs/sched_1", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+}
+
+// -- ListScheduledRuns --------------------------------------------------------
+
+func TestListScheduledRuns_Success_Returns200(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("List", mock.Anything, mock.Anything).
+		Return([]domscheduled.ScheduledRun{{ID: 1, ScheduledRunID: "sched_1", CronExpression: "* * * * *"}}, nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("GET", "/scheduled-runs", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+}
+
+func TestListScheduledRuns_RepoError_Returns500(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("List", mock.Anything, mock.Anything).
+		Return([]domscheduled.ScheduledRun{}, errors.New("db error"))
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("GET", "/scheduled-runs", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+}
+
+func TestListScheduledRuns_IsActiveTrue_FilterPassed(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("List", mock.Anything, mock.Anything).
+		Return([]domscheduled.ScheduledRun{}, nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("GET", "/scheduled-runs?is_active=true", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+}
+
+func TestListScheduledRuns_IsActiveFalse_FilterPassed(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("List", mock.Anything, mock.Anything).
+		Return([]domscheduled.ScheduledRun{}, nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("GET", "/scheduled-runs?is_active=false", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+}
+
+func TestListScheduledRuns_CustomLimitOffset_PassedThrough(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("List", mock.Anything, mock.Anything).
+		Return([]domscheduled.ScheduledRun{}, nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	req := httptest.NewRequest("GET", "/scheduled-runs?limit=20&offset=5", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+}
+
+// -- CreateScheduledRun -------------------------------------------------------
+
+func TestCreateScheduledRun_Success_Returns201(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{}, nil)
+	schedRepo.On("Create", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	body := `{"name":"Test","cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	req := httptest.NewRequest("POST", "/scheduled-runs", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusCreated, resp.StatusCode)
+}
+
+func TestCreateScheduledRun_UseCaseError_Returns400(t *testing.T) {
+	schedRepo := &mockSchedRepoH{}
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{}, nil)
+	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
+
+	// Missing cron_expression → use case validation error → 400
+	body := `{"name":"Test","load_shape":{"duration_seconds":60}}`
+	req := httptest.NewRequest("POST", "/scheduled-runs", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
 }

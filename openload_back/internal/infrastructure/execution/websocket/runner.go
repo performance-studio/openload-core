@@ -47,7 +47,6 @@ const routeReservoirSize = 10_000
 const historyReservoirSize = 500
 const maxStoredErrors = 10_000
 
-
 type routeAccumulator struct {
 	Method               string
 	Path                 string

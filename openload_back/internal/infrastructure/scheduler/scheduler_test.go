@@ -79,7 +79,6 @@ func (s *analyticsRepoStub) DeleteRun(id string) error                          
 func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(id string) ([]string, error) {
 	return nil, nil
 }
-func (s *analyticsRepoStub) GetRunsByScheduledRunID(id string) ([]string, error) { return nil, nil }
 func (s *analyticsRepoStub) GetRunsByScheduledRunIDPaginated(id string, _, _ int) ([]string, int, error) {
 	return nil, 0, nil
 }
