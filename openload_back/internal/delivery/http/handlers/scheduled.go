@@ -155,7 +155,10 @@ func (h *ScheduledHandler) UpdateScheduledRun(c fiber.Ctx) error {
 		if errors.Is(err, appscheduled.ErrNotFound) {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
 		}
-		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+		if errors.Is(err, appscheduled.ErrValidation) {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+		}
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
 	return c.JSON(resp)

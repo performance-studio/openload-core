@@ -16,6 +16,9 @@ import (
 // ErrNotFound is returned when a scheduled run does not exist.
 var ErrNotFound = errors.New("scheduled run not found")
 
+// ErrValidation is returned for input validation failures (client errors).
+var ErrValidation = errors.New("validation")
+
 // UseCase handles scheduled run operations.
 type UseCase struct {
 	scheduledRepo domscheduled.Repository
@@ -193,7 +196,6 @@ func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID st
 		return nil, ErrNotFound
 	}
 
-	var nextRunAt *time.Time
 	sr.IsActive = active
 	if !active {
 		sr.NextRunAt = nil
@@ -202,11 +204,10 @@ func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID st
 		if calcErr != nil {
 			return nil, fmt.Errorf("invalid cron expression %q: %w", sr.CronExpression, calcErr)
 		}
-		nextRunAt = nextRun
 		sr.NextRunAt = nextRun
 	}
 
-	if err := uc.scheduledRepo.Toggle(ctx, sr.ID, active, nextRunAt); err != nil {
+	if err := uc.scheduledRepo.Toggle(ctx, sr.ID, active, sr.NextRunAt); err != nil {
 		return nil, err
 	}
 	return entityToResponse(sr), nil
@@ -215,10 +216,7 @@ func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID st
 // UpdateScheduledRun updates an existing scheduled run.
 func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string, req *UpdateScheduledRunRequest) (*ScheduledRunResponse, error) {
 	if req.CronExpression == "" {
-		return nil, fmt.Errorf("cron_expression is required")
-	}
-	if req.LoadShape.DurationSeconds <= 0 {
-		return nil, fmt.Errorf("load_shape.duration_seconds must be greater than 0")
+		return nil, fmt.Errorf("%w: cron_expression is required", ErrValidation)
 	}
 
 	sr, err := uc.scheduledRepo.GetByScheduledRunID(ctx, scheduledRunID)
@@ -227,6 +225,15 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 	}
 	if sr == nil {
 		return nil, ErrNotFound
+	}
+
+	// If duration_seconds is absent or zero in the request, fall back to the
+	// stored value so legacy runs (created before validation was added) remain editable.
+	if req.LoadShape.DurationSeconds <= 0 {
+		req.LoadShape.DurationSeconds = sr.DurationSeconds
+	}
+	if req.LoadShape.DurationSeconds <= 0 {
+		return nil, fmt.Errorf("%w: load_shape.duration_seconds must be greater than 0", ErrValidation)
 	}
 
 	projectIID, serviceIID, err := uc.resolveProjectService(req.ProjectIID, req.ServiceIID, &req.ProjectID, &req.ServiceID)
@@ -245,7 +252,7 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 	if req.CronExpression != sr.CronExpression {
 		newNextRun, err := calculateNextRunTime(req.CronExpression)
 		if err != nil {
-			return nil, fmt.Errorf("invalid cron expression: %w", err)
+			return nil, fmt.Errorf("%w: invalid cron expression: %v", ErrValidation, err)
 		}
 		nextRunAt = newNextRun
 	} else {
