@@ -30,6 +30,7 @@ import (
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	"openload-backend/internal/infrastructure/execution/helpers/injector"
+	"openload-backend/internal/infrastructure/execution/helpers/ramp"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
@@ -498,7 +499,7 @@ func (r *Runner) executeGRPCRun(ctx context.Context, plan domexec.Plan) (domexec
 			defer activeUsers.Add(-1)
 
 			vars := make(map[string]string)
-			chooser := injector.NewWeightedRouteChooser(plan.Routes)
+			chooser := ramp.NewWeightedRouteChooser(plan.Routes)
 
 			for {
 				select {

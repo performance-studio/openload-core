@@ -497,7 +497,7 @@ func TestMockGetScheduledRunExecutions_WithRuns(t *testing.T) {
 	repo := &mockAnalyticsRepo{}
 	tsRepo := &mockAnalyticsTSRepo{}
 	repo.On("GetRunsByScheduledRunIDPaginated", "sched_2", 1, 10).Return([]string{"run_1"}, 1, nil)
-	repo.On("GetRun", "run_1").Return(&domanalytics.Run{RunID: "run_1"}, nil)
+	repo.On("ListRunsByIDs", []string{"run_1"}).Return([]domanalytics.Run{{RunID: "run_1"}}, nil)
 	tsRepo.On("HasHistoryBatch", []string{"run_1"}).Return(map[string]bool{}, nil)
 	uc := newMockUC(repo, tsRepo)
 
@@ -541,7 +541,7 @@ func TestMockGetScheduledRunExecutions_SecondPage(t *testing.T) {
 	repo := &mockAnalyticsRepo{}
 	tsRepo := &mockAnalyticsTSRepo{}
 	repo.On("GetRunsByScheduledRunIDPaginated", "sched_5", 2, 5).Return([]string{"run_6"}, 6, nil)
-	repo.On("GetRun", "run_6").Return(&domanalytics.Run{RunID: "run_6"}, nil)
+	repo.On("ListRunsByIDs", []string{"run_6"}).Return([]domanalytics.Run{{RunID: "run_6"}}, nil)
 	tsRepo.On("HasHistoryBatch", []string{"run_6"}).Return(map[string]bool{}, nil)
 	uc := newMockUC(repo, tsRepo)
 
@@ -551,6 +551,28 @@ func TestMockGetScheduledRunExecutions_SecondPage(t *testing.T) {
 	assert.Equal(t, 6, result.Total)
 	require.Len(t, result.Runs, 1)
 	assert.Equal(t, "run_6", result.Runs[0].RunID)
+}
+
+func TestMockGetScheduledRunExecutions_OrderPreserved(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	// Paginated returns IDs newest-first; ListRunsByIDs may return them in any order.
+	repo.On("GetRunsByScheduledRunIDPaginated", "sched_6", 1, 10).
+		Return([]string{"run_3", "run_1", "run_2"}, 3, nil)
+	// Return in different order than the IDs slice to verify reassembly.
+	repo.On("ListRunsByIDs", []string{"run_3", "run_1", "run_2"}).
+		Return([]domanalytics.Run{{RunID: "run_1"}, {RunID: "run_2"}, {RunID: "run_3"}}, nil)
+	tsRepo.On("HasHistoryBatch", mock.Anything).Return(map[string]bool{}, nil)
+	uc := newMockUC(repo, tsRepo)
+
+	result, err := uc.GetScheduledRunExecutions("sched_6", 1, 10)
+	require.NoError(t, err)
+	require.Len(t, result.Runs, 3)
+	// Must match the paginated order, not the ListRunsByIDs order.
+	assert.Equal(t, "run_3", result.Runs[0].RunID)
+	assert.Equal(t, "run_1", result.Runs[1].RunID)
+	assert.Equal(t, "run_2", result.Runs[2].RunID)
 }
 
 // -- GetRunErrorEvents --------------------------------------------------------

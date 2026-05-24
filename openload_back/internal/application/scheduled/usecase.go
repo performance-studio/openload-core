@@ -3,6 +3,7 @@ package scheduled
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +12,9 @@ import (
 	domproject "openload-backend/internal/domain/project"
 	domscheduled "openload-backend/internal/domain/scheduled"
 )
+
+// ErrNotFound is returned when a scheduled run does not exist.
+var ErrNotFound = errors.New("scheduled run not found")
 
 // UseCase handles scheduled run operations.
 type UseCase struct {
@@ -106,7 +110,7 @@ func (uc *UseCase) GetScheduledRun(ctx context.Context, scheduledRunID string) (
 		return nil, err
 	}
 	if sr == nil {
-		return nil, fmt.Errorf("scheduled run not found")
+		return nil, ErrNotFound
 	}
 	return entityToResponse(sr), nil
 }
@@ -163,7 +167,7 @@ func (uc *UseCase) DeleteScheduledRunByID(ctx context.Context, scheduledRunID st
 		return err
 	}
 	if sr == nil {
-		return fmt.Errorf("scheduled run not found")
+		return ErrNotFound
 	}
 
 	// Cascade-delete all execution runs linked to this scheduled run in bulk.
@@ -188,7 +192,7 @@ func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID st
 		return nil, err
 	}
 	if sr == nil {
-		return nil, fmt.Errorf("scheduled run not found")
+		return nil, ErrNotFound
 	}
 
 	var nextRunAt *time.Time
@@ -196,10 +200,12 @@ func (uc *UseCase) ToggleScheduledRunByID(ctx context.Context, scheduledRunID st
 	if !active {
 		sr.NextRunAt = nil
 	} else {
-		if nextRun, calcErr := calculateNextRunTime(sr.CronExpression); calcErr == nil {
-			nextRunAt = nextRun
-			sr.NextRunAt = nextRun
+		nextRun, calcErr := calculateNextRunTime(sr.CronExpression)
+		if calcErr != nil {
+			return nil, fmt.Errorf("invalid cron expression %q: %w", sr.CronExpression, calcErr)
 		}
+		nextRunAt = nextRun
+		sr.NextRunAt = nextRun
 	}
 
 	if err := uc.scheduledRepo.Toggle(ctx, sr.ID, active, nextRunAt); err != nil {
@@ -219,7 +225,7 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 		return nil, err
 	}
 	if sr == nil {
-		return nil, fmt.Errorf("scheduled run not found")
+		return nil, ErrNotFound
 	}
 
 	projectIID, serviceIID, err := uc.resolveProjectService(req.ProjectIID, req.ServiceIID, &req.ProjectID, &req.ServiceID)

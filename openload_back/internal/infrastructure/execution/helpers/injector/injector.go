@@ -1,19 +1,17 @@
 // Package injector provides pure helper functions for URL construction,
-// parameter resolution, body template rendering, and route selection.
+// parameter resolution, body template rendering, and message extraction.
 // All functions are stateless and safe for concurrent use.
 package injector
 
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"math/rand"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	domexec "openload-backend/internal/domain/execution"
 )
@@ -51,30 +49,8 @@ func ResolveParamValue(val any, stableKey string, rotateIdx int64) string {
 	}
 
 	values := toStringSlice(rawValues)
-	if len(values) == 0 {
-		return ""
-	}
-	if len(values) == 1 {
-		return domexec.ResolveTemplates(values[0], nil)
-	}
-
 	strategy, _ := m["strategy"].(string)
-	selected := values[0]
-	switch strategy {
-	case "random":
-		selected = values[rand.Intn(len(values))]
-	case "round-robin":
-		if rotateIdx >= 0 {
-			selected = values[int(rotateIdx)%len(values)]
-			break
-		}
-		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
-		counter := actual.(*atomic.Int64)
-		idx := int(counter.Add(1)-1) % len(values)
-		selected = values[idx]
-	}
-
-	return domexec.ResolveTemplates(selected, nil)
+	return domexec.ResolveTemplates(pickFromList(values, strategy, stableKey, rotateIdx), nil)
 }
 
 // ResolveHeaderValue extracts a header value from a plain or structured param.
@@ -91,30 +67,32 @@ func ResolveHeaderValue(val any, stableKey string, rotateIdx int64) string {
 	}
 
 	values := toStringSlice(rawValues)
+	strategy, _ := m["strategy"].(string)
+	return domexec.ResolveTemplates(pickFromList(values, strategy, stableKey, rotateIdx), nil)
+}
+
+// pickFromList selects one element from values using the given strategy.
+// Returns "" for empty slices; returns values[0] for unknown strategies.
+func pickFromList(values []string, strategy, stableKey string, rotateIdx int64) string {
 	if len(values) == 0 {
 		return ""
 	}
 	if len(values) == 1 {
-		return domexec.ResolveTemplates(values[0], nil)
+		return values[0]
 	}
-
-	strategy, _ := m["strategy"].(string)
-	selected := values[0]
 	switch strategy {
 	case "random":
-		selected = values[rand.Intn(len(values))]
+		return values[rand.Intn(len(values))]
 	case "round-robin":
 		if rotateIdx >= 0 {
-			selected = values[int(rotateIdx)%len(values)]
-			break
+			return values[int(rotateIdx)%len(values)]
 		}
 		actual, _ := roundRobinCounters.LoadOrStore(stableKey, new(atomic.Int64))
 		counter := actual.(*atomic.Int64)
 		idx := int(counter.Add(1)-1) % len(values)
-		selected = values[idx]
+		return values[idx]
 	}
-
-	return domexec.ResolveTemplates(selected, nil)
+	return values[0]
 }
 
 func toStringSlice(raw any) []string {
@@ -289,74 +267,3 @@ func ExtractMessageText(payload any, stableKey string, rotateIdx int64) string {
 	return fmt.Sprintf("%v", payload)
 }
 
-// WorkerStartDelay returns the staggered startup delay for worker at index i
-// across a ramp-up window of rampUpSec seconds.
-func WorkerStartDelay(index, workers, rampUpSec int) time.Duration {
-	if workers <= 1 || rampUpSec <= 1 {
-		return 0
-	}
-	step := float64(rampUpSec) / float64(workers)
-	return time.Duration(step * float64(index) * float64(time.Second))
-}
-
-// UsersAtSecond calculates how many workers should be active at the given second
-// within a ramp-up window.
-func UsersAtSecond(second, workers, rampUpSec int) int {
-	if workers <= 1 || rampUpSec <= 1 {
-		return workers
-	}
-	active := int(math.Ceil(float64(second) * float64(workers) / float64(rampUpSec)))
-	if active < 1 {
-		return 1
-	}
-	if active > workers {
-		return workers
-	}
-	return active
-}
-
-// ── WeightedRouteChooser ─────────────────────────────────────────────────────
-
-// WeightedRouteChooser selects routes proportionally to their Weight field.
-// Routes with Weight ≤ 0 are treated as Weight 1.
-// Zero-value is invalid; use NewWeightedRouteChooser.
-type WeightedRouteChooser struct {
-	routes      []domexec.RouteDefinition
-	cumulWeight []int // cumulative weight per route
-	totalWeight int
-}
-
-// NewWeightedRouteChooser builds a chooser from the provided routes.
-func NewWeightedRouteChooser(routes []domexec.RouteDefinition) WeightedRouteChooser {
-	sum := 0
-	cumul := make([]int, len(routes))
-	for i, r := range routes {
-		w := r.Weight
-		if w < 1 {
-			w = 1
-		}
-		sum += w
-		cumul[i] = sum
-	}
-	if sum == 0 {
-		sum = 1
-	}
-	return WeightedRouteChooser{routes: routes, cumulWeight: cumul, totalWeight: sum}
-}
-
-// Next picks the next route using weighted random selection.
-func (c WeightedRouteChooser) Next() domexec.RouteDefinition {
-	if len(c.routes) == 0 {
-		return domexec.RouteDefinition{}
-	}
-	if len(c.routes) == 1 {
-		return c.routes[0]
-	}
-	pick := rand.Intn(c.totalWeight)
-	for i, cumul := range c.cumulWeight {
-		if pick < cumul {
-			return c.routes[i]
-		}
-	}
-	return c.routes[len(c.routes)-1]
-}

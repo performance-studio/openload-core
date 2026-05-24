@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -47,7 +48,10 @@ func (h *ScheduledHandler) GetScheduledRun(c fiber.Ctx) error {
 
 	resp, err := h.uc.GetScheduledRun(c.Context(), scheduledRunID)
 	if err != nil {
-		return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		if errors.Is(err, appscheduled.ErrNotFound) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		}
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
 	return c.JSON(resp)
@@ -102,6 +106,9 @@ func (h *ScheduledHandler) DeleteScheduledRun(c fiber.Ctx) error {
 	}
 
 	if err := h.uc.DeleteScheduledRunByID(c.Context(), scheduledRunID); err != nil {
+		if errors.Is(err, appscheduled.ErrNotFound) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		}
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
@@ -122,6 +129,9 @@ func (h *ScheduledHandler) ToggleScheduledRun(c fiber.Ctx) error {
 
 	updated, err := h.uc.ToggleScheduledRunByID(c.Context(), scheduledRunID, req.IsActive)
 	if err != nil {
+		if errors.Is(err, appscheduled.ErrNotFound) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		}
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
@@ -142,6 +152,9 @@ func (h *ScheduledHandler) UpdateScheduledRun(c fiber.Ctx) error {
 
 	resp, err := h.uc.UpdateScheduledRun(c.Context(), scheduledRunID, &req)
 	if err != nil {
+		if errors.Is(err, appscheduled.ErrNotFound) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"detail": err.Error()})
+		}
 		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
 	}
 

@@ -23,6 +23,7 @@ import (
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	"openload-backend/internal/infrastructure/execution/helpers/injector"
+	"openload-backend/internal/infrastructure/execution/helpers/ramp"
 	execstatus "openload-backend/internal/infrastructure/execution/helpers/status"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
@@ -445,7 +446,7 @@ func (a *runAccumulator) finalize() domexec.Result {
 			bucket = &historyAccumulator{Timestamp: i}
 		}
 		if bucket.UserCount == 0 {
-			bucket.UserCount = injector.UsersAtSecond(i, a.workers, a.rampUpSec)
+			bucket.UserCount = ramp.UsersAtSecond(i, a.workers, a.rampUpSec)
 		}
 
 		history = append(history, domexec.HistoryPoint{
@@ -509,7 +510,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 	defer cancel()
 	defer r.progressRegistry.Deregister(plan.RunID)
 
-	chooser := injector.NewWeightedRouteChooser(plan.Routes)
+	chooser := ramp.NewWeightedRouteChooser(plan.Routes)
 	activeUsers := atomic.Int32{}
 
 	// Size the connection pool based on expected concurrency.
@@ -692,7 +693,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 					}
 				} else if warmupDurationSec <= 0 || initialWorkers <= 0 {
 					// No warmup: use standard staggered delay
-					delay := injector.WorkerStartDelay(index, numWorkers, rampUpSec)
+					delay := ramp.WorkerStartDelay(index, numWorkers, rampUpSec)
 					if delay > 0 {
 						select {
 						case <-ctx.Done():

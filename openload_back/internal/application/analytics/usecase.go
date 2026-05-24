@@ -317,15 +317,30 @@ func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string, page, pageSiz
 		return nil, err
 	}
 
+	if len(runIDs) == 0 {
+		return &ExecutionsPaginatedResponse{Runs: []domanalytics.Run{}, Total: total, Page: page, PageSize: pageSize}, nil
+	}
+
+	rawRuns, err := u.repo.ListRunsByIDs(runIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	// Build a lookup map so we can reassemble in the original paginated order.
+	runByID := make(map[string]domanalytics.Run, len(rawRuns))
+	for _, r := range rawRuns {
+		runByID[r.RunID] = r
+	}
+
 	runs := make([]domanalytics.Run, 0, len(runIDs))
-	for _, runID := range runIDs {
-		run, err := u.repo.GetRun(runID)
-		if err != nil {
+	for _, id := range runIDs {
+		r, ok := runByID[id]
+		if !ok {
 			continue
 		}
-		normalizeRunStatus(run)
-		run.RoundTimeValues()
-		runs = append(runs, *run)
+		normalizeRunStatus(&r)
+		r.RoundTimeValues()
+		runs = append(runs, r)
 	}
 
 	if len(runs) > 0 {

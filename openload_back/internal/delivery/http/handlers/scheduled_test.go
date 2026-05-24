@@ -181,14 +181,14 @@ func TestToggleScheduledRun_Success_ReturnsFullEntity(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 
-	var result map[string]interface{}
+	var result map[string]any
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
 	assert.Equal(t, "sched_1", result["scheduled_run_id"])
 	assert.Equal(t, true, result["is_active"])
 	schedRepo.AssertExpectations(t)
 }
 
-func TestToggleScheduledRun_NotFound_Returns500(t *testing.T) {
+func TestToggleScheduledRun_NotFound_Returns404(t *testing.T) {
 	schedRepo := &mockSchedRepoH{}
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_miss").
 		Return((*domscheduled.ScheduledRun)(nil), nil)
@@ -199,7 +199,7 @@ func TestToggleScheduledRun_NotFound_Returns500(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
 	require.NoError(t, err)
-	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+	assert.Equal(t, fiber.StatusNotFound, resp.StatusCode)
 }
 
 func TestToggleScheduledRun_RepoError_Returns500(t *testing.T) {
@@ -234,7 +234,7 @@ func TestToggleScheduledRun_Deactivate_ReturnsIsActiveFalse(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 
-	var result map[string]interface{}
+	var result map[string]any
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
 	assert.Equal(t, false, result["is_active"])
 }
@@ -278,7 +278,7 @@ func TestGetScheduledRunExecutions_ResponseContainsPaginationFields(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 
-	var result map[string]interface{}
+	var result map[string]any
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
 	assert.Equal(t, float64(7), result["total"])
 	assert.Equal(t, float64(1), result["page"])
