@@ -39,6 +39,7 @@ def response_time_chart() -> rx.Component:
 # Full implementations — kept for when the upstream bug is fixed
 # ---------------------------------------------------------------------------
 
+
 def _performance_chart_impl() -> rx.Component:
     return rx.recharts.area_chart(
         rx.recharts.area(
