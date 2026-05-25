@@ -22,4 +22,4 @@ RUN reflex compile
 
 EXPOSE 8180 8181
 
-CMD ["reflex", "run", "--env", "dev", "--backend-host", "0.0.0.0", "--frontend-port", "8180", "--backend-port", "8181"]
+CMD ["reflex", "run", "--env", "dev", "--backend-host", "0.0.0.0", "--frontend-port", "8180", "--backend-port", "8181", "--loglevel", "debug"]
