@@ -181,7 +181,7 @@ def _grpc_method_editor() -> rx.Component:
     )
 
 
-@rx.page(route="/create-service/[project_iid]", title="Create Service")
+@rx.page(route="/create-service/[project_iid]", title="Create Service", on_load=ProjectState.on_mount_create_service)
 def create_service() -> rx.Component:
     return base_page(
         rx.vstack(
@@ -357,6 +357,5 @@ def create_service() -> rx.Component:
             min_height="100vh",
             spacing="0",
             padding="2rem",
-            on_mount=ProjectState.on_mount_create_service,
         )
     )

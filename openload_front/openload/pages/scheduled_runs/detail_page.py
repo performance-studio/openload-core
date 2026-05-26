@@ -23,7 +23,9 @@ def _exec_skeleton_rows() -> rx.Component:
     )
 
 
-@rx.page(route="/scheduled-runs/scheduled-run", title="Scheduled Run Detail")
+@rx.page(
+    route="/scheduled-runs/scheduled-run", title="Scheduled Run Detail", on_load=ScheduledRunsState.on_mount_detail
+)
 def scheduled_run_detail() -> rx.Component:
     """Scheduled run detail page."""
     return base_page(
@@ -482,6 +484,5 @@ def scheduled_run_detail() -> rx.Component:
             width="100%",
             min_height="100vh",
             padding="2rem",
-            on_mount=ScheduledRunsState.on_mount_detail,
         )
     )

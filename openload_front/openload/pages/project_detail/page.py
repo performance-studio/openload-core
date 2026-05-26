@@ -175,7 +175,7 @@ def _services_section() -> rx.Component:
     )
 
 
-@rx.page(route="/project/[iid]", title="Project")
+@rx.page(route="/project/[iid]", title="Project", on_load=ProjectState.on_mount_project_detail)
 def project_detail() -> rx.Component:
     return base_page(
         rx.vstack(
@@ -451,6 +451,5 @@ def project_detail() -> rx.Component:
             min_height="100vh",
             spacing="0",
             padding="2rem",
-            on_mount=ProjectState.on_mount_project_detail,
         )
     )

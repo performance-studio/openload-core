@@ -8,7 +8,7 @@ from .http_tab import http_tab
 from .websocket_tab import websocket_tab
 
 
-@rx.page(route="/create-test", title="Create Test")
+@rx.page(route="/create-test", title="Create Test", on_load=LoadTestState.on_mount_combined)
 def create_test() -> rx.Component:
     return base_page(
         rx.vstack(
@@ -67,6 +67,5 @@ def create_test() -> rx.Component:
             width="100%",
             min_height="100vh",
             padding="2rem",
-            on_mount=LoadTestState.on_mount_combined,
         )
     )
