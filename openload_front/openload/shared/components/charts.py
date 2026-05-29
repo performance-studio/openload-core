@@ -2,45 +2,8 @@ import reflex as rx
 
 from ...states.run_analytics_state import RunAnalyticsState
 
-# ---------------------------------------------------------------------------
-# Stub — charts disabled due to recharts 3.x / es-toolkit CJS interop bug
-# with Vite 8 + React Router 7 + Rolldown.  See recharts-github-issue.md.
-# To re-enable: replace return value with _performance_chart_impl() etc.
-# ---------------------------------------------------------------------------
-
-
-def _chart_unavailable(label: str) -> rx.Component:
-    return rx.box(
-        rx.text(label, size="2", color=rx.color("gray", 10)),
-        display="flex",
-        align_items="center",
-        justify_content="center",
-        width="100%",
-        height="120px",
-        border="1px dashed",
-        border_color=rx.color("gray", 6),
-        border_radius="var(--radius-2)",
-    )
-
 
 def performance_chart() -> rx.Component:
-    return _chart_unavailable("Performance chart temporarily unavailable")
-
-
-def analytics_chart() -> rx.Component:
-    return performance_chart()
-
-
-def response_time_chart() -> rx.Component:
-    return _chart_unavailable("Response time chart temporarily unavailable")
-
-
-# ---------------------------------------------------------------------------
-# Full implementations — kept for when the upstream bug is fixed
-# ---------------------------------------------------------------------------
-
-
-def _performance_chart_impl() -> rx.Component:
     return rx.recharts.area_chart(
         rx.recharts.area(
             data_key="requests",
@@ -74,7 +37,11 @@ def _performance_chart_impl() -> rx.Component:
     )
 
 
-def _response_time_chart_impl() -> rx.Component:
+def analytics_chart() -> rx.Component:
+    return performance_chart()
+
+
+def response_time_chart() -> rx.Component:
     return rx.recharts.line_chart(
         rx.recharts.line(
             data_key="p50",
