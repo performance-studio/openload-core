@@ -98,7 +98,7 @@ def _grpc_methods_section() -> rx.Component:
     )
 
 
-@rx.page(route="/service/[project_iid]/[iid]", title="Service")
+@rx.page(route="/service/[project_iid]/[iid]", title="Service", on_load=ProjectState.on_mount_service_detail)
 def service_detail() -> rx.Component:
     return base_page(
         rx.vstack(
@@ -778,6 +778,5 @@ def service_detail() -> rx.Component:
             min_height="100vh",
             spacing="0",
             padding="2rem",
-            on_mount=ProjectState.on_mount_service_detail,
         )
     )

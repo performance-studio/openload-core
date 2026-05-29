@@ -47,7 +47,7 @@ def _edit_form() -> rx.Component:
     )
 
 
-@rx.page(route="/edit-scheduled-run", title="Edit Scheduled Run")
+@rx.page(route="/edit-scheduled-run", title="Edit Scheduled Run", on_load=ScheduledRunsState.on_mount_edit)
 def edit_scheduled_run() -> rx.Component:
     return base_page(
         rx.vstack(
@@ -68,6 +68,5 @@ def edit_scheduled_run() -> rx.Component:
             width="100%",
             min_height="100vh",
             padding="2rem",
-            on_mount=ScheduledRunsState.on_mount_edit,  # type: ignore[reportArgumentType]
         )
     )

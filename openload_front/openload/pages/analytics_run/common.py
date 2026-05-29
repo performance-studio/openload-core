@@ -3,10 +3,7 @@ from typing import Any
 import reflex as rx
 
 from ...shared.components.badges import protocol_badge
-from ...shared.components.charts import (
-    analytics_chart,
-    response_time_chart,
-)
+from ...shared.components.charts import analytics_chart, response_time_chart
 from ...states import RunAnalyticsState
 
 

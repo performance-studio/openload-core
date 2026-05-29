@@ -3,6 +3,7 @@ import json
 import time as _time
 
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import reflex as rx
 
@@ -84,8 +85,6 @@ class RunAnalyticsState(rx.State):
     }
     chart_type: str = "basis"
     response_time_chart_type: str = "basis"
-    brush_start_index: int = 0
-    brush_end_index: int = -1  # -1 = last index (sentinel for "full range")
     selected_route: str = ""
     back_url: str = "/analytics"  # Default back URL is analytics page
     scenario_role_filter: str = ""  # "" (all), "main", "pre", "post"
@@ -99,57 +98,15 @@ class RunAnalyticsState(rx.State):
     _error_refresh_running: bool = False
 
     @rx.var
-    def query_run_id(self) -> str | None:
+    def query_run_id(self) -> str:
         """Extract run_id from URL query params."""
-        # Try router.url (object with params dict)
         try:
-            url = getattr(self.router, "url", None)
-            if url and hasattr(url, "params"):
-                params = url.params
-                if isinstance(params, dict):
-                    val = params.get("run_id")
-                    if val:
-                        if isinstance(val, list) and val:
-                            val = val[0]
-                        return str(val)
-            # Also try parsing url as a string
-            if url and isinstance(url, str) and "run_id=" in url:
-                qs = url.split("?", 1)[1] if "?" in url else ""
-                for part in qs.split("&"):
-                    if part.startswith("run_id="):
-                        return part.split("=", 1)[1]
+            url = str(self.router.url)
+            parsed = urlparse(url)
+            values = parse_qs(parsed.query).get("run_id", [])
+            return values[0] if values else ""
         except Exception:
-            pass
-
-        # Next: router.query_params (some Reflex versions / client shapes)
-        try:
-            if hasattr(self.router, "query_params"):
-                params = self.router.query_params
-                if isinstance(params, dict):
-                    val = params.get("run_id")
-                    if val:
-                        if isinstance(val, list) and val:
-                            val = val[0]
-                        if val:
-                            return str(val)
-        except Exception:
-            pass
-
-        # Fallback: parse raw pathname for query string
-        try:
-            if hasattr(self.router, "pathname"):
-                pathname = self.router.pathname
-                if "?" in str(pathname):
-                    query_string = str(pathname).split("?", 1)[1]
-                    for param in query_string.split("&"):
-                        if "=" in param:
-                            k, v = param.split("=", 1)
-                            if k.strip() == "run_id" and v:
-                                return v
-        except Exception:
-            pass
-
-        return None
+            return ""
 
     def load_run_data(self, run_id: str) -> None:
         self._loading = True
@@ -998,21 +955,6 @@ class RunAnalyticsState(rx.State):
         ]
 
     @rx.var
-    def brush_end_idx(self) -> int:
-        """Resolved brush end index: defaults to the last data point when sentinel -1 is set."""
-        n = len(self.chart_display_data)
-        if n == 0:
-            return 0
-        if self.brush_end_index < 0 or self.brush_end_index >= n:
-            return n - 1
-        return self.brush_end_index
-
-    def set_brush_range(self, start: int, end: int) -> None:
-        """Sync brush position across both charts when either brush is moved."""
-        self.brush_start_index = start
-        self.brush_end_index = end
-
-    @rx.var
     def p99_threshold(self) -> int:
         """P99 SLA threshold (ms) from test settings, shown on the Response Time chart.
 
@@ -1085,8 +1027,6 @@ class RunAnalyticsState(rx.State):
         self.error_logs_page = 0
         self.selected_route = ""
         self.scenario_role_filter = ""
-        self.brush_start_index = 0
-        self.brush_end_index = -1
         self.response_time_result_filter = "all"
         self.response_time_metric_mode = "auto"
 

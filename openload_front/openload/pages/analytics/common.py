@@ -119,7 +119,7 @@ def run_card_stats_grid(
             value=rx.cond(
                 (median_time == "") | (median_time == 0),
                 "—ms",
-                rx.text(f"{median_time:.2f}ms", size="4", weight="bold"),
+                f"{median_time:.2f}ms",
             ),
         ),
         stat_cell(
@@ -127,7 +127,7 @@ def run_card_stats_grid(
             value=rx.cond(
                 (avg_time == "") | (avg_time == 0),
                 "—ms",
-                rx.text(f"{avg_time:.2f}ms", size="4", weight="bold"),
+                f"{avg_time:.2f}ms",
             ),
         ),
         stat_cell(
@@ -135,7 +135,7 @@ def run_card_stats_grid(
             value=rx.cond(
                 (min_time == "") | (min_time == 0),
                 "—ms",
-                rx.text(f"{min_time:.2f}ms", size="4", weight="bold"),
+                f"{min_time:.2f}ms",
             ),
         ),
         stat_cell(
@@ -143,7 +143,7 @@ def run_card_stats_grid(
             value=rx.cond(
                 (max_time == "") | (max_time == 0),
                 "—ms",
-                rx.text(f"{max_time:.2f}ms", size="4", weight="bold"),
+                f"{max_time:.2f}ms",
             ),
         ),
         columns="2",
@@ -183,46 +183,44 @@ def run_card(run: rx.Var[dict], back_url: str | rx.Var | None = None) -> rx.Comp
                     run["run_id"], run["project_iid"], run["service_iid"]
                 ),
             ),
-            # Card content
-            rx.link(
-                rx.box(
-                    rx.vstack(
-                        run_card_header(
-                            name=run["name"],
-                            has_report=run["has_report"],
-                            kind=run.get("kind", "http"),
-                        ),
-                        run_card_metadata(
-                            project_iid=run["project_iid"],
-                            service_iid=run["service_iid"],
-                        ),
-                        rx.divider(),
-                        run_card_stats_grid(
-                            total_requests=run["total_requests"],
-                            failures=run["failures"],
-                            median_time=run["median_time"],
-                            avg_time=run["avg_time"],
-                            min_time=run["min_time"],
-                            max_time=run["max_time"],
-                        ),
-                        rx.cond(
-                            run["created_at"] != "",
-                            rx.moment(
-                                run["created_at"],
-                                format="HH:mm:ss DD MMM YYYY",
-                            ),
-                            rx.text("—", size="2", color=rx.color("gray", 11)),
-                        ),
-                        spacing="4",
-                        align="start",
-                        width="100%",
+            # Card content — rx.box with on_click avoids <a> inside <a> hydration error
+            # (run_card_metadata contains project/service rx.link elements)
+            rx.box(
+                rx.vstack(
+                    run_card_header(
+                        name=run["name"],
+                        has_report=run["has_report"],
+                        kind=run.get("kind", "http"),
                     ),
+                    run_card_metadata(
+                        project_iid=run["project_iid"],
+                        service_iid=run["service_iid"],
+                    ),
+                    rx.divider(),
+                    run_card_stats_grid(
+                        total_requests=run["total_requests"],
+                        failures=run["failures"],
+                        median_time=run["median_time"],
+                        avg_time=run["avg_time"],
+                        min_time=run["min_time"],
+                        max_time=run["max_time"],
+                    ),
+                    rx.cond(
+                        run["created_at"] != "",
+                        rx.moment(
+                            run["created_at"],
+                            format="HH:mm:ss DD MMM YYYY",
+                        ),
+                        rx.text("—", size="2", color=rx.color("gray", 11)),
+                    ),
+                    spacing="4",
+                    align="start",
                     width="100%",
                 ),
-                href=href,
-                underline="none",
-                _hover={"text_decoration": "none"},
+                on_click=rx.redirect(href),
+                cursor="pointer",
                 flex_grow=1,
+                width="100%",
             ),
             width="100%",
             align="start",

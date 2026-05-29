@@ -8,7 +8,7 @@ from .compare_table import compare_table
 from .degradation_graph import degradation_graph
 
 
-@rx.page(route="/compare", title="Compare")
+@rx.page(route="/compare", title="Compare", on_load=CompareState.on_mount)
 def compare() -> rx.Component:
     """Comparison page with table and degradation graph."""
     return rx.box(
@@ -128,7 +128,6 @@ def compare() -> rx.Component:
                 ),
                 width="100%",
                 spacing="6",
-                on_mount=CompareState.on_mount,
             ),
         ),
     )

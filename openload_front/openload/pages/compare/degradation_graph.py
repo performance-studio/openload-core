@@ -7,9 +7,7 @@ from ...states import CompareState
 
 def degradation_graph() -> rx.Component:
     """Metric trend chart across selected runs."""
-
     return rx.vstack(
-        # Controls
         rx.hstack(
             rx.vstack(
                 rx.text("Metric", size="2", weight="bold"),
@@ -34,14 +32,13 @@ def degradation_graph() -> rx.Component:
             spacing="3",
             align="end",
         ),
-        # Chart
         rx.cond(
             CompareState.graph_data,
             rx.match(
                 CompareState.graph_metric,
                 (
                     "time metrics",
-                    rx.recharts.composed_chart(
+                    rx.recharts.line_chart(
                         rx.recharts.line(
                             data_key="avg_val",
                             stroke=rx.color("blue", 9),
@@ -78,9 +75,7 @@ def degradation_graph() -> rx.Component:
                         rx.recharts.y_axis(),
                         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
                         rx.recharts.legend(),
-                        rx.recharts.graphing_tooltip(
-                            formatter=rx.Var.create("(v) => v != null ? v.toFixed(2) + ' ms' : '—'"),
-                        ),
+                        rx.recharts.graphing_tooltip(),
                         rx.recharts.brush(data_key="date_label"),
                         data=CompareState.graph_data,
                         width="100%",
@@ -90,7 +85,7 @@ def degradation_graph() -> rx.Component:
                 ),
                 (
                     "percentiles",
-                    rx.recharts.composed_chart(
+                    rx.recharts.line_chart(
                         rx.recharts.line(
                             data_key="p50_val",
                             stroke=rx.color("blue", 9),
@@ -127,9 +122,7 @@ def degradation_graph() -> rx.Component:
                         rx.recharts.y_axis(),
                         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
                         rx.recharts.legend(),
-                        rx.recharts.graphing_tooltip(
-                            formatter=rx.Var.create("(v) => v != null ? v.toFixed(2) + ' ms' : '—'"),
-                        ),
+                        rx.recharts.graphing_tooltip(),
                         rx.recharts.brush(data_key="date_label"),
                         data=CompareState.graph_data,
                         width="100%",
@@ -139,7 +132,7 @@ def degradation_graph() -> rx.Component:
                 ),
                 (
                     "total reqs & % err",
-                    rx.recharts.composed_chart(
+                    rx.recharts.line_chart(
                         rx.recharts.line(
                             data_key="total_requests",
                             stroke=rx.color("blue", 9),
@@ -170,7 +163,7 @@ def degradation_graph() -> rx.Component:
                         margin={"top": 5, "right": 40, "left": 0, "bottom": 50},
                     ),
                 ),
-                rx.recharts.composed_chart(
+                rx.recharts.line_chart(
                     rx.recharts.line(
                         data_key="req_per_sec_val",
                         stroke=rx.color("blue", 9),

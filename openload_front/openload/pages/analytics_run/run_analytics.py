@@ -5,7 +5,7 @@ from ...states import RunAnalyticsState
 from .common import run_analytics_empty_view, run_analytics_loaded_view
 
 
-@rx.page(route="/analytics/run", title="Run Analytics")
+@rx.page(route="/analytics/run", title="Run Analytics", on_load=RunAnalyticsState.on_mount)
 def run_analytics() -> rx.Component:
     return base_page(
         rx.vstack(
@@ -18,6 +18,5 @@ def run_analytics() -> rx.Component:
             min_height="100vh",
             spacing="0",
             padding="2rem",
-            on_mount=RunAnalyticsState.on_mount,
         )
     )

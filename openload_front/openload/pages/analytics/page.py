@@ -133,7 +133,9 @@ def sidebar_filters() -> rx.Component:
     )
 
 
-@rx.page(route="/analytics", title="Analytics")
+@rx.page(
+    route="/analytics", title="Analytics", on_load=[AnalyticsState.on_mount, CompareSelectionState.clear_selection]
+)
 def analytics() -> rx.Component:
     return base_page(
         rx.box(
@@ -215,7 +217,6 @@ def analytics() -> rx.Component:
                 height="100vh",
                 spacing="0",
                 overflow="hidden",
-                on_mount=[AnalyticsState.on_mount, CompareSelectionState.clear_selection],
             ),
             # Floating action buttons (Compare and Select All)
             rx.box(

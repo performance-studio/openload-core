@@ -104,7 +104,7 @@ def _blank_state() -> rx.Component:
     )
 
 
-@rx.page(route="/projects", title="Projects")
+@rx.page(route="/projects", title="Projects", on_load=ProjectState.on_mount_list)
 def projects() -> rx.Component:
     return base_page(
         rx.vstack(
@@ -198,6 +198,5 @@ def projects() -> rx.Component:
             min_height="100vh",
             spacing="0",
             padding="2rem",
-            on_mount=ProjectState.on_mount_list,
         )
     )
