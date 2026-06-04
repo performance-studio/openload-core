@@ -139,9 +139,14 @@ class ProjectState(rx.State):
             page=self.projects_page,
             page_size=self.projects_page_size,
         )
-        self.projects = result.projects
-        self.projects_total = result.total
-        self.error_message = ""
+        if result.error:
+            self.error_message = "Failed to load projects — check backend connectivity"
+            self.projects = []
+            self.projects_total = 0
+        else:
+            self.projects = result.projects
+            self.projects_total = result.total
+            self.error_message = ""
 
     # ---------- project detail page ----------
 

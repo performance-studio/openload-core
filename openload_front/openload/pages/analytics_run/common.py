@@ -3,7 +3,7 @@ from typing import Any
 import reflex as rx
 
 from ...shared.components.badges import protocol_badge
-from ...shared.components.charts import analytics_chart, response_time_chart
+from ...shared.components.charts import analytics_chart, charts_brush, response_time_chart
 from ...states import RunAnalyticsState
 
 
@@ -865,6 +865,7 @@ def run_analytics_loaded_view() -> rx.Component:
             ),
             width="100%",
         ),
+        charts_brush(),
         rx.card(
             rx.vstack(
                 rx.hstack(

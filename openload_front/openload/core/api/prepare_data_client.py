@@ -1,5 +1,7 @@
 """Prepare data (datasets) API client."""
 
+import logging
+
 import httpx
 
 from ...shared.models import (
@@ -10,6 +12,8 @@ from ...shared.models import (
 )
 from ...shared.models.prepare_data import DatasetModel
 from ._base import BaseAPIClient
+
+logger = logging.getLogger(__name__)
 
 
 class PrepareDataAPIClient(BaseAPIClient):
@@ -24,7 +28,8 @@ class PrepareDataAPIClient(BaseAPIClient):
             response = client.get(f"{base_url}/api/v1/datasets", params=filters)
             response.raise_for_status()
             return [DatasetEntity.model_validate(d) for d in response.json()]
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("list_datasets failed: %s", exc)
             return []
 
     @classmethod
@@ -36,7 +41,8 @@ class PrepareDataAPIClient(BaseAPIClient):
             response = client.get(f"{base_url}/api/v1/datasets/{dataset_id}")
             response.raise_for_status()
             return DatasetModel.model_validate(response.json())
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("get_dataset(%s) failed: %s", dataset_id, exc)
             return None
 
     @classmethod

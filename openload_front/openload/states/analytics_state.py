@@ -62,8 +62,13 @@ class AnalyticsState(rx.State):
                 sort_by=self.sort_by,
                 sort_order=self.sort_order,
             )
-            self.runs = [r.model_dump() for r in result.runs]
-            self.total_count = result.total
+            if result.error:
+                self.error_message = "Failed to load runs — check backend connectivity"
+                self.runs = []
+                self.total_count = 0
+            else:
+                self.runs = [r.model_dump() for r in result.runs]
+                self.total_count = result.total
         except Exception as e:
             logger.error(f"Failed to fetch runs: {e}", exc_info=True)
             self.error_message = "Failed to load runs"
