@@ -83,11 +83,11 @@ def run_card_stats_grid(
     return rx.grid(
         stat_cell(
             label="Requests",
-            value=rx.cond(total_requests != "", total_requests, "0"),
+            value=f"{total_requests}",
         ),
         stat_cell(
             label="Failures",
-            value=rx.cond(failures != "", failures, "0"),
+            value=f"{failures}",
         ),
         stat_cell(
             label="Median",

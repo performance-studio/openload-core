@@ -371,16 +371,6 @@ func Migrate(db *gorm.DB) error {
 		}
 	}
 
-	// Try to add the scheduled_run_id column if it doesn't exist
-	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS scheduled_run_id Nullable(String)`)
-
-	// Migrate timestamp from UInt32 to Float64 if needed (new installs get Float64 directly)
-	alter(`ALTER TABLE history_data MODIFY COLUMN IF EXISTS timestamp Float64`)
-
-	if firstAlterErr != nil {
-		return firstAlterErr
-	}
-
 	// Create history_data table with all columns if it doesn't exist
 	if err := db.Exec(`
 	CREATE TABLE IF NOT EXISTS history_data (
@@ -436,6 +426,9 @@ func Migrate(db *gorm.DB) error {
 		return err
 	}
 
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS scheduled_run_id Nullable(String)`)
+	alter(`ALTER TABLE history_data MODIFY COLUMN IF EXISTS timestamp Float64`)
+
 	// Add pass/fail percentile columns for existing installations.
 	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p50 Float64 DEFAULT 0`)
 	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p75 Float64 DEFAULT 0`)
@@ -474,19 +467,8 @@ func Migrate(db *gorm.DB) error {
 		return firstAlterErr
 	}
 
-	// Add new columns to error_events if upgrading from older schema.
-	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_headers String DEFAULT ''`)
-	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS query_params String DEFAULT ''`)
-	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_body String DEFAULT ''`)
-	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_body String DEFAULT ''`)
-	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_headers String DEFAULT ''`)
-
-	if firstAlterErr != nil {
-		return firstAlterErr
-	}
-
 	// Create error_events table
-	return db.Exec(`
+	if err := db.Exec(`
 	CREATE TABLE IF NOT EXISTS error_events (
 		run_id           String,
 		timestamp        Float64,
@@ -501,5 +483,15 @@ func Migrate(db *gorm.DB) error {
 		response_headers String DEFAULT ''
 	) ENGINE = MergeTree()
 	ORDER BY (run_id, timestamp);
-	`).Error
+	`).Error; err != nil {
+		return err
+	}
+
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_headers String DEFAULT ''`)
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS query_params String DEFAULT ''`)
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_body String DEFAULT ''`)
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_body String DEFAULT ''`)
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_headers String DEFAULT ''`)
+
+	return firstAlterErr
 }

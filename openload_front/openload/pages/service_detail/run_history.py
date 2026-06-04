@@ -150,7 +150,7 @@ def service_run_history_section() -> rx.Component:
                 rx.button(
                     "← Previous",
                     on_click=ProjectState.srv_prev_page,
-                    is_disabled=~ProjectState.srv_has_prev,
+                    disabled=~ProjectState.srv_has_prev,
                     size="1",
                 ),
                 rx.text(
@@ -164,7 +164,7 @@ def service_run_history_section() -> rx.Component:
                 rx.button(
                     "Next →",
                     on_click=ProjectState.srv_next_page,
-                    is_disabled=~ProjectState.srv_has_next,
+                    disabled=~ProjectState.srv_has_next,
                     size="1",
                 ),
                 spacing="2",

@@ -221,6 +221,8 @@ class ProjectState(rx.State):
             self.srv_runs = []
             self.srv_total_count = 0
             self.srv_current_page = 1
+            self.srv_is_loading = True
+            yield
             self._fetch_service_runs()
 
     # ---------- create service page ----------
@@ -630,7 +632,6 @@ class ProjectState(rx.State):
     # ---------- service run history ----------
 
     def _fetch_service_runs(self) -> None:
-        self.srv_is_loading = True
         try:
             result = get_runs(
                 page=self.srv_current_page,
@@ -660,41 +661,57 @@ class ProjectState(rx.State):
     def srv_set_search_query(self, query: str):
         self.srv_search_query = query
         self.srv_current_page = 1
+        self.srv_is_loading = True
+        yield
         self._fetch_service_runs()
 
     def srv_set_filter_status(self, status: str):
         self.srv_filter_status = status
         self.srv_current_page = 1
+        self.srv_is_loading = True
+        yield
         self._fetch_service_runs()
 
     def srv_set_filter_run_type(self, run_type: str):
         self.srv_filter_run_type = run_type
         self.srv_current_page = 1
+        self.srv_is_loading = True
+        yield
         self._fetch_service_runs()
 
     def srv_set_filter_kind(self, kind: str):
         self.srv_filter_kind = kind
         self.srv_current_page = 1
+        self.srv_is_loading = True
+        yield
         self._fetch_service_runs()
 
     def srv_set_sort_by(self, field: str):
         self.srv_sort_by = field
         self.srv_current_page = 1
+        self.srv_is_loading = True
+        yield
         self._fetch_service_runs()
 
     def srv_set_sort_order(self, order: str):
         self.srv_sort_order = order
         self.srv_current_page = 1
+        self.srv_is_loading = True
+        yield
         self._fetch_service_runs()
 
     def srv_next_page(self):
         if self.srv_has_next:
             self.srv_current_page += 1
+            self.srv_is_loading = True
+            yield
             self._fetch_service_runs()
 
     def srv_prev_page(self):
         if self.srv_current_page > 1:
             self.srv_current_page -= 1
+            self.srv_is_loading = True
+            yield
             self._fetch_service_runs()
 
     def srv_reset_filters(self):
@@ -705,6 +722,8 @@ class ProjectState(rx.State):
         self.srv_sort_by = "created_at"
         self.srv_sort_order = "desc"
         self.srv_current_page = 1
+        self.srv_is_loading = True
+        yield
         self._fetch_service_runs()
 
     # ---------- computed ----------
