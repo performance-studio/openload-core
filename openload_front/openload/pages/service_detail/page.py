@@ -2,6 +2,7 @@ import reflex as rx
 
 from ...shared.components import base_page
 from ...states import ProjectState
+from .run_history import service_run_history_section
 
 
 def _http_urls_section() -> rx.Component:
@@ -192,19 +193,6 @@ def service_detail() -> rx.Component:
                                     href=ProjectState.load_test_url,
                                     underline="none",
                                 ),
-                                rx.link(
-                                    rx.button(
-                                        "History Runs",
-                                        size="2",
-                                        variant="soft",
-                                        color_scheme="green",
-                                    ),
-                                    href="/analytics?project_iid="
-                                    + ProjectState.current_project.iid
-                                    + "&service_iid="
-                                    + ProjectState.current_service.iid,
-                                    underline="none",
-                                ),
                                 spacing="2",
                                 flex_shrink="0",
                                 align="center",
@@ -282,6 +270,8 @@ def service_detail() -> rx.Component:
                                 width="100%",
                             ),
                         ),
+                        # Run history
+                        service_run_history_section(),
                         # Edit service dialog
                         rx.dialog.root(
                             rx.dialog.content(

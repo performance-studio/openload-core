@@ -1,10 +1,12 @@
 import logging
 
 from copy import deepcopy
+from urllib.parse import quote
 
 import reflex as rx
 
 from ..core.entities.project_models import ProjectModel, ServiceModel
+from ..core.services.analytics_service import get_runs
 from ..core.services.project_service import (
     create_project,
     create_service,
@@ -77,6 +79,19 @@ class ProjectState(rx.State):
     # ---- ui ----
     is_submitting: bool = False
     error_message: str = ""
+
+    # ---- service run history ----
+    srv_runs: list[dict] = []
+    srv_total_count: int = 0
+    srv_current_page: int = 1
+    srv_page_size: int = 10
+    srv_search_query: str = ""
+    srv_filter_status: str = "all"
+    srv_filter_run_type: str = "all"
+    srv_filter_kind: str = "all"
+    srv_sort_by: str = "created_at"
+    srv_sort_order: str = "desc"
+    srv_is_loading: bool = False
 
     # ---- project edit/delete dialog ----
     show_edit_dialog: bool = False
@@ -201,6 +216,12 @@ class ProjectState(rx.State):
         self.se_grpc_base_url = ""
         self.se_http_urls = []
         self.se_grpc_methods = []
+        # Reset run history data (keep filter prefs) and fetch
+        if self.current_service.iid:
+            self.srv_runs = []
+            self.srv_total_count = 0
+            self.srv_current_page = 1
+            self._fetch_service_runs()
 
     # ---------- create service page ----------
 
@@ -606,6 +627,86 @@ class ProjectState(rx.State):
         else:
             self.error_message = result.error
 
+    # ---------- service run history ----------
+
+    def _fetch_service_runs(self) -> None:
+        self.srv_is_loading = True
+        try:
+            result = get_runs(
+                page=self.srv_current_page,
+                page_size=self.srv_page_size,
+                search=self.srv_search_query if self.srv_search_query else "",
+                status=self.srv_filter_status if self.srv_filter_status != "all" else "",
+                project_iid=self.s_project_iid,
+                service_iid=self.current_service.iid,
+                run_type=self.srv_filter_run_type if self.srv_filter_run_type != "all" else "",
+                kind=self.srv_filter_kind if self.srv_filter_kind != "all" else "",
+                sort_by=self.srv_sort_by,
+                sort_order=self.srv_sort_order,
+            )
+            if result.error:
+                self.srv_runs = []
+                self.srv_total_count = 0
+            else:
+                self.srv_runs = [r.model_dump() for r in result.runs]
+                self.srv_total_count = result.total
+        except Exception as e:
+            logger.error(f"Failed to fetch service runs: {e}", exc_info=True)
+            self.srv_runs = []
+            self.srv_total_count = 0
+        finally:
+            self.srv_is_loading = False
+
+    def srv_set_search_query(self, query: str):
+        self.srv_search_query = query
+        self.srv_current_page = 1
+        self._fetch_service_runs()
+
+    def srv_set_filter_status(self, status: str):
+        self.srv_filter_status = status
+        self.srv_current_page = 1
+        self._fetch_service_runs()
+
+    def srv_set_filter_run_type(self, run_type: str):
+        self.srv_filter_run_type = run_type
+        self.srv_current_page = 1
+        self._fetch_service_runs()
+
+    def srv_set_filter_kind(self, kind: str):
+        self.srv_filter_kind = kind
+        self.srv_current_page = 1
+        self._fetch_service_runs()
+
+    def srv_set_sort_by(self, field: str):
+        self.srv_sort_by = field
+        self.srv_current_page = 1
+        self._fetch_service_runs()
+
+    def srv_set_sort_order(self, order: str):
+        self.srv_sort_order = order
+        self.srv_current_page = 1
+        self._fetch_service_runs()
+
+    def srv_next_page(self):
+        if self.srv_has_next:
+            self.srv_current_page += 1
+            self._fetch_service_runs()
+
+    def srv_prev_page(self):
+        if self.srv_current_page > 1:
+            self.srv_current_page -= 1
+            self._fetch_service_runs()
+
+    def srv_reset_filters(self):
+        self.srv_search_query = ""
+        self.srv_filter_status = "all"
+        self.srv_filter_run_type = "all"
+        self.srv_filter_kind = "all"
+        self.srv_sort_by = "created_at"
+        self.srv_sort_order = "desc"
+        self.srv_current_page = 1
+        self._fetch_service_runs()
+
     # ---------- computed ----------
 
     @rx.var
@@ -649,6 +750,22 @@ class ProjectState(rx.State):
             params.append("tab=grpc")
 
         return "/create-test?" + "&".join(params) if params else "/create-test"
+
+    @rx.var
+    def srv_total_pages(self) -> int:
+        return max(1, (self.srv_total_count + self.srv_page_size - 1) // self.srv_page_size)
+
+    @rx.var
+    def srv_has_prev(self) -> bool:
+        return self.srv_current_page > 1
+
+    @rx.var
+    def srv_has_next(self) -> bool:
+        return self.srv_current_page < self.srv_total_pages
+
+    @rx.var
+    def service_detail_url_encoded(self) -> str:
+        return quote(f"/service/{self.s_project_iid}/{self.current_service.iid}", safe="")
 
     @rx.var
     def service_has_http(self) -> bool:
