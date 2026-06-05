@@ -6,7 +6,7 @@ A full-stack load-testing analytics platform that helps teams measure, visualize
 
 OpenLoad is a modern load-testing analytics tool designed to:
 
-- **Create and manage load tests** for HTTP and WebSocket services (gRPC, GraphQL, SOAP architecture in place)
+- **Create and manage load tests** for HTTP, WebSocket, and gRPC services (GraphQL/SOAP architecture in place)
 - **Prepare reusable datasets** for parameterized load tests — collect rows from APIs and inject them as variables
 - **Schedule automated tests** with cron expressions for continuous performance monitoring
 - **Organize tests** by projects and services for better scalability tracking
@@ -130,7 +130,7 @@ graph TB
 - **Framework**: Fiber v3 HTTP server
 - **Database**: PostgreSQL for metadata, ClickHouse for analytics
 - **Architecture**: 4-layer clean architecture (domain → application → infrastructure → delivery)
-- **Protocols**: HTTP (fully implemented), WebSocket (fully implemented), gRPC/GraphQL/SOAP (stubs registered)
+- **Protocols**: HTTP, WebSocket, and gRPC fully implemented; GraphQL/SOAP stubs registered
 - **Scheduling**: Background cron scheduler (`infrastructure/scheduler/`) for automated test execution
 - **Location**: `openload_back/`
 
@@ -165,7 +165,8 @@ sequenceDiagram
 - Organize load tests by **projects** (e.g., "Mobile API")
 - Define **services** within projects (e.g., "User Auth", "Payment Gateway")
 - Editable service identifiers and metadata
-- HTTP and WebSocket protocols fully supported; gRPC/GraphQL/SOAP architecture in place
+- HTTP, WebSocket, and gRPC protocols fully supported; GraphQL/SOAP architecture in place
+- **Service run history**: Filtered, paginated run history inline on the service detail page — search by name, filter by protocol/status, sort by date
 
 ### 🗄️ Prepare Data (Datasets)
 - **Collect rows** from APIs using configurable routes and extractors (JSONPath or regex)
@@ -208,6 +209,13 @@ sequenceDiagram
 - **Variable injection**: Inject extracted variables into path params, query params, headers, and request body
 - **Per-VU isolation**: Each virtual user maintains its own variable scope across iterations
 - **Template syntax**: `{{varname}}` placeholders in URLs, headers, and bodies; builtins: `{{uuid}}`, `{{timestamp}}`, `{{random_int:1:100}}`, `{{random_string:8}}`
+
+### 🔌 gRPC Protocol Support
+- **Server reflection**: Automatically discovers available services and methods at runtime — no `.proto` files needed
+- **Variable extraction & injection**: JSONPath extraction from gRPC responses; inject variables into request payloads and metadata headers
+- **Pre/post scenarios**: Run HTTP setup/teardown steps around gRPC main routes (e.g., auth token fetch → gRPC calls → logout)
+- **Load profiles**: Same ramp-up/constant/step-down load shapes as HTTP tests
+- **Per-VU isolation**: Each virtual user maintains its own gRPC connection and variable scope
 
 ### 🔌 WebSocket Protocol Support
 - **Connection persistence**: Single WebSocket connection per VU for the entire test duration
@@ -253,7 +261,7 @@ openload/
 │   │   │   ├── project/        # Project/service use cases
 │   │   │   └── scheduled/      # Scheduled run use cases
 │   │   ├── infrastructure/
-│   │   │   ├── execution/      # Protocol runners (HTTP ✅, WebSocket ✅, gRPC stub)
+│   │   │   ├── execution/      # Protocol runners (HTTP ✅, WebSocket ✅, gRPC ✅, GraphQL/SOAP stubs)
 │   │   │   ├── persistence/    # PostgreSQL + ClickHouse repositories
 │   │   │   └── scheduler/      # Cron-based background scheduler
 │   │   └── delivery/http/      # Fiber handlers, router (thin adapter layer)
@@ -328,6 +336,8 @@ openload/
 - ✅ Test Scenarios & Variable Extraction/Injection (pre/post scenarios, JSONPath/regex)
 - ✅ Per-VU Variable Isolation
 - ✅ WebSocket Protocol Support (throughput, validation, extraction, warmup)
+- ✅ gRPC Protocol Support (server reflection, variable extraction/injection, load profiles, per-VU isolation)
+- ✅ Service Run History (filtered, paginated run history on service detail page)
 - ✅ Real-Time Live Statistics (2s polling, auto-redirect, progress snapshots)
 - ✅ **Prepare Data (Datasets)**: API-driven row collection, repeat/batch modes, dataset injection into load tests, SSRF protection, preview, versioning
 - ✅ Frontend architecture refactor: states → `states/`, typed Pydantic API layer, split per-domain clients
