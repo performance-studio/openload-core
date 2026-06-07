@@ -7,40 +7,15 @@ from ...states.compare_selection_state import CompareSelectionState
 
 
 @rx.memo
-def stat_cell(label: str, value: str | rx.Var | rx.Component) -> rx.Component:
-    """Reusable stat cell component.
-
-    Args:
-        label: The label text for the stat
-        value: The value to display (string, Var, or Component)
-    """
-    # Value can be a string, Var, or Component
-    if isinstance(value, rx.Component):
-        display_value = value
-    else:
-        display_value = rx.text(value, size="4", weight="bold")
-
+def stat_cell(label: rx.Var[str], value: rx.Var[str]) -> rx.Component:
     return rx.vstack(
         rx.text(label, size="2", color=rx.color("gray", 11)),
-        display_value,
+        rx.text(value, size="4", weight="bold"),
     )
 
 
 @rx.memo
-def formatted_time_cell(label: str, time_var: rx.Var) -> rx.Component:
-    """Stat cell for time values with conditional formatting."""
-    return stat_cell(
-        label=label,
-        value=rx.cond(
-            (time_var == "") | (time_var is None),
-            "—",
-            rx.text(f"{time_var:.2f}ms"),
-        ),
-    )
-
-
-@rx.memo
-def run_card_header(name: str | rx.Var, has_report: bool | rx.Var, kind: str | rx.Var = "http") -> rx.Component:
+def run_card_header(name: rx.Var[str], has_report: rx.Var[bool], kind: rx.Var[str]) -> rx.Component:
     """Memoizable header section of run card with name, protocol badge, and report badge."""
 
     return rx.hstack(
@@ -63,7 +38,7 @@ def run_card_header(name: str | rx.Var, has_report: bool | rx.Var, kind: str | r
 
 
 @rx.memo
-def run_card_metadata(project_iid: str | rx.Var, service_iid: str | rx.Var) -> rx.Component:
+def run_card_metadata(project_iid: rx.Var[str], service_iid: rx.Var[str]) -> rx.Component:
     """Memoizable project/service links section of run card."""
     return rx.hstack(
         rx.cond(
@@ -97,22 +72,22 @@ def run_card_metadata(project_iid: str | rx.Var, service_iid: str | rx.Var) -> r
 
 @rx.memo
 def run_card_stats_grid(
-    total_requests: int | rx.Var,
-    failures: int | rx.Var,
-    median_time: float | rx.Var,
-    avg_time: float | rx.Var,
-    min_time: float | rx.Var,
-    max_time: float | rx.Var,
+    total_requests: rx.Var[int],
+    failures: rx.Var[int],
+    median_time: rx.Var[float],
+    avg_time: rx.Var[float],
+    min_time: rx.Var[float],
+    max_time: rx.Var[float],
 ) -> rx.Component:
     """Memoizable stats grid section of run card."""
     return rx.grid(
         stat_cell(
             label="Requests",
-            value=rx.cond(total_requests != "", total_requests, "0"),
+            value=f"{total_requests}",
         ),
         stat_cell(
             label="Failures",
-            value=rx.cond(failures != "", failures, "0"),
+            value=f"{failures}",
         ),
         stat_cell(
             label="Median",

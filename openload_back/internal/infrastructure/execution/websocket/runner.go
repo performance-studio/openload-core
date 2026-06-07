@@ -1149,8 +1149,12 @@ func closeAllConnections(connPool map[string]*websocket.Conn) {
 // The caller must call cancel() when the read completes.
 func ctxWithReadDeadline(parent context.Context, readTimeout time.Duration) (context.Context, context.CancelFunc) {
 	deadline := time.Now().Add(readTimeout)
-	if d, ok := parent.Deadline(); ok && d.Before(deadline) {
-		deadline = d
+	if d, ok := parent.Deadline(); ok && !d.After(deadline) {
+		// Parent expires at or before the read timeout — let the parent govern.
+		// Using WithCancel avoids creating a second timer for the same instant,
+		// which would race with the parent's timer and make ctx.Err() transiently
+		// nil when conn.Read unblocks, causing false 1006 failures.
+		return context.WithCancel(parent)
 	}
 	return context.WithDeadline(parent, deadline)
 }
@@ -1162,8 +1166,8 @@ func ctxWithReadDeadline(parent context.Context, readTimeout time.Duration) (con
 func ctxWithWriteDeadline(parent context.Context, timeoutMS int) (context.Context, context.CancelFunc) {
 	writeTimeout := infraexec.CalculateRequestTimeout(parent, timeoutMS)
 	deadline := time.Now().Add(writeTimeout)
-	if d, ok := parent.Deadline(); ok && d.Before(deadline) {
-		deadline = d
+	if d, ok := parent.Deadline(); ok && !d.After(deadline) {
+		return context.WithCancel(parent)
 	}
 	return context.WithDeadline(parent, deadline)
 }

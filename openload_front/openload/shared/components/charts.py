@@ -28,7 +28,6 @@ def performance_chart() -> rx.Component:
         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
         rx.recharts.legend(),
         rx.recharts.graphing_tooltip(),
-        rx.recharts.brush(data_key="name", height=30, stroke=rx.color("accent", 6)),
         data=RunAnalyticsState.chart_display_data,
         sync_id="run_analytics",
         sync_method="value",
@@ -93,10 +92,40 @@ def response_time_chart() -> rx.Component:
         rx.recharts.cartesian_grid(stroke_dasharray="3 3"),
         rx.recharts.legend(),
         rx.recharts.graphing_tooltip(),
-        rx.recharts.brush(data_key="name", height=30, stroke=rx.color("accent", 6)),
         data=RunAnalyticsState.chart_display_data,
         sync_id="run_analytics",
         sync_method="value",
         width="100%",
         height=430,
+    )
+
+
+def charts_brush() -> rx.Component:
+    """Standalone brush row rendered between the two analytics charts.
+
+    Uses a thin area_chart so recharts can host the Brush component.
+    The invisible area series is required — without at least one series, recharts
+    renders a blank brush track with no data outline in the handle region.
+    A hidden YAxis ensures the brush aligns horizontally with the chart plot areas above/below.
+    """
+    return rx.recharts.area_chart(
+        rx.recharts.area(
+            data_key="req_per_sec",
+            stroke="transparent",
+            fill="transparent",
+            dot=False,
+            is_animation_active=False,
+        ),
+        rx.recharts.y_axis(hide=True),
+        rx.recharts.brush(
+            data_key="name",
+            height=40,
+            stroke=rx.color("accent", 6),
+        ),
+        data=RunAnalyticsState.chart_display_data,
+        sync_id="run_analytics",
+        sync_method="value",
+        width="100%",
+        height=40,
+        margin={"top": 0, "right": 5, "left": 5, "bottom": 0},
     )

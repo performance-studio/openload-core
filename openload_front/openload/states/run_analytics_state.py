@@ -404,7 +404,9 @@ class RunAnalyticsState(rx.State):
     @rx.var
     def is_run_live(self) -> bool:
         """True while the run is actively executing (not yet in a terminal state)."""
-        return self.run_data is not None and self.run_data.status == "running"
+        return (
+            self.run_data is not None and self.run_data.status != "" and self.run_data.status not in TERMINAL_STATUSES
+        )
 
     @rx.var
     def loaded_run_data(self) -> bool:
@@ -836,7 +838,8 @@ class RunAnalyticsState(rx.State):
             self.live_updates_enabled
             and self._current_run_id
             and self.run_data is not None
-            and self.run_data.status == "running"
+            and self.run_data.status not in TERMINAL_STATUSES
+            and self.run_data.status != ""
         ):
             self._is_polling = True
             self._poll_generation += 1
@@ -857,7 +860,13 @@ class RunAnalyticsState(rx.State):
         was_disabled = not self.live_updates_enabled
         self.live_updates_enabled = True
 
-        if was_disabled and self._current_run_id and self.run_data is not None and self.run_data.status == "running":
+        if (
+            was_disabled
+            and self._current_run_id
+            and self.run_data is not None
+            and self.run_data.status not in TERMINAL_STATUSES
+            and self.run_data.status != ""
+        ):
             self._is_polling = True
             self._poll_generation += 1
             return type(self).poll_progress(self._current_run_id, self._poll_generation)
@@ -1035,7 +1044,11 @@ class RunAnalyticsState(rx.State):
         run_id = self.query_run_id
         if run_id:
             self.load_run_data(run_id)
-            if self.run_data is not None and self.run_data.status == "running":
+            if (
+                self.run_data is not None
+                and self.run_data.status not in TERMINAL_STATUSES
+                and self.run_data.status != ""
+            ):
                 self._is_polling = True
                 self._poll_generation += 1
                 # Capture generation at task start to avoid TOCTOU race on concurrent on_mount calls.

@@ -1,5 +1,7 @@
 """Analytics API client."""
 
+import logging
+
 import httpx
 
 from ...shared.models import (
@@ -13,6 +15,8 @@ from ...shared.models import (
     RunsResponse,
 )
 from ._base import BaseAPIClient
+
+logger = logging.getLogger(__name__)
 
 
 class AnalyticsAPIClient(BaseAPIClient):
@@ -57,13 +61,9 @@ class AnalyticsAPIClient(BaseAPIClient):
             response = client.get(f"{base_url}/api/v1/runs", params=params)
             response.raise_for_status()
             return RunsResponse.model_validate(response.json())
-        except httpx.HTTPError:
-            return RunsResponse(
-                runs=[],
-                total=0,
-                page=page,
-                page_size=page_size,
-            )
+        except httpx.HTTPError as exc:
+            logger.warning("get_runs failed: %s", exc)
+            return RunsResponse(runs=[], total=0, page=page, page_size=page_size, error=str(exc))
 
     @classmethod
     def get_run(cls, run_id: str) -> RunEntity | None:
@@ -74,7 +74,8 @@ class AnalyticsAPIClient(BaseAPIClient):
             response = client.get(f"{base_url}/api/v1/runs/{run_id}")
             response.raise_for_status()
             return RunEntity.model_validate(response.json())
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("get_run(%s) failed: %s", run_id, exc)
             return None
 
     @classmethod
@@ -86,7 +87,8 @@ class AnalyticsAPIClient(BaseAPIClient):
             response = client.get(f"{base_url}/api/v1/runs/{run_id}/history")
             response.raise_for_status()
             return [HistoryDataEntity.model_validate(i) for i in response.json()]
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("get_run_history(%s) failed: %s", run_id, exc)
             return []
 
     @classmethod
@@ -101,7 +103,8 @@ class AnalyticsAPIClient(BaseAPIClient):
             response = client.get(url)
             response.raise_for_status()
             return [RequestStatEntity.model_validate(i) for i in response.json()]
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("get_request_stats(%s) failed: %s", run_id, exc)
             return []
 
     @classmethod
@@ -114,8 +117,9 @@ class AnalyticsAPIClient(BaseAPIClient):
             response = client.get(url)
             response.raise_for_status()
             return ErrorEventsResponse.model_validate(response.json())
-        except httpx.HTTPError:
-            return ErrorEventsResponse(events=[], total=0, offset=offset, limit=limit)
+        except httpx.HTTPError as exc:
+            logger.warning("get_error_events(%s) failed: %s", run_id, exc)
+            return ErrorEventsResponse(events=[], total=0, offset=offset, limit=limit, error=str(exc))
 
     @classmethod
     def get_run_progress(cls, run_id: str) -> RunProgressEntity | None:
@@ -126,7 +130,8 @@ class AnalyticsAPIClient(BaseAPIClient):
             response = client.get(f"{base_url}/api/v1/runs/{run_id}/progress", timeout=5.0)
             response.raise_for_status()
             return RunProgressEntity.model_validate(response.json())
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("get_run_progress(%s) failed: %s", run_id, exc)
             return None
 
     @classmethod
@@ -141,7 +146,8 @@ class AnalyticsAPIClient(BaseAPIClient):
             )
             response.raise_for_status()
             return RunEntity.model_validate(response.json())
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("create_run failed: %s", exc)
             return None
 
     @classmethod
@@ -153,7 +159,8 @@ class AnalyticsAPIClient(BaseAPIClient):
             response = client.post(f"{base_url}/api/v1/runs/{run_id}/cancel")
             response.raise_for_status()
             return MutationResponse.model_validate(response.json())
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("cancel_run(%s) failed: %s", run_id, exc)
             return MutationResponse()
 
     @classmethod
@@ -165,7 +172,8 @@ class AnalyticsAPIClient(BaseAPIClient):
             response = client.delete(f"{base_url}/api/v1/runs/{run_id}")
             response.raise_for_status()
             return MutationResponse.model_validate(response.json())
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("delete_run(%s) failed: %s", run_id, exc)
             return MutationResponse()
 
     @classmethod
@@ -180,7 +188,8 @@ class AnalyticsAPIClient(BaseAPIClient):
             )
             response.raise_for_status()
             return {k: BatchRunItem.model_validate(v) for k, v in response.json().items()}
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("batch_get_runs failed: %s", exc)
             return {}
 
     @classmethod
@@ -195,7 +204,8 @@ class AnalyticsAPIClient(BaseAPIClient):
             )
             response.raise_for_status()
             return response.json().get("run_ids", [])
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("expand_run_ranges failed: %s", exc)
             return []
 
 

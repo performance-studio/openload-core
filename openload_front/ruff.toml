@@ -30,6 +30,7 @@ ignore = [
     "N818",   # Exception name should end with `Error`
     "N802",   # Function name should be lowercase (component factories use PascalCase in Reflex)
     "RUF012", # Mutable default value for class attribute (required for Reflex state)
+    "RUF052", # Local dummy variable is accessed (_-prefixed locals are used intentionally here)
 ]
 
 # Enforce strict import placement

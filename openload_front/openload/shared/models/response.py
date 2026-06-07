@@ -17,6 +17,7 @@ class PagedResponse(BaseModel):
     total: int = 0
     page: int = 1
     page_size: int = 20
+    error: str = ""  # Non-empty when the request failed (network down, 5xx, etc.)
 
     @property
     def total_pages(self) -> int:
@@ -86,10 +87,8 @@ class MutationResponse(BaseModel):
     status_code: int = 0
 
 
-class ScheduledRunsResponse(BaseModel):
+class ScheduledRunsResponse(PagedResponse):
     """Response for scheduled runs list endpoint."""
-
-    model_config = ConfigDict(extra="ignore")
 
     scheduled_runs: list[dict] = []
 

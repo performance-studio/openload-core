@@ -2,7 +2,7 @@ import reflex as rx
 
 
 @rx.memo
-def action_card(title: str, description: str, icon: str, href: str) -> rx.Component:
+def action_card(title: rx.Var[str], description: rx.Var[str], icon: rx.Var[str], href: rx.Var[str]) -> rx.Component:
     return rx.card(
         rx.link(
             rx.box(

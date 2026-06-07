@@ -1,10 +1,22 @@
 package clickhouse
 
 import (
+	"github.com/gofiber/fiber/v3/log"
 	domanalytics "openload-backend/internal/domain/analytics"
 
 	"gorm.io/gorm"
 )
+
+// tryAlter executes an idempotent ALTER TABLE statement. With IF NOT EXISTS / IF EXISTS,
+// ClickHouse only errors on structural problems (permissions, disk full, schema mismatch),
+// not on already-applied alters. Any error is therefore worth propagating.
+func tryAlter(db *gorm.DB, stmt string) error {
+	if err := db.Exec(stmt).Error; err != nil {
+		log.Warnw("migration: ALTER failed", "error", err)
+		return err
+	}
+	return nil
+}
 
 type HistoryRepository struct {
 	db *gorm.DB
@@ -351,11 +363,13 @@ func (r *HistoryRepository) DeleteRunDataBatch(runIDs []string) error {
 }
 
 func Migrate(db *gorm.DB) error {
-	// Try to add the scheduled_run_id column if it doesn't exist
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS scheduled_run_id Nullable(String)`).Error
-
-	// Migrate timestamp from UInt32 to Float64 if needed (new installs get Float64 directly)
-	_ = db.Exec(`ALTER TABLE history_data MODIFY COLUMN IF EXISTS timestamp Float64`).Error
+	// alter is a fail-fast wrapper: records the first error and skips subsequent calls.
+	var firstAlterErr error
+	alter := func(stmt string) {
+		if firstAlterErr == nil {
+			firstAlterErr = tryAlter(db, stmt)
+		}
+	}
 
 	// Create history_data table with all columns if it doesn't exist
 	if err := db.Exec(`
@@ -412,50 +426,49 @@ func Migrate(db *gorm.DB) error {
 		return err
 	}
 
-	// Add pass/fail percentile columns for existing installations.
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p50 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p75 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p95 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p99 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p50 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p75 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p95 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p99 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_p50 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_p75 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_p95 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_p99 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_pass_p50 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_pass_p75 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_pass_p95 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_pass_p99 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_fail_p50 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_fail_p75 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_fail_p95 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_fail_p99 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_p50 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_p75 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_p95 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_p99 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_pass_p50 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_pass_p75 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_pass_p95 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_pass_p99 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_fail_p50 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_fail_p75 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_fail_p95 Float64 DEFAULT 0`).Error
-	_ = db.Exec(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_fail_p99 Float64 DEFAULT 0`).Error
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS scheduled_run_id Nullable(String)`)
+	alter(`ALTER TABLE history_data MODIFY COLUMN IF EXISTS timestamp Float64`)
 
-	// Add new columns to error_events if upgrading from older schema.
-	// Errors are ignored since these are idempotent ALTER operations.
-	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_headers String DEFAULT ''`).Error
-	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS query_params String DEFAULT ''`).Error
-	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_body String DEFAULT ''`).Error
-	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_body String DEFAULT ''`).Error
-	_ = db.Exec(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_headers String DEFAULT ''`).Error
+	// Add pass/fail percentile columns for existing installations.
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p50 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p75 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p95 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS pass_p99 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p50 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p75 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p95 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS fail_p99 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_p50 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_p75 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_p95 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_p99 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_pass_p50 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_pass_p75 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_pass_p95 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_pass_p99 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_fail_p50 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_fail_p75 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_fail_p95 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS handshake_fail_p99 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_p50 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_p75 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_p95 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_p99 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_pass_p50 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_pass_p75 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_pass_p95 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_pass_p99 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_fail_p50 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_fail_p75 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_fail_p95 Float64 DEFAULT 0`)
+	alter(`ALTER TABLE history_data ADD COLUMN IF NOT EXISTS message_fail_p99 Float64 DEFAULT 0`)
+
+	if firstAlterErr != nil {
+		return firstAlterErr
+	}
 
 	// Create error_events table
-	return db.Exec(`
+	if err := db.Exec(`
 	CREATE TABLE IF NOT EXISTS error_events (
 		run_id           String,
 		timestamp        Float64,
@@ -470,5 +483,15 @@ func Migrate(db *gorm.DB) error {
 		response_headers String DEFAULT ''
 	) ENGINE = MergeTree()
 	ORDER BY (run_id, timestamp);
-	`).Error
+	`).Error; err != nil {
+		return err
+	}
+
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_headers String DEFAULT ''`)
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS query_params String DEFAULT ''`)
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS request_body String DEFAULT ''`)
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_body String DEFAULT ''`)
+	alter(`ALTER TABLE error_events ADD COLUMN IF NOT EXISTS response_headers String DEFAULT ''`)
+
+	return firstAlterErr
 }

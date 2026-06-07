@@ -1,5 +1,7 @@
 """Scheduled runs API client."""
 
+import logging
+
 import httpx
 
 from ...shared.models import (
@@ -8,6 +10,8 @@ from ...shared.models import (
 )
 from ...shared.models.response import ExecutionsResponse
 from ._base import BaseAPIClient
+
+logger = logging.getLogger(__name__)
 
 
 class ScheduledAPIClient(BaseAPIClient):
@@ -22,7 +26,8 @@ class ScheduledAPIClient(BaseAPIClient):
             response = client.get(f"{base_url}/api/v1/scheduled-runs", params=filters)
             response.raise_for_status()
             return [ScheduledRunEntity.model_validate(r) for r in response.json()]
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("list_scheduled_runs failed: %s", exc)
             return []
 
     @classmethod
@@ -34,7 +39,8 @@ class ScheduledAPIClient(BaseAPIClient):
             response = client.get(f"{base_url}/api/v1/scheduled-runs/{scheduled_run_id}")
             response.raise_for_status()
             return ScheduledRunEntity.model_validate(response.json())
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("get_scheduled_run(%s) failed: %s", scheduled_run_id, exc)
             return None
 
     @classmethod
@@ -119,5 +125,6 @@ class ScheduledAPIClient(BaseAPIClient):
             )
             response.raise_for_status()
             return ExecutionsResponse.model_validate(response.json())
-        except httpx.HTTPError:
-            return ExecutionsResponse()
+        except httpx.HTTPError as exc:
+            logger.warning("get_scheduled_run_executions(%s) failed: %s", scheduled_run_id, exc)
+            return ExecutionsResponse(page=page, page_size=page_size, error=str(exc))

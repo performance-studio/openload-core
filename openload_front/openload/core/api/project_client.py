@@ -1,5 +1,7 @@
 """Project and services API client."""
 
+import logging
+
 import httpx
 
 from ...shared.models import (
@@ -9,6 +11,8 @@ from ...shared.models import (
 )
 from ..entities.project_models import ProjectModel, ServiceModel
 from ._base import BaseAPIClient
+
+logger = logging.getLogger(__name__)
 
 
 class ProjectAPIClient(BaseAPIClient):
@@ -21,7 +25,8 @@ class ProjectAPIClient(BaseAPIClient):
             response = r.get(f"{cls._get_base_url()}/api/v1/projects")
             response.raise_for_status()
             return [ProjectModel.model_validate(p) for p in response.json()]
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("list_projects failed: %s", exc)
             return []
 
     @classmethod
@@ -35,13 +40,9 @@ class ProjectAPIClient(BaseAPIClient):
             )
             response.raise_for_status()
             return ProjectsResponse.model_validate(response.json())
-        except httpx.HTTPError:
-            return ProjectsResponse(
-                projects=[],
-                total=0,
-                page=page,
-                page_size=page_size,
-            )
+        except httpx.HTTPError as exc:
+            logger.warning("list_projects_paginated failed: %s", exc)
+            return ProjectsResponse(projects=[], total=0, page=page, page_size=page_size, error=str(exc))
 
     @classmethod
     def list_services_paginated(
@@ -60,13 +61,9 @@ class ProjectAPIClient(BaseAPIClient):
             )
             response.raise_for_status()
             return ServicesResponse.model_validate(response.json())
-        except httpx.HTTPError:
-            return ServicesResponse(
-                services=[],
-                total=0,
-                page=page,
-                page_size=page_size,
-            )
+        except httpx.HTTPError as exc:
+            logger.warning("list_services_paginated(%s) failed: %s", project_iid, exc)
+            return ServicesResponse(services=[], total=0, page=page, page_size=page_size, error=str(exc))
 
     @classmethod
     def get_project(cls, iid: str) -> ProjectModel | None:
@@ -75,7 +72,8 @@ class ProjectAPIClient(BaseAPIClient):
             response = r.get(f"{cls._get_base_url()}/api/v1/projects/{iid}")
             response.raise_for_status()
             return ProjectModel.model_validate(response.json())
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("get_project(%s) failed: %s", iid, exc)
             return None
 
     @classmethod
@@ -97,7 +95,8 @@ class ProjectAPIClient(BaseAPIClient):
             response = r.get(f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services")
             response.raise_for_status()
             return [ServiceModel.model_validate(s) for s in response.json()]
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("list_services(%s) failed: %s", project_iid, exc)
             return []
 
     @classmethod
@@ -107,7 +106,8 @@ class ProjectAPIClient(BaseAPIClient):
             response = r.get(f"{cls._get_base_url()}/api/v1/projects/{project_iid}/services/{service_iid}")
             response.raise_for_status()
             return ServiceModel.model_validate(response.json())
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("get_service(%s/%s) failed: %s", project_iid, service_iid, exc)
             return None
 
     @classmethod
