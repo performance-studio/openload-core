@@ -14,4 +14,4 @@ services:
   minio:
     ports:
       - "${MINIO_API_PORT:-9000}:9000"    # S3 API (use this in S3_ENDPOINT)
-      - "${MINIO_CONSOLE_PORT:-9001}:9001" # Web console → http://localhost:9001
+      - "${MINIO_CONSOLE_PORT:-9002}:9001" # Web console → http://localhost:9002

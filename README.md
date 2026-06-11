@@ -37,7 +37,9 @@ Services:
 - **Backend API**: [http://localhost:8182](http://localhost:8182) (Fiber server)
 - **Backend Health Check**: [http://localhost:8182/health](http://localhost:8182/health)
 - **PostgreSQL**: `localhost:5432` (dev only — not exposed in production)
-- **ClickHouse**: `localhost:9001` (dev only — not exposed in production)
+- **ClickHouse TCP**: `localhost:9001` (dev only — not exposed in production)
+- **MinIO S3 API**: `localhost:9000` (`local-storage` profile only — use as `S3_ENDPOINT`)
+- **MinIO Console**: [http://localhost:9002](http://localhost:9002) (`local-storage` profile only — default login: `openload` / `openload123`)
 
 The backend auto-migrates the database schema on every start.
 
@@ -64,8 +66,8 @@ docker compose --profile local-storage up -d --build
 
 MinIO services (only active with the `local-storage` profile):
 
-- **MinIO API**: `localhost:9000` (S3-compatible endpoint — point `S3_ENDPOINT` here)
-- **MinIO Console**: [http://localhost:9001](http://localhost:9001) (browser UI, default creds in `.env.example`)
+- **MinIO API**: `localhost:9000` (S3-compatible endpoint — use as `S3_ENDPOINT`)
+- **MinIO Console**: [http://localhost:9002](http://localhost:9002) (browser UI — default login: `openload` / `openload123`)
 
 Enable archival by setting the S3 block in `.env`:
 ```dotenv
