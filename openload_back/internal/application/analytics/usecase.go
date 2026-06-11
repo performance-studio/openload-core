@@ -67,10 +67,11 @@ type Usecase struct {
 	contextManager   *infraexec.RunContextManager
 	progressRegistry *infraexec.ProgressRegistry
 	datasetRepo      domdataset.Repository
+	archiver         domanalytics.RunArchiver
 	errorPageCache   *errorPageCache
 }
 
-func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager, progressRegistry *infraexec.ProgressRegistry, datasetRepo domdataset.Repository) *Usecase {
+func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager, progressRegistry *infraexec.ProgressRegistry, datasetRepo domdataset.Repository, archiver domanalytics.RunArchiver) *Usecase {
 	return &Usecase{
 		repo:             repo,
 		tsRepo:           tsRepo,
@@ -78,6 +79,7 @@ func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository,
 		contextManager:   contextManager,
 		progressRegistry: progressRegistry,
 		datasetRepo:      datasetRepo,
+		archiver:         archiver,
 		errorPageCache:   newErrorPageCache(),
 	}
 }
@@ -100,7 +102,7 @@ func (u *Usecase) ListRuns() ([]domanalytics.Run, error) {
 	}
 
 	for index := range runs {
-		runs[index].HasReport = hasHistoryMap[runs[index].RunID]
+		runs[index].HasReport = hasHistoryMap[runs[index].RunID] || runs[index].ArchivedAt != nil
 		normalizeRunStatus(&runs[index])
 		runs[index].RoundTimeValues()
 	}
@@ -118,7 +120,7 @@ func (u *Usecase) GetRun(runID string) (*domanalytics.Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	run.HasReport = hasHistory
+	run.HasReport = hasHistory || run.ArchivedAt != nil
 	normalizeRunStatus(run)
 	run.RoundTimeValues()
 	return run, nil
@@ -293,7 +295,7 @@ func (u *Usecase) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytic
 	}
 
 	for i := range result.Runs {
-		result.Runs[i].HasReport = hasHistoryMap[result.Runs[i].RunID]
+		result.Runs[i].HasReport = hasHistoryMap[result.Runs[i].RunID] || result.Runs[i].ArchivedAt != nil
 		normalizeRunStatus(&result.Runs[i])
 		result.Runs[i].RoundTimeValues()
 	}
@@ -348,7 +350,7 @@ func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string, page, pageSiz
 		hasHistoryMap, err := u.tsRepo.HasHistoryBatch(runIDsForHistory)
 		if err == nil {
 			for i := range runs {
-				runs[i].HasReport = hasHistoryMap[runs[i].RunID]
+				runs[i].HasReport = hasHistoryMap[runs[i].RunID] || runs[i].ArchivedAt != nil
 			}
 		}
 	}
@@ -442,7 +444,7 @@ func (u *Usecase) GetRunsBatch(runIDs []string) map[string]*RunWithStats {
 	hasHistoryMap, _ := u.tsRepo.HasHistoryBatch(runIDList)
 
 	for i := range runs {
-		runs[i].HasReport = hasHistoryMap[runs[i].RunID]
+		runs[i].HasReport = hasHistoryMap[runs[i].RunID] || runs[i].ArchivedAt != nil
 		normalizeRunStatus(&runs[i])
 		runs[i].RoundTimeValues()
 	}

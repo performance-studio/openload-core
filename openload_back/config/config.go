@@ -7,11 +7,25 @@ import (
 )
 
 type Config struct {
-	Host           string
-	Port           string
-	Address        string
-	DatabaseURL    string
-	ClickHouseURL  string
+	Host          string
+	Port          string
+	Address       string
+	DatabaseURL   string
+	ClickHouseURL string
+
+	// Object storage – optional. All fields must be set to enable S3 archival.
+	// S3Endpoint is empty for AWS; set it for MinIO / Cloudflare R2 / etc.
+	S3Endpoint  string
+	S3Bucket    string
+	S3Region    string
+	S3AccessKey string
+	S3SecretKey string
+}
+
+// S3Enabled reports whether all required S3 fields are present.
+func (c Config) S3Enabled() bool {
+	return c.S3Bucket != "" && c.S3Region != "" &&
+		c.S3AccessKey != "" && c.S3SecretKey != ""
 }
 
 func Load() Config {
@@ -27,11 +41,17 @@ func Load() Config {
 	)
 
 	return Config{
-		Host:           host,
-		Port:           port,
-		Address:        fmt.Sprintf("%s:%s", host, port),
-		DatabaseURL:    databaseURL,
-		ClickHouseURL:  clickhouseURL,
+		Host:          host,
+		Port:          port,
+		Address:       fmt.Sprintf("%s:%s", host, port),
+		DatabaseURL:   databaseURL,
+		ClickHouseURL: clickhouseURL,
+
+		S3Endpoint:  getEnv("S3_ENDPOINT", ""),
+		S3Bucket:    getEnv("S3_BUCKET", ""),
+		S3Region:    getEnv("S3_REGION", ""),
+		S3AccessKey: getEnv("AWS_ACCESS_KEY_ID", ""),
+		S3SecretKey: getEnv("AWS_SECRET_ACCESS_KEY", ""),
 	}
 }
 

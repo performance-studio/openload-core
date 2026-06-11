@@ -115,7 +115,7 @@ func newMockUC(repo *mockAnalyticsRepo, tsRepo *mockAnalyticsTSRepo) *Usecase {
 	runners := infraexec.NewRegistry()
 	cm := infraexec.NewRunContextManager()
 	pr := infraexec.NewProgressRegistry()
-	return New(repo, tsRepo, runners, cm, pr, nil)
+	return New(repo, tsRepo, runners, cm, pr, nil, domanalytics.NoopArchiver{})
 }
 
 // -- ListRuns -----------------------------------------------------------------

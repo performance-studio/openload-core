@@ -209,3 +209,17 @@ func (h *AnalyticsHandler) GetRunProgress(c fiber.Ctx) error {
 
 	return c.JSON(progress)
 }
+
+func (h *AnalyticsHandler) ArchiveRun(c fiber.Ctx) error {
+	if err := h.usecase.ArchiveRun(c.Params("run_id")); err != nil {
+		return WriteError(c, err)
+	}
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{"message": "run archived"})
+}
+
+func (h *AnalyticsHandler) RestoreRun(c fiber.Ctx) error {
+	if err := h.usecase.RestoreRun(c.Params("run_id")); err != nil {
+		return WriteError(c, err)
+	}
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{"message": "run restored"})
+}

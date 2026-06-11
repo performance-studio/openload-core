@@ -1,0 +1,110 @@
+package analytics
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	domanalytics "openload-backend/internal/domain/analytics"
+)
+
+// ArchiveRun moves a completed run's ClickHouse timeseries data to S3.
+//
+// Order of operations (fail-safe — ClickHouse data is never deleted unless the
+// S3 upload succeeded):
+//  1. Verify the run exists and is in a terminal state.
+//  2. Fetch history + error events from ClickHouse.
+//  3. Upload to S3 via the configured RunArchiver.
+//  4. Delete from ClickHouse.
+//  5. Stamp run.ArchivedAt in Postgres.
+func (u *Usecase) ArchiveRun(runID string) error {
+	run, err := u.repo.GetRun(runID)
+	if err != nil {
+		return fmt.Errorf("get run: %w", err)
+	}
+	if !isTerminal(run.Status) {
+		return fmt.Errorf("run %s is still %s; only terminal runs can be archived", runID, run.Status)
+	}
+	if run.ArchivedAt != nil {
+		return fmt.Errorf("run %s is already archived", runID)
+	}
+
+	history, err := u.tsRepo.GetRunHistory(runID)
+	if err != nil {
+		return fmt.Errorf("fetch history: %w", err)
+	}
+	events, err := u.tsRepo.GetRunErrorEvents(runID)
+	if err != nil {
+		return fmt.Errorf("fetch error events: %w", err)
+	}
+
+	if err := u.archiver.Archive(context.Background(), runID, history, events); err != nil {
+		return fmt.Errorf("upload to S3: %w", err)
+	}
+
+	// Only delete from ClickHouse after the upload is confirmed.
+	if err := u.tsRepo.DeleteRunData(runID); err != nil {
+		return fmt.Errorf("delete from clickhouse (S3 copy exists): %w", err)
+	}
+
+	now := time.Now().UTC()
+	run.ArchivedAt = &now
+	return u.repo.UpdateRun(run)
+}
+
+// RestoreRun downloads a previously archived run's timeseries data from S3 back
+// into ClickHouse and clears the ArchivedAt stamp.
+//
+//  1. Verify the run exists and is currently archived.
+//  2. Check that the archive still exists in S3.
+//  3. Download and re-insert into ClickHouse.
+//  4. Clear run.ArchivedAt in Postgres.
+func (u *Usecase) RestoreRun(runID string) error {
+	run, err := u.repo.GetRun(runID)
+	if err != nil {
+		return fmt.Errorf("get run: %w", err)
+	}
+	if run.ArchivedAt == nil {
+		return fmt.Errorf("run %s is not archived", runID)
+	}
+
+	exists, err := u.archiver.Exists(context.Background(), runID)
+	if err != nil {
+		return fmt.Errorf("check S3: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("archive for run %s not found in S3", runID)
+	}
+
+	history, events, err := u.archiver.Restore(context.Background(), runID)
+	if err != nil {
+		return fmt.Errorf("download from S3: %w", err)
+	}
+
+	// Guard against double-insert if a previous restore partially succeeded.
+	alreadyPresent, _ := u.tsRepo.HasHistory(runID)
+	if !alreadyPresent {
+		if err := u.tsRepo.CreateHistory(runID, history); err != nil {
+			return fmt.Errorf("insert history into clickhouse: %w", err)
+		}
+	}
+	if len(events) > 0 {
+		if err := u.tsRepo.CreateErrorEvents(runID, events); err != nil {
+			return fmt.Errorf("insert error events into clickhouse: %w", err)
+		}
+	}
+
+	run.ArchivedAt = nil
+	return u.repo.UpdateRun(run)
+}
+
+func isTerminal(status string) bool {
+	switch status {
+	case domanalytics.RunStatusCompleted,
+		domanalytics.RunStatusCompletedWithErrors,
+		domanalytics.RunStatusFailed,
+		domanalytics.RunStatusStopped:
+		return true
+	}
+	return false
+}

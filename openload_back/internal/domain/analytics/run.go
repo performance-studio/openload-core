@@ -46,6 +46,7 @@ type Run struct {
 	HasReport       bool          `gorm:"-" json:"has_report"`
 	SLAPassed       int           `json:"sla_passed"`
 	SLAFailed       int           `json:"sla_failed"`
+	ArchivedAt      *time.Time    `json:"archived_at,omitempty"`
 }
 
 func (Run) TableName() string { return "runs" }

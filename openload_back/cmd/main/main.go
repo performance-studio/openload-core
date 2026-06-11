@@ -17,6 +17,7 @@ import (
 	"openload-backend/internal/database"
 	"openload-backend/internal/delivery/http"
 	"openload-backend/internal/delivery/http/handlers"
+	domanalytics "openload-backend/internal/domain/analytics"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	httprunner "openload-backend/internal/infrastructure/execution/http"
 	grpcrunner "openload-backend/internal/infrastructure/execution/grpc"
@@ -25,6 +26,7 @@ import (
 	infrascheduler "openload-backend/internal/infrastructure/scheduler"
 	infrapgres "openload-backend/internal/infrastructure/persistence/postgres"
 	infraclickhouse "openload-backend/internal/infrastructure/persistence/clickhouse"
+	infras3 "openload-backend/internal/infrastructure/storage/s3"
 )
 
 func main() {
@@ -69,9 +71,20 @@ func main() {
 	datasetRepo := infrapgres.NewDatasetRepository(db)
 	historyRepo := infraclickhouse.NewHistoryRepository(chDB)
 
+	// S3 archiver (opt-in — only wired when all four credentials are present)
+	var archiver domanalytics.RunArchiver = domanalytics.NoopArchiver{}
+	if cfg.S3Enabled() {
+		a, err := infras3.New(cfg)
+		if err != nil {
+			log.Fatalw("init S3 archiver", "error", err)
+		}
+		archiver = a
+		log.Infow("S3 archiver enabled", "bucket", cfg.S3Bucket, "region", cfg.S3Region)
+	}
+
 	// Use cases
 	projectUsecase := appproj.New(projectRepo)
-	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager, progressRegistry, datasetRepo)
+	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager, progressRegistry, datasetRepo, archiver)
 	scheduledUsecase := appscheduled.NewUseCase(scheduledRepo, projectRepo, analyticsUsecase)
 	sequenceUsecase := appseq.NewUseCase(sequenceRepo, projectRepo)
 	datasetUsecase := appdataset.NewUseCase(datasetRepo, projectRepo)

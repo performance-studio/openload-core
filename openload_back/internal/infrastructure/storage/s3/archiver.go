@@ -1,0 +1,179 @@
+package s3
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+
+	appcfg "openload-backend/config"
+	domanalytics "openload-backend/internal/domain/analytics"
+)
+
+// Archiver stores and retrieves per-run ClickHouse timeseries data in any
+// S3-compatible object store (AWS S3, MinIO, Cloudflare R2, etc.).
+//
+// Object layout:
+//
+//	runs/{run_id}/history.ndjson.gz   — history_data rows
+//	runs/{run_id}/errors.ndjson.gz    — error_events rows
+//
+// Both files are gzip-compressed NDJSON (one JSON object per line).
+type Archiver struct {
+	client *s3.Client
+	bucket string
+}
+
+// New creates an Archiver from the application config.
+// S3Endpoint may be empty (AWS) or set to a custom URL (MinIO / R2).
+func New(cfg appcfg.Config) (*Archiver, error) {
+	awsCfg, err := awsconfig.LoadDefaultConfig(context.Background(),
+		awsconfig.WithRegion(cfg.S3Region),
+		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(
+			cfg.S3AccessKey, cfg.S3SecretKey, "",
+		)),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("s3: load config: %w", err)
+	}
+
+	opts := []func(*s3.Options){}
+	if cfg.S3Endpoint != "" {
+		endpoint := cfg.S3Endpoint
+		opts = append(opts, func(o *s3.Options) {
+			o.BaseEndpoint = aws.String(endpoint)
+			o.UsePathStyle = true // required for MinIO and most non-AWS endpoints
+		})
+	}
+
+	return &Archiver{
+		client: s3.NewFromConfig(awsCfg, opts...),
+		bucket: cfg.S3Bucket,
+	}, nil
+}
+
+// Archive serialises history rows and error events to S3.
+// If either upload fails the object store may be partially written; the caller
+// must not delete the ClickHouse source data until this returns nil.
+func (a *Archiver) Archive(ctx context.Context, runID string, history []domanalytics.HistoryData, events []domanalytics.ErrorEvent) error {
+	if err := putGzNDJSON(ctx, a.client, a.bucket, a.key(runID, "history.ndjson.gz"), history); err != nil {
+		return fmt.Errorf("s3 archive history for %s: %w", runID, err)
+	}
+	if err := putGzNDJSON(ctx, a.client, a.bucket, a.key(runID, "errors.ndjson.gz"), events); err != nil {
+		return fmt.Errorf("s3 archive errors for %s: %w", runID, err)
+	}
+	return nil
+}
+
+// Restore retrieves history rows and error events from S3.
+func (a *Archiver) Restore(ctx context.Context, runID string) ([]domanalytics.HistoryData, []domanalytics.ErrorEvent, error) {
+	history, err := getGzNDJSON[domanalytics.HistoryData](ctx, a.client, a.bucket, a.key(runID, "history.ndjson.gz"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("s3 restore history for %s: %w", runID, err)
+	}
+	events, err := getGzNDJSON[domanalytics.ErrorEvent](ctx, a.client, a.bucket, a.key(runID, "errors.ndjson.gz"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("s3 restore errors for %s: %w", runID, err)
+	}
+	return history, events, nil
+}
+
+// Exists checks whether the history object for runID is present in S3.
+func (a *Archiver) Exists(ctx context.Context, runID string) (bool, error) {
+	_, err := a.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(a.bucket),
+		Key:    aws.String(a.key(runID, "history.ndjson.gz")),
+	})
+	if err != nil {
+		if isNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (a *Archiver) key(runID, file string) string {
+	return "runs/" + runID + "/" + file
+}
+
+// isNotFound returns true for S3 404 / NoSuchKey errors.
+func isNotFound(err error) bool {
+	var notFound *s3types.NotFound
+	var noSuchKey *s3types.NoSuchKey
+	if errors.As(err, &notFound) || errors.As(err, &noSuchKey) {
+		return true
+	}
+	// HeadObject returns a bare HTTP 404 without a structured body; detect via
+	// the ResponseError interface that smithy-go wraps all HTTP responses in.
+	type httpStatus interface{ HTTPStatusCode() int }
+	var re httpStatus
+	if errors.As(err, &re) && re.HTTPStatusCode() == 404 {
+		return true
+	}
+	return false
+}
+
+// putGzNDJSON encodes items as gzip-compressed NDJSON and uploads to S3.
+func putGzNDJSON[T any](ctx context.Context, client *s3.Client, bucket, key string, items []T) error {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	enc := json.NewEncoder(gz)
+	for i := range items {
+		if err := enc.Encode(items[i]); err != nil {
+			return err
+		}
+	}
+	if err := gz.Close(); err != nil {
+		return err
+	}
+	_, err := client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(bucket),
+		Key:         aws.String(key),
+		Body:        bytes.NewReader(buf.Bytes()),
+		ContentType: aws.String("application/gzip"),
+	})
+	return err
+}
+
+// getGzNDJSON downloads an S3 object and decodes it as gzip-compressed NDJSON.
+func getGzNDJSON[T any](ctx context.Context, client *s3.Client, bucket, key string) ([]T, error) {
+	out, err := client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = out.Body.Close() }()
+
+	gz, err := gzip.NewReader(out.Body)
+	if err != nil {
+		// Empty object (no error events) produces an empty gzip; treat as empty slice.
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = gz.Close() }()
+
+	var result []T
+	dec := json.NewDecoder(gz)
+	for dec.More() {
+		var item T
+		if err := dec.Decode(&item); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, nil
+}
