@@ -295,6 +295,18 @@ sequenceDiagram
 
 ### 🗃️ S3 Run Archival & Retention
 
+**S3 archival is disabled by default.** It is enabled automatically when all four credentials are present in the environment:
+
+| Variable | Required | Notes |
+|---|---|---|
+| `S3_BUCKET` | yes | Bucket name (must exist) |
+| `S3_REGION` | yes | e.g. `us-east-1` |
+| `AWS_ACCESS_KEY_ID` | yes | IAM key or MinIO access key |
+| `AWS_SECRET_ACCESS_KEY` | yes | IAM secret or MinIO secret key |
+| `S3_ENDPOINT` | no | Only needed for non-AWS stores (MinIO, Cloudflare R2, etc.) |
+
+If any required variable is missing the backend starts normally with a no-op archiver; archive/restore API calls return an error until credentials are provided.
+
 Terminal runs (completed, failed, stopped) can be moved out of ClickHouse into S3-compatible object storage to keep the hot database lean without losing history.
 
 **On-demand archival**:
