@@ -1,17 +1,5 @@
 # Development overrides – Docker Compose loads this automatically alongside docker-compose.yaml.
-# Exposes database ports so local tooling (DB clients, ad-hoc queries, migrations) can connect.
-# Never apply this file in production.
-services:
-  postgres:
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
-
-  clickhouse:
-    ports:
-      - "${CLICKHOUSE_TCP_PORT:-9001}:9000"
-      - "${CLICKHOUSE_HTTP_PORT:-8124}:8123"
-
-  minio:
-    ports:
-      - "${MINIO_API_PORT:-9000}:9000"    # S3 API (use this in S3_ENDPOINT)
-      - "${MINIO_CONSOLE_PORT:-9002}:9001" # Web console → http://localhost:9002
+# Storage service ports (postgres, clickhouse, minio) are defined directly in docker-compose.yaml
+# since they are already gated behind the local-storage profile (dev-only).
+# Add any other dev-only overrides here as needed.
+services: {}
