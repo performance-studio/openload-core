@@ -3,6 +3,7 @@ package analytics
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -69,6 +70,16 @@ func (m *mockAnalyticsRepo) DeleteRunsByScheduledRunID(scheduledRunID string) ([
 func (m *mockAnalyticsRepo) GetRunsByScheduledRunIDPaginated(scheduledRunID string, page, pageSize int) ([]string, int, error) {
 	args := m.Called(scheduledRunID, page, pageSize)
 	return args.Get(0).([]string), args.Int(1), args.Error(2)
+}
+func (m *mockAnalyticsRepo) ListRunIDsEligibleForArchival(projectIID, serviceIID string) ([]string, error) {
+	args := m.Called(projectIID, serviceIID)
+	v, _ := args.Get(0).([]string)
+	return v, args.Error(1)
+}
+func (m *mockAnalyticsRepo) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
+	args := m.Called(cutoff)
+	v, _ := args.Get(0).([]string)
+	return v, args.Error(1)
 }
 
 // mockAnalyticsTSRepo implements domanalytics.TimeSeriesRepository using testify/mock.

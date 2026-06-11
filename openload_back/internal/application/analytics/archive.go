@@ -98,6 +98,42 @@ func (u *Usecase) RestoreRun(runID string) error {
 	return u.repo.UpdateRun(run)
 }
 
+// ArchiveServiceRuns archives every eligible (terminal, not yet archived) run
+// for the given project/service pair. Both IIDs may be empty to target all runs.
+// Individual failures are counted but do not abort the batch.
+func (u *Usecase) ArchiveServiceRuns(projectIID, serviceIID string) (archived, failed int, err error) {
+	runIDs, err := u.repo.ListRunIDsEligibleForArchival(projectIID, serviceIID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list runs for archival: %w", err)
+	}
+	for _, id := range runIDs {
+		if archErr := u.ArchiveRun(id); archErr != nil {
+			failed++
+			continue
+		}
+		archived++
+	}
+	return archived, failed, nil
+}
+
+// RunRetentionArchival archives all terminal runs whose ended_at is before
+// cutoff. Used by the retention scheduler. Individual failures are counted but
+// do not abort the batch.
+func (u *Usecase) RunRetentionArchival(cutoff time.Time) (archived, failed int, err error) {
+	runIDs, err := u.repo.ListRunIDsForRetention(cutoff)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list runs for retention: %w", err)
+	}
+	for _, id := range runIDs {
+		if archErr := u.ArchiveRun(id); archErr != nil {
+			failed++
+			continue
+		}
+		archived++
+	}
+	return archived, failed, nil
+}
+
 func isTerminal(status string) bool {
 	switch status {
 	case domanalytics.RunStatusCompleted,

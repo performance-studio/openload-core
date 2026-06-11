@@ -118,6 +118,12 @@ func (m *mockAnalyticsRepoH) GetRunsByScheduledRunIDPaginated(id string, page, p
 	args := m.Called(id, page, pageSize)
 	return args.Get(0).([]string), args.Int(1), args.Error(2)
 }
+func (m *mockAnalyticsRepoH) ListRunIDsEligibleForArchival(projectIID, serviceIID string) ([]string, error) {
+	return nil, nil
+}
+func (m *mockAnalyticsRepoH) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
+	return nil, nil
+}
 
 // -- stub: domanalytics.TimeSeriesRepository (all-noop) ----------------------
 
@@ -153,7 +159,7 @@ func newScheduledApp(schedRepo domscheduled.Repository, analyticsRepo domanalyti
 	runners := infraexec.NewRegistry()
 	cm := infraexec.NewRunContextManager()
 	pr := infraexec.NewProgressRegistry()
-	analyticsUC := appanalytics.New(analyticsRepo, &stubAnalyticsTSRepoH{}, runners, cm, pr, nil)
+	analyticsUC := appanalytics.New(analyticsRepo, &stubAnalyticsTSRepoH{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
 	uc := appscheduled.NewUseCase(schedRepo, &stubProjRepoHSched{}, analyticsUC)
 	h := NewScheduledHandler(uc, analyticsUC)
 	app.Post("/scheduled-runs", h.CreateScheduledRun)

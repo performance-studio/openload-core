@@ -217,6 +217,22 @@ func (h *AnalyticsHandler) ArchiveRun(c fiber.Ctx) error {
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{"message": "run archived"})
 }
 
+// ArchiveServiceRuns archives all eligible terminal runs for a project/service pair.
+// POST /api/v1/projects/:project_iid/services/:service_iid/runs/archive
+func (h *AnalyticsHandler) ArchiveServiceRuns(c fiber.Ctx) error {
+	archived, failed, err := h.usecase.ArchiveServiceRuns(
+		c.Params("project_iid"),
+		c.Params("service_iid"),
+	)
+	if err != nil {
+		return WriteError(c, err)
+	}
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"archived": archived,
+		"failed":   failed,
+	})
+}
+
 func (h *AnalyticsHandler) RestoreRun(c fiber.Ctx) error {
 	if err := h.usecase.RestoreRun(c.Params("run_id")); err != nil {
 		return WriteError(c, err)

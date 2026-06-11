@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"time"
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	"gorm.io/gorm"
@@ -311,6 +312,41 @@ func (r *AnalyticsRepository) CountRuns() (int64, error) {
 		return 0, err
 	}
 	return count, nil
+}
+
+var terminalStatuses = []string{
+	domanalytics.RunStatusCompleted,
+	domanalytics.RunStatusCompletedWithErrors,
+	domanalytics.RunStatusFailed,
+	domanalytics.RunStatusStopped,
+}
+
+// ListRunIDsEligibleForArchival returns run_ids of terminal, non-archived runs
+// for the given project/service. Either IID may be empty to skip that filter.
+func (r *AnalyticsRepository) ListRunIDsEligibleForArchival(projectIID, serviceIID string) ([]string, error) {
+	q := r.db.Model(&domanalytics.Run{}).
+		Where("status IN ?", terminalStatuses).
+		Where("archived_at IS NULL")
+	if projectIID != "" {
+		q = q.Where("project_id IN (SELECT id FROM projects WHERE iid = ?)", projectIID)
+	}
+	if serviceIID != "" {
+		q = q.Where("service_id IN (SELECT id FROM services WHERE iid = ?)", serviceIID)
+	}
+	var runIDs []string
+	return runIDs, q.Pluck("run_id", &runIDs).Error
+}
+
+// ListRunIDsForRetention returns run_ids of terminal, non-archived runs whose
+// ended_at is before cutoff — used by the retention scheduler.
+func (r *AnalyticsRepository) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
+	var runIDs []string
+	return runIDs, r.db.Model(&domanalytics.Run{}).
+		Where("status IN ?", terminalStatuses).
+		Where("archived_at IS NULL").
+		Where("ended_at IS NOT NULL").
+		Where("ended_at < ?", cutoff).
+		Pluck("run_id", &runIDs).Error
 }
 
 func (r *AnalyticsRepository) findRunID(runID string) (uint, error) {

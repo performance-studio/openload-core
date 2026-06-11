@@ -31,6 +31,8 @@ func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *han
 	v1.Post("/runs/:run_id/archive", analytics.ArchiveRun)
 	v1.Post("/runs/:run_id/restore", analytics.RestoreRun)
 
+	v1.Post("/projects/:project_iid/services/:service_iid/runs/archive", analytics.ArchiveServiceRuns)
+
 	v1.Get("/projects", project.ListProjects)
 	v1.Post("/projects", project.CreateProject)
 	v1.Get("/projects/:project_iid", project.GetProject)

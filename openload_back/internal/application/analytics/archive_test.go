@@ -422,6 +422,167 @@ func TestIsTerminal_NonTerminalStatuses(t *testing.T) {
 	}
 }
 
+// ---- ArchiveServiceRuns ------------------------------------------------------
+
+func TestArchiveServiceRuns_ListError_ReturnsError(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	repo.On("ListRunIDsEligibleForArchival", "proj1", "svc1").Return([]string(nil), errors.New("db error"))
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	_, _, err := uc.ArchiveServiceRuns("proj1", "svc1")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "list runs for archival")
+}
+
+func TestArchiveServiceRuns_EmptyList_ReturnsZero(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	repo.On("ListRunIDsEligibleForArchival", "", "").Return([]string{}, nil)
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	archived, failed, err := uc.ArchiveServiceRuns("", "")
+	require.NoError(t, err)
+	assert.Equal(t, 0, archived)
+	assert.Equal(t, 0, failed)
+}
+
+func TestArchiveServiceRuns_AllSucceed_CountsArchived(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	repo.On("ListRunIDsEligibleForArchival", "p", "s").Return([]string{"r1", "r2"}, nil)
+	for _, id := range []string{"r1", "r2"} {
+		repo.On("GetRun", id).Return(completedRun(id), nil)
+		tsRepo.On("GetRunHistory", id).Return([]domanalytics.HistoryData{}, nil)
+		tsRepo.On("GetRunErrorEvents", id).Return([]domanalytics.ErrorEvent{}, nil)
+		archiver.On("Archive", mock.Anything, id, mock.Anything, mock.Anything).Return(nil)
+		tsRepo.On("DeleteRunData", id).Return(nil)
+		repo.On("UpdateRun", mock.Anything).Return(nil)
+	}
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	archived, failed, err := uc.ArchiveServiceRuns("p", "s")
+	require.NoError(t, err)
+	assert.Equal(t, 2, archived)
+	assert.Equal(t, 0, failed)
+}
+
+func TestArchiveServiceRuns_PartialFailure_CountsBoth(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	repo.On("ListRunIDsEligibleForArchival", "p", "s").Return([]string{"ok", "fail"}, nil)
+
+	// "ok" succeeds
+	repo.On("GetRun", "ok").Return(completedRun("ok"), nil)
+	tsRepo.On("GetRunHistory", "ok").Return([]domanalytics.HistoryData{}, nil)
+	tsRepo.On("GetRunErrorEvents", "ok").Return([]domanalytics.ErrorEvent{}, nil)
+	archiver.On("Archive", mock.Anything, "ok", mock.Anything, mock.Anything).Return(nil)
+	tsRepo.On("DeleteRunData", "ok").Return(nil)
+	repo.On("UpdateRun", mock.Anything).Return(nil)
+
+	// "fail" errors at GetRun
+	repo.On("GetRun", "fail").Return((*domanalytics.Run)(nil), errors.New("not found"))
+
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	archived, failed, err := uc.ArchiveServiceRuns("p", "s")
+	require.NoError(t, err)
+	assert.Equal(t, 1, archived)
+	assert.Equal(t, 1, failed)
+}
+
+// ---- RunRetentionArchival ----------------------------------------------------
+
+func TestRunRetentionArchival_ListError_ReturnsError(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	cutoff := time.Now().AddDate(0, 0, -7)
+	repo.On("ListRunIDsForRetention", cutoff).Return([]string(nil), errors.New("db error"))
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	_, _, err := uc.RunRetentionArchival(cutoff)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "list runs for retention")
+}
+
+func TestRunRetentionArchival_EmptyList_ReturnsZero(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	cutoff := time.Now().AddDate(0, 0, -7)
+	repo.On("ListRunIDsForRetention", cutoff).Return([]string{}, nil)
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	archived, failed, err := uc.RunRetentionArchival(cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, 0, archived)
+	assert.Equal(t, 0, failed)
+}
+
+func TestRunRetentionArchival_AllSucceed_CountsArchived(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	cutoff := time.Now().AddDate(0, 0, -14)
+	repo.On("ListRunIDsForRetention", cutoff).Return([]string{"r1", "r2", "r3"}, nil)
+	for _, id := range []string{"r1", "r2", "r3"} {
+		repo.On("GetRun", id).Return(completedRun(id), nil)
+		tsRepo.On("GetRunHistory", id).Return([]domanalytics.HistoryData{}, nil)
+		tsRepo.On("GetRunErrorEvents", id).Return([]domanalytics.ErrorEvent{}, nil)
+		archiver.On("Archive", mock.Anything, id, mock.Anything, mock.Anything).Return(nil)
+		tsRepo.On("DeleteRunData", id).Return(nil)
+		repo.On("UpdateRun", mock.Anything).Return(nil)
+	}
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	archived, failed, err := uc.RunRetentionArchival(cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, 3, archived)
+	assert.Equal(t, 0, failed)
+}
+
+func TestRunRetentionArchival_PartialFailure_ContinuesBatch(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	cutoff := time.Now().AddDate(0, 0, -7)
+	repo.On("ListRunIDsForRetention", cutoff).Return([]string{"a", "b", "c"}, nil)
+
+	// "a" and "c" succeed; "b" fails at S3 upload
+	for _, id := range []string{"a", "c"} {
+		repo.On("GetRun", id).Return(completedRun(id), nil)
+		tsRepo.On("GetRunHistory", id).Return([]domanalytics.HistoryData{}, nil)
+		tsRepo.On("GetRunErrorEvents", id).Return([]domanalytics.ErrorEvent{}, nil)
+		archiver.On("Archive", mock.Anything, id, mock.Anything, mock.Anything).Return(nil)
+		tsRepo.On("DeleteRunData", id).Return(nil)
+		repo.On("UpdateRun", mock.Anything).Return(nil)
+	}
+	repo.On("GetRun", "b").Return(completedRun("b"), nil)
+	tsRepo.On("GetRunHistory", "b").Return([]domanalytics.HistoryData{}, nil)
+	tsRepo.On("GetRunErrorEvents", "b").Return([]domanalytics.ErrorEvent{}, nil)
+	archiver.On("Archive", mock.Anything, "b", mock.Anything, mock.Anything).Return(errors.New("s3 timeout"))
+
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	archived, failed, err := uc.RunRetentionArchival(cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, 2, archived)
+	assert.Equal(t, 1, failed)
+}
+
 // ---- mockRunArchiver ---------------------------------------------------------
 // (defined here so it's co-located with archive tests; uses testify/mock)
 

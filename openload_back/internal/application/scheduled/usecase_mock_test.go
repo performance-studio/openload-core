@@ -136,6 +136,12 @@ func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(id string) ([]string, err
 func (s *analyticsRepoStub) GetRunsByScheduledRunIDPaginated(id string, _, _ int) ([]string, int, error) {
 	return nil, 0, nil
 }
+func (s *analyticsRepoStub) ListRunIDsEligibleForArchival(projectIID, serviceIID string) ([]string, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
+	return nil, nil
+}
 
 type analyticsTSRepoStub struct{}
 
@@ -166,7 +172,7 @@ func newAnalyticsUC() *appanalytics.Usecase {
 	runners := infraexec.NewRegistry()
 	cm := infraexec.NewRunContextManager()
 	pr := infraexec.NewProgressRegistry()
-	return appanalytics.New(&analyticsRepoStub{}, &analyticsTSRepoStub{}, runners, cm, pr, nil)
+	return appanalytics.New(&analyticsRepoStub{}, &analyticsTSRepoStub{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
 }
 
 // -- helpers -----------------------------------------------------------------

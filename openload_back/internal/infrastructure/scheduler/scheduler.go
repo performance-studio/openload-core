@@ -14,7 +14,10 @@ import (
 	domscheduled "openload-backend/internal/domain/scheduled"
 )
 
-// Scheduler executes scheduled runs based on their cron expression.
+const retentionInterval = 24 * time.Hour
+
+// Scheduler executes scheduled runs based on their cron expression and
+// optionally runs a daily retention pass to archive old run data to S3.
 type Scheduler struct {
 	scheduledRepo domscheduled.Repository
 	scheduledUC   *appscheduled.UseCase
@@ -23,13 +26,18 @@ type Scheduler struct {
 	done          chan struct{}
 	stopOnce      sync.Once
 	cronParser    cron.Parser
+
+	retentionDays int
+	retentionMu   sync.Mutex
+	lastRetention time.Time
 }
 
-// NewScheduler creates a new scheduler.
+// NewScheduler creates a new scheduler. retentionDays=0 disables auto-archival.
 func NewScheduler(
 	scheduledRepo domscheduled.Repository,
 	scheduledUC *appscheduled.UseCase,
 	analyticsUC *appanalytics.Usecase,
+	retentionDays int,
 ) *Scheduler {
 	return &Scheduler{
 		scheduledRepo: scheduledRepo,
@@ -37,6 +45,7 @@ func NewScheduler(
 		analyticsUC:   analyticsUC,
 		done:          make(chan struct{}),
 		cronParser:    cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
+		retentionDays: retentionDays,
 	}
 }
 
@@ -67,8 +76,36 @@ func (s *Scheduler) Stop() {
 	s.stopOnce.Do(func() { close(s.done) })
 }
 
+// maybeRunRetention runs the retention archival pass at most once per 24 h.
+// It is a no-op when retentionDays == 0.
+func (s *Scheduler) maybeRunRetention(_ context.Context) {
+	if s.retentionDays <= 0 {
+		return
+	}
+	s.retentionMu.Lock()
+	if time.Since(s.lastRetention) < retentionInterval {
+		s.retentionMu.Unlock()
+		return
+	}
+	s.lastRetention = time.Now()
+	s.retentionMu.Unlock()
+
+	cutoff := time.Now().AddDate(0, 0, -s.retentionDays)
+	archived, failed, err := s.analyticsUC.RunRetentionArchival(cutoff)
+	if err != nil {
+		log.Errorw("retention archival error", "error", err)
+		return
+	}
+	if archived > 0 || failed > 0 {
+		log.Infow("retention archival completed",
+			"archived", archived, "failed", failed, "retention_days", s.retentionDays)
+	}
+}
+
 // tick checks and executes scheduled runs whose cron expression matches current time.
 func (s *Scheduler) tick(ctx context.Context) {
+	s.maybeRunRetention(ctx)
+
 	// Fetch all active scheduled runs
 	runs, err := s.scheduledRepo.ListActive(ctx)
 	if err != nil {

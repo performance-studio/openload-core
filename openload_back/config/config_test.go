@@ -67,3 +67,46 @@ func TestS3Enabled_EndpointOptional(t *testing.T) {
 	}
 	assert.True(t, cfg.S3Enabled())
 }
+
+// -- RetentionEnabled ---------------------------------------------------------
+
+func fullS3Config() Config {
+	return Config{
+		S3Bucket:    "bucket",
+		S3Region:    "us-east-1",
+		S3AccessKey: "key",
+		S3SecretKey: "secret",
+	}
+}
+
+func TestRetentionEnabled_S3AndDaysSet_ReturnsTrue(t *testing.T) {
+	t.Parallel()
+	cfg := fullS3Config()
+	cfg.RetentionDays = 7
+	assert.True(t, cfg.RetentionEnabled())
+}
+
+func TestRetentionEnabled_S3DisabledDaysSet_ReturnsFalse(t *testing.T) {
+	t.Parallel()
+	cfg := Config{RetentionDays: 7} // no S3 fields
+	assert.False(t, cfg.RetentionEnabled())
+}
+
+func TestRetentionEnabled_S3EnabledDaysZero_ReturnsFalse(t *testing.T) {
+	t.Parallel()
+	cfg := fullS3Config()
+	cfg.RetentionDays = 0
+	assert.False(t, cfg.RetentionEnabled())
+}
+
+func TestRetentionEnabled_S3EnabledDaysNegative_ReturnsFalse(t *testing.T) {
+	t.Parallel()
+	cfg := fullS3Config()
+	cfg.RetentionDays = -1
+	assert.False(t, cfg.RetentionEnabled())
+}
+
+func TestRetentionEnabled_BothDisabled_ReturnsFalse(t *testing.T) {
+	t.Parallel()
+	assert.False(t, Config{}.RetentionEnabled())
+}

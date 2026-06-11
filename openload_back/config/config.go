@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -20,12 +21,22 @@ type Config struct {
 	S3Region    string
 	S3AccessKey string
 	S3SecretKey string
+
+	// RetentionDays is the number of days after a run ends before it is
+	// automatically archived to S3. 0 means retention is disabled.
+	RetentionDays int
 }
 
 // S3Enabled reports whether all required S3 fields are present.
 func (c Config) S3Enabled() bool {
 	return c.S3Bucket != "" && c.S3Region != "" &&
 		c.S3AccessKey != "" && c.S3SecretKey != ""
+}
+
+// RetentionEnabled reports whether automatic run archival is active.
+// Both S3 credentials and a positive RetentionDays are required.
+func (c Config) RetentionEnabled() bool {
+	return c.S3Enabled() && c.RetentionDays > 0
 }
 
 func Load() Config {
@@ -40,6 +51,8 @@ func Load() Config {
 		"tcp://clickhouse:9000/openload?username=openload&password=openload",
 	)
 
+	retentionDays, _ := strconv.Atoi(getEnv("RETENTION_DAYS", "0"))
+
 	return Config{
 		Host:          host,
 		Port:          port,
@@ -52,6 +65,8 @@ func Load() Config {
 		S3Region:    getEnv("S3_REGION", ""),
 		S3AccessKey: getEnv("AWS_ACCESS_KEY_ID", ""),
 		S3SecretKey: getEnv("AWS_SECRET_ACCESS_KEY", ""),
+
+		RetentionDays: retentionDays,
 	}
 }
 

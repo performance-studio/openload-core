@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
@@ -422,6 +423,12 @@ func (s *analyticsRepoStub) GetRunsByScheduledRunIDPaginated(scheduledRunID stri
 }
 func (s *analyticsRepoStub) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
 	return &domanalytics.PaginatedRuns{}, nil
+}
+func (s *analyticsRepoStub) ListRunIDsEligibleForArchival(projectIID, serviceIID string) ([]string, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
+	return nil, nil
 }
 
 type timeSeriesRepoStub struct{}
