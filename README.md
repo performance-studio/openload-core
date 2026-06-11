@@ -56,6 +56,27 @@ docker compose up -d --build
 docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --build
 ```
 
+**With bundled S3-compatible storage (MinIO)**:
+```bash
+# Start the full stack + local MinIO instance (S3-compatible object store)
+docker compose --profile local-storage up -d --build
+```
+
+MinIO services (only active with the `local-storage` profile):
+
+- **MinIO API**: `localhost:9000` (S3-compatible endpoint — point `S3_ENDPOINT` here)
+- **MinIO Console**: [http://localhost:9001](http://localhost:9001) (browser UI, default creds in `.env.example`)
+
+Enable archival by setting the S3 block in `.env`:
+```dotenv
+S3_ENDPOINT=http://localhost:9000
+S3_BUCKET=openload-runs
+S3_REGION=us-east-1
+AWS_ACCESS_KEY_ID=openload
+AWS_SECRET_ACCESS_KEY=openload123
+RETENTION_DAYS=7   # 0 = disabled; 7–14 recommended
+```
+
 ---
 
 ### Option 2: External Databases
@@ -145,26 +166,31 @@ graph TB
     Frontend["Reflex Frontend<br/>(Python)"]
     Backend["Fiber API Server<br/>(Go)"]
     PG["PostgreSQL<br/>(Projects, Services, Datasets)"]
-    CH["ClickHouse<br/>(Timeseries Analytics)"]
+    CH["ClickHouse<br/>(Hot Timeseries — fast)"]
+    S3["S3 / MinIO<br/>(Cold Archive — cheap)"]
 
     Client -->|HTTP| Frontend
     Frontend -->|HTTP API| Backend
     Backend -->|SQL| PG
     Backend -->|Timeseries| CH
+    Backend -->|Archive / Restore| S3
 
     style Client fill:#e1f5ff
     style Frontend fill:#fff3e0
     style Backend fill:#f3e5f5
     style PG fill:#e8f5e9
     style CH fill:#e8f5e9
+    style S3 fill:#fce4ec
 ```
+
+**Two-tier storage model**: ClickHouse holds *hot* timeseries (fast reads for live dashboards); S3 holds *cold* archives (cheap long-term storage). Individual runs or entire service backlogs can be archived on demand; archived runs are restored transparently before being viewed again.
 
 ### Backend (Go) — Clean Architecture with DDD
 - **Framework**: Fiber v3 HTTP server
-- **Database**: PostgreSQL for metadata, ClickHouse for analytics
+- **Database**: PostgreSQL for metadata, ClickHouse for hot analytics, S3 for cold archival
 - **Architecture**: 4-layer clean architecture (domain → application → infrastructure → delivery)
 - **Protocols**: HTTP, WebSocket, and gRPC fully implemented; GraphQL/SOAP stubs registered
-- **Scheduling**: Background cron scheduler (`infrastructure/scheduler/`) for automated test execution
+- **Scheduling**: Background cron scheduler (`infrastructure/scheduler/`) for automated test execution and daily retention archival
 - **Location**: `openload_back/`
 
 ### Frontend (Python/Reflex) — Layered Modular Architecture
@@ -260,6 +286,27 @@ sequenceDiagram
 - **Failure tolerance**: Configurable failure percentage threshold (default 5%)
 - **Warmup support**: RPS and Workers mode warmup for both HTTP and WebSocket tests
 
+### 🗃️ S3 Run Archival & Retention
+
+Terminal runs (completed, failed, stopped) can be moved out of ClickHouse into S3-compatible object storage to keep the hot database lean without losing history.
+
+**On-demand archival**:
+- `POST /api/v1/runs/:run_id/archive` — archive a single run
+- `POST /api/v1/runs/:run_id/restore` — restore a single run back into ClickHouse
+- `POST /api/v1/projects/:project_iid/services/:service_iid/runs/archive` — batch-archive all eligible runs for a service (e.g., bulk-archive from the service history page)
+
+**Automated retention** (scheduler-driven):
+- Set `RETENTION_DAYS=7` (or 14) to enable; `0` disables
+- The background scheduler runs a daily retention pass, archiving all terminal runs whose `ended_at` is older than the configured threshold
+- Partial failures are counted and logged but never abort the batch — the next daily pass retries anything that was missed
+
+**Storage safety**:
+- ClickHouse data is never deleted unless the S3 upload is confirmed
+- Archive format: gzip-compressed NDJSON per run (history + error events stored separately)
+- Restore is idempotent — re-running it on already-present ClickHouse data is safe
+
+**Local development**: use the `local-storage` Docker Compose profile to spin up a bundled MinIO instance as a drop-in S3 replacement — no AWS account needed.
+
 ### 📄 Pagination & Filtering
 - Server-side pagination with dynamic filtering (search, status, project, service)
 - Smart sorting by date, name, or status
@@ -300,7 +347,8 @@ openload/
 │   │   ├── infrastructure/
 │   │   │   ├── execution/      # Protocol runners (HTTP ✅, WebSocket ✅, gRPC ✅, GraphQL/SOAP stubs)
 │   │   │   ├── persistence/    # PostgreSQL + ClickHouse repositories
-│   │   │   └── scheduler/      # Cron-based background scheduler
+│   │   │   ├── scheduler/      # Cron-based background scheduler + daily retention tick
+│   │   │   └── storage/s3/     # S3 archiver (gzip NDJSON, fakeS3 for tests, s3API interface)
 │   │   └── delivery/http/      # Fiber handlers, router (thin adapter layer)
 │   └── Makefile
 │
@@ -349,6 +397,10 @@ openload/
 | **Run** | A single load test execution with captured metrics |
 | **Dataset** | A reusable collection of rows gathered from APIs, injected as variables during load tests |
 | **Analytics** | Time-series data: response times, throughput, errors |
+| **Hot storage** | ClickHouse — fast, indexed timeseries for live dashboards and recent runs |
+| **Cold storage** | S3 / MinIO — compressed archives for runs past the retention window; restored on demand |
+| **Archive** | A run whose ClickHouse data has been moved to S3; still queryable after restore |
+| **Retention** | Automatic daily archival of terminal runs older than `RETENTION_DAYS` |
 
 ---
 
@@ -382,6 +434,10 @@ openload/
 - ✅ Go modernization: `log/slog` structured logging, `slices` package, `cmp.Compare`, built-in `max`/`min`
 - ✅ Python modernization: `match`/`case` pattern matching across state dispatchers
 - ✅ Centralized HTTP error handling via `WriteError` across all handlers
+- ✅ **S3 Run Archival**: gzip-compressed NDJSON archive/restore per run; safe fail-order (S3 confirmed before ClickHouse delete)
+- ✅ **Batch Service Archival**: `POST /projects/:iid/services/:iid/runs/archive` bulk-archives all eligible runs for a service
+- ✅ **Retention Policy**: `RETENTION_DAYS` config drives a daily scheduler pass; partial failures never abort the batch
+- ✅ **MinIO dev integration**: `local-storage` Docker Compose profile spins up MinIO + auto-creates the bucket
 
 ### 2026 Roadmap
 
@@ -418,7 +474,8 @@ openload/
 9. Use `cmp.Compare` in `slices.SortFunc` comparators — never subtract integers (overflow risk)
 10. Use the built-in `max`/`min` functions (Go 1.21+) — no manual helpers needed
 11. Return `WriteError(c, err)` from handlers for consistent HTTP error responses — no ad-hoc `c.Status(...).JSON(...)` on error paths
-12. Run `make test` before committing; ensure `go build ./...` passes
+12. For new external clients (S3, email, etc.) extract a narrow Go interface and provide a `fake*` in-memory implementation for tests — never depend on concrete SDK types in domain or application layers
+13. Run `make test` before committing; ensure `go build ./...` passes
 
 ### Frontend (Python/Reflex)
 1. Add new state classes to `states/` following existing patterns
