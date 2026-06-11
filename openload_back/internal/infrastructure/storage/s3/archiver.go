@@ -19,6 +19,14 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 )
 
+// s3API is the subset of *s3.Client used by Archiver. Kept narrow so tests can
+// inject an in-memory fake without pulling in a real AWS connection.
+type s3API interface {
+	PutObject(ctx context.Context, params *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error)
+	GetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.Options)) (*s3.GetObjectOutput, error)
+	HeadObject(ctx context.Context, params *s3.HeadObjectInput, optFns ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
+}
+
 // Archiver stores and retrieves per-run ClickHouse timeseries data in any
 // S3-compatible object store (AWS S3, MinIO, Cloudflare R2, etc.).
 //
@@ -29,7 +37,7 @@ import (
 //
 // Both files are gzip-compressed NDJSON (one JSON object per line).
 type Archiver struct {
-	client *s3.Client
+	client s3API
 	bucket string
 }
 
@@ -124,7 +132,7 @@ func isNotFound(err error) bool {
 }
 
 // putGzNDJSON encodes items as gzip-compressed NDJSON and uploads to S3.
-func putGzNDJSON[T any](ctx context.Context, client *s3.Client, bucket, key string, items []T) error {
+func putGzNDJSON[T any](ctx context.Context, client s3API, bucket, key string, items []T) error {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	enc := json.NewEncoder(gz)
@@ -146,7 +154,7 @@ func putGzNDJSON[T any](ctx context.Context, client *s3.Client, bucket, key stri
 }
 
 // getGzNDJSON downloads an S3 object and decodes it as gzip-compressed NDJSON.
-func getGzNDJSON[T any](ctx context.Context, client *s3.Client, bucket, key string) ([]T, error) {
+func getGzNDJSON[T any](ctx context.Context, client s3API, bucket, key string) ([]T, error) {
 	out, err := client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(bucket),
 		Key:    aws.String(key),

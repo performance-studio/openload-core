@@ -112,10 +112,14 @@ func (m *mockAnalyticsTSRepo) DeleteRunDataBatch(runIDs []string) error {
 }
 
 func newMockUC(repo *mockAnalyticsRepo, tsRepo *mockAnalyticsTSRepo) *Usecase {
+	return newMockUCWithArchiver(repo, tsRepo, domanalytics.NoopArchiver{})
+}
+
+func newMockUCWithArchiver(repo *mockAnalyticsRepo, tsRepo *mockAnalyticsTSRepo, archiver domanalytics.RunArchiver) *Usecase {
 	runners := infraexec.NewRegistry()
 	cm := infraexec.NewRunContextManager()
 	pr := infraexec.NewProgressRegistry()
-	return New(repo, tsRepo, runners, cm, pr, nil, domanalytics.NoopArchiver{})
+	return New(repo, tsRepo, runners, cm, pr, nil, archiver)
 }
 
 // -- ListRuns -----------------------------------------------------------------
