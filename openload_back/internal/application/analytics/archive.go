@@ -82,7 +82,10 @@ func (u *Usecase) RestoreRun(runID string) error {
 	}
 
 	// Guard against double-insert if a previous restore partially succeeded.
-	alreadyPresent, _ := u.tsRepo.HasHistory(runID)
+	alreadyPresent, err := u.tsRepo.HasHistory(runID)
+	if err != nil {
+		return fmt.Errorf("check clickhouse history: %w", err)
+	}
 	if !alreadyPresent {
 		if err := u.tsRepo.CreateHistory(runID, history); err != nil {
 			return fmt.Errorf("insert history into clickhouse: %w", err)

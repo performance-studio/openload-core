@@ -28,7 +28,7 @@ type Config struct {
 
 	// MaxRetentionDays is the upper bound on how long archived data is kept in S3.
 	// Runs whose archived_at is older than this are permanently deleted (S3 + postgres).
-	// 0 means keep forever (disabled). Must be > RetentionDays when both are set.
+	// 0 means keep forever (disabled). Independent of RetentionDays.
 	MaxRetentionDays int
 }
 
