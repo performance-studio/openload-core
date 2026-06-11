@@ -100,7 +100,11 @@ func main() {
 	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler)
 
 	// Scheduler for executing scheduled runs
-	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase, cfg.RetentionDays)
+	retentionDays := 0
+	if cfg.RetentionEnabled() {
+		retentionDays = cfg.RetentionDays
+	}
+	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase, retentionDays)
 	scheduler.Start()
 
 	go func() {
