@@ -1,0 +1,102 @@
+name: openload
+
+networks:
+  app:
+    driver: bridge
+  storage:
+    driver: bridge
+    internal: true   # storage containers have no outbound internet access
+
+services:
+  openload-frontend:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.frontend
+    networks: [app]
+    ports:
+      - "${FRONTEND_PORT:-8180}:8180"
+      - "${FRONTEND_WS_PORT:-8181}:8181"
+    environment:
+      - BACKEND_URL=${BACKEND_URL:-http://openload-backend:8182}
+    depends_on:
+      openload-backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  openload-backend:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.backend
+    container_name: openload-backend
+    networks: [app, storage]
+    ports:
+      - "${BACKEND_PORT:-8182}:8182"
+    environment:
+      - HOST=${HOST:-0.0.0.0}
+      - PORT=${PORT:-8182}
+      - DATABASE_URL=${DATABASE_URL:-postgres://openload:openload@postgres:5432/openload?sslmode=disable}
+      - CLICKHOUSE_URL=${CLICKHOUSE_URL:-tcp://clickhouse:9000/openload?username=openload&password=openload}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+      clickhouse:
+        condition: service_healthy
+        required: false
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8182/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: openload-postgres
+    profiles: [local-storage]
+    networks: [storage]
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-openload}
+      - POSTGRES_USER=${POSTGRES_USER:-openload}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-openload}
+    volumes:
+      - type: volume
+        source: postgres_data
+        target: /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-openload} -d ${POSTGRES_DB:-openload}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    container_name: openload-clickhouse
+    profiles: [local-storage]
+    networks: [storage]
+    environment:
+      - CLICKHOUSE_DB=${CLICKHOUSE_DB:-openload}
+      - CLICKHOUSE_USER=${CLICKHOUSE_USER:-openload}
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-openload}
+    cap_add:
+      - SYS_NICE
+      - IPC_LOCK
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - type: volume
+        source: clickhouse_data
+        target: /var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  postgres_data:
+  clickhouse_data:

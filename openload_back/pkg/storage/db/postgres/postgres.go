@@ -9,14 +9,29 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	maxAttempts = 10
+	retryDelay  = 3 * time.Second
+)
+
 func Open(dsn string) (*gorm.DB, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, fmt.Errorf("postgres dsn is empty")
 	}
 
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	var db *gorm.DB
+	var err error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{})
+		if err == nil {
+			break
+		}
+		if attempt < maxAttempts {
+			time.Sleep(retryDelay)
+		}
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("postgres: failed to connect after %d attempts: %w", maxAttempts, err)
 	}
 
 	sqlDB, err := db.DB()

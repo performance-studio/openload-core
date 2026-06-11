@@ -20,9 +20,15 @@ OpenLoad is a modern load-testing analytics tool designed to:
 
 ### Option 1: Docker Compose (Recommended)
 
+Works on Linux, macOS, and Windows. Requires only Docker Desktop — no language runtimes needed.
+
 ```bash
-cd deployment/
-docker compose up -d
+# 1. Copy the environment template (one-time)
+cp .env.example .env          # Linux / macOS
+copy .env.example .env        # Windows cmd / PowerShell
+
+# 2. Start the full stack (builds images on first run)
+docker compose up -d --build
 ```
 
 Services:
@@ -30,10 +36,10 @@ Services:
 - **Frontend**: [http://localhost:8180](http://localhost:8180) (Reflex UI)
 - **Backend API**: [http://localhost:8182](http://localhost:8182) (Fiber server)
 - **Backend Health Check**: [http://localhost:8182/health](http://localhost:8182/health)
-- **PostgreSQL**: localhost:5432
-- **ClickHouse**: localhost:9001
+- **PostgreSQL**: `localhost:5432` (dev only — not exposed in production)
+- **ClickHouse**: `localhost:9001` (dev only — not exposed in production)
 
-The frontend auto-migrates the database schema and loads sample data on first run.
+The backend auto-migrates the database schema on every start.
 
 **Stop services**:
 ```bash
@@ -42,20 +48,59 @@ docker compose down
 
 **Rebuild after code changes**:
 ```bash
-docker compose build
-docker compose up -d
+docker compose up -d --build
+```
+
+**Production deployment** (adds resource limits, log rotation, `restart: always`):
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --build
 ```
 
 ---
 
-### Option 2: Local Development
+### Option 2: External Databases
+
+To connect OpenLoad to your own Postgres and ClickHouse instances instead of the bundled ones, edit `.env`:
+
+```dotenv
+# Disable bundled containers
+COMPOSE_PROFILES=
+
+# Point to your instances
+DATABASE_URL=postgres://user:pass@your-host:5432/openload?sslmode=require
+CLICKHOUSE_URL=tcp://your-clickhouse:9000/openload?username=user&password=pass
+```
+
+Then start only the application tier:
+```bash
+docker compose up -d --build
+```
+
+---
+
+### Option 3: Docker Databases + Local Code
+
+```bash
+# Start only databases (exposes ports for local tooling)
+docker compose up -d postgres clickhouse
+
+# Backend — from openload_back/
+go run ./cmd/main
+
+# Frontend — from openload_front/
+pip install -r requirements.txt
+reflex run
+```
+
+---
+
+### Option 4: Fully Local Development
 
 #### Backend (Go) — from `openload_back/`
 ```bash
-make build       # Compile binary
-make run         # Run with live reloading
-make test        # Run all tests
-make clean       # Clean build artifacts
+go run ./cmd/main       # Run
+go test ./...           # Tests
+go build -o bin/openload-backend ./cmd/main   # Build binary
 ```
 
 The Fiber server listens on [http://localhost:8182](http://localhost:8182).
@@ -69,18 +114,6 @@ reflex run       # Start dev server (auto-compiles on change)
 ```
 
 The Reflex dev server listens on [http://localhost:8180](http://localhost:8180).
-
----
-
-### Option 3: Docker Databases + Local Code
-
-```bash
-# Start only databases
-cd deployment/
-docker compose up -d postgres clickhouse
-
-# Then run backend/frontend locally (Option 2)
-```
 
 ---
 
@@ -245,7 +278,11 @@ sequenceDiagram
 
 ```
 openload/
-├── deployment/                 # Docker Compose, Dockerfiles
+├── docker-compose.yaml         # Base Compose (all environments)
+├── docker-compose.override.yaml # Dev overrides (auto-loaded — exposes DB ports)
+├── docker-compose.prod.yaml    # Prod overrides (resource limits, log rotation)
+├── .env.example                # Environment template — copy to .env
+├── deployment/                 # Dockerfiles
 │
 ├── openload_back/              # Go backend (Fiber + Clean Architecture)
 │   ├── cmd/main/               # Entry point

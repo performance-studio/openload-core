@@ -1,0 +1,42 @@
+# Git
+.git/
+.github/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Compose files (not needed inside containers)
+docker-compose*.yaml
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# Reflex build artifacts (can be 500 MB+; rebuilt inside the image)
+openload_front/.web/
+openload_front/.states/
+
+# Go build artifacts
+openload_back/bin/
+*.test
+*.out
+
+# Node
+node_modules/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Claude / AI
+.claude/
+CLAUDE.md
+AGENTS.md
