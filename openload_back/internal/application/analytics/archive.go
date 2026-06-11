@@ -134,6 +134,28 @@ func (u *Usecase) RunRetentionArchival(cutoff time.Time) (archived, failed int, 
 	return archived, failed, nil
 }
 
+// PurgeArchivedRuns permanently deletes S3 objects and postgres records for
+// archived runs whose archived_at is before cutoff (the max-retention window).
+// Individual failures are counted but do not abort the batch.
+func (u *Usecase) PurgeArchivedRuns(cutoff time.Time) (purged, failed int, err error) {
+	runIDs, err := u.repo.ListRunIDsForPurge(cutoff)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list runs for purge: %w", err)
+	}
+	for _, id := range runIDs {
+		if delErr := u.archiver.Delete(context.Background(), id); delErr != nil {
+			failed++
+			continue
+		}
+		if delErr := u.repo.DeleteRun(id); delErr != nil {
+			failed++
+			continue
+		}
+		purged++
+	}
+	return purged, failed, nil
+}
+
 func isTerminal(status string) bool {
 	switch status {
 	case domanalytics.RunStatusCompleted,

@@ -349,6 +349,16 @@ func (r *AnalyticsRepository) ListRunIDsForRetention(cutoff time.Time) ([]string
 		Pluck("run_id", &runIDs).Error
 }
 
+// ListRunIDsForPurge returns run_ids of archived runs whose archived_at is
+// before cutoff — used by the max-retention purge pass.
+func (r *AnalyticsRepository) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
+	var runIDs []string
+	return runIDs, r.db.Model(&domanalytics.Run{}).
+		Where("archived_at IS NOT NULL").
+		Where("archived_at < ?", cutoff).
+		Pluck("run_id", &runIDs).Error
+}
+
 func (r *AnalyticsRepository) findRunID(runID string) (uint, error) {
 	var run domanalytics.Run
 	if err := r.db.Select("id").Where("run_id = ?", runID).First(&run).Error; err != nil {

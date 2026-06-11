@@ -142,6 +142,9 @@ func (s *analyticsRepoStub) ListRunIDsEligibleForArchival(projectIID, serviceIID
 func (s *analyticsRepoStub) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
 	return nil, nil
 }
+func (s *analyticsRepoStub) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
+	return nil, nil
+}
 
 type analyticsTSRepoStub struct{}
 

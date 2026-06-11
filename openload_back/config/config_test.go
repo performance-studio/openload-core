@@ -110,3 +110,30 @@ func TestRetentionEnabled_BothDisabled_ReturnsFalse(t *testing.T) {
 	t.Parallel()
 	assert.False(t, Config{}.RetentionEnabled())
 }
+
+// -- MaxRetentionEnabled ------------------------------------------------------
+
+func TestMaxRetentionEnabled_S3AndDaysSet_ReturnsTrue(t *testing.T) {
+	t.Parallel()
+	cfg := fullS3Config()
+	cfg.MaxRetentionDays = 90
+	assert.True(t, cfg.MaxRetentionEnabled())
+}
+
+func TestMaxRetentionEnabled_S3DisabledDaysSet_ReturnsFalse(t *testing.T) {
+	t.Parallel()
+	cfg := Config{MaxRetentionDays: 90} // no S3 fields
+	assert.False(t, cfg.MaxRetentionEnabled())
+}
+
+func TestMaxRetentionEnabled_S3EnabledDaysZero_ReturnsFalse(t *testing.T) {
+	t.Parallel()
+	cfg := fullS3Config()
+	cfg.MaxRetentionDays = 0
+	assert.False(t, cfg.MaxRetentionEnabled())
+}
+
+func TestMaxRetentionEnabled_BothDisabled_ReturnsFalse(t *testing.T) {
+	t.Parallel()
+	assert.False(t, Config{}.MaxRetentionEnabled())
+}

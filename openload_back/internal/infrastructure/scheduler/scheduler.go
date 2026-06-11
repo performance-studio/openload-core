@@ -17,7 +17,7 @@ import (
 const retentionInterval = 24 * time.Hour
 
 // Scheduler executes scheduled runs based on their cron expression and
-// optionally runs a daily retention pass to archive old run data to S3.
+// optionally runs daily retention and purge passes for S3 archival.
 type Scheduler struct {
 	scheduledRepo domscheduled.Repository
 	scheduledUC   *appscheduled.UseCase
@@ -30,14 +30,20 @@ type Scheduler struct {
 	retentionDays int
 	retentionMu   sync.Mutex
 	lastRetention time.Time
+
+	purgeMaxDays int
+	purgeMu      sync.Mutex
+	lastPurge    time.Time
 }
 
-// NewScheduler creates a new scheduler. retentionDays=0 disables auto-archival.
+// NewScheduler creates a new scheduler.
+// retentionDays=0 disables auto-archival; purgeMaxDays=0 disables S3 purge.
 func NewScheduler(
 	scheduledRepo domscheduled.Repository,
 	scheduledUC *appscheduled.UseCase,
 	analyticsUC *appanalytics.Usecase,
 	retentionDays int,
+	purgeMaxDays int,
 ) *Scheduler {
 	return &Scheduler{
 		scheduledRepo: scheduledRepo,
@@ -46,6 +52,7 @@ func NewScheduler(
 		done:          make(chan struct{}),
 		cronParser:    cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
 		retentionDays: retentionDays,
+		purgeMaxDays:  purgeMaxDays,
 	}
 }
 
@@ -102,9 +109,36 @@ func (s *Scheduler) maybeRunRetention(_ context.Context) {
 	}
 }
 
+// maybeRunPurge permanently deletes S3 objects and postgres records for archived
+// runs that exceed the max-retention window. Runs at most once per 24 h.
+func (s *Scheduler) maybeRunPurge(_ context.Context) {
+	if s.purgeMaxDays <= 0 {
+		return
+	}
+	s.purgeMu.Lock()
+	if time.Since(s.lastPurge) < retentionInterval {
+		s.purgeMu.Unlock()
+		return
+	}
+	s.lastPurge = time.Now()
+	s.purgeMu.Unlock()
+
+	cutoff := time.Now().AddDate(0, 0, -s.purgeMaxDays)
+	purged, failed, err := s.analyticsUC.PurgeArchivedRuns(cutoff)
+	if err != nil {
+		log.Errorw("purge archival error", "error", err)
+		return
+	}
+	if purged > 0 || failed > 0 {
+		log.Infow("purge archival completed",
+			"purged", purged, "failed", failed, "max_retention_days", s.purgeMaxDays)
+	}
+}
+
 // tick checks and executes scheduled runs whose cron expression matches current time.
 func (s *Scheduler) tick(ctx context.Context) {
 	s.maybeRunRetention(ctx)
+	s.maybeRunPurge(ctx)
 
 	// Fetch all active scheduled runs
 	runs, err := s.scheduledRepo.ListActive(ctx)

@@ -25,6 +25,11 @@ type Config struct {
 	// RetentionDays is the number of days after a run ends before it is
 	// automatically archived to S3. 0 means retention is disabled.
 	RetentionDays int
+
+	// MaxRetentionDays is the upper bound on how long archived data is kept in S3.
+	// Runs whose archived_at is older than this are permanently deleted (S3 + postgres).
+	// 0 means keep forever (disabled). Must be > RetentionDays when both are set.
+	MaxRetentionDays int
 }
 
 // S3Enabled reports whether all required S3 fields are present.
@@ -37,6 +42,12 @@ func (c Config) S3Enabled() bool {
 // Both S3 credentials and a positive RetentionDays are required.
 func (c Config) RetentionEnabled() bool {
 	return c.S3Enabled() && c.RetentionDays > 0
+}
+
+// MaxRetentionEnabled reports whether the S3 purge pass is active.
+// Requires S3 credentials and a positive MaxRetentionDays.
+func (c Config) MaxRetentionEnabled() bool {
+	return c.S3Enabled() && c.MaxRetentionDays > 0
 }
 
 func Load() Config {
@@ -52,6 +63,7 @@ func Load() Config {
 	)
 
 	retentionDays, _ := strconv.Atoi(getEnv("RETENTION_DAYS", "0"))
+	maxRetentionDays, _ := strconv.Atoi(getEnv("S3_MAX_RETENTION_DAYS", "0"))
 
 	return Config{
 		Host:          host,
@@ -66,7 +78,8 @@ func Load() Config {
 		S3AccessKey: getEnv("AWS_ACCESS_KEY_ID", ""),
 		S3SecretKey: getEnv("AWS_SECRET_ACCESS_KEY", ""),
 
-		RetentionDays: retentionDays,
+		RetentionDays:    retentionDays,
+		MaxRetentionDays: maxRetentionDays,
 	}
 }
 

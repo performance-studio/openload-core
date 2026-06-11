@@ -81,6 +81,11 @@ func (m *mockAnalyticsRepo) ListRunIDsForRetention(cutoff time.Time) ([]string, 
 	v, _ := args.Get(0).([]string)
 	return v, args.Error(1)
 }
+func (m *mockAnalyticsRepo) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
+	args := m.Called(cutoff)
+	v, _ := args.Get(0).([]string)
+	return v, args.Error(1)
+}
 
 // mockAnalyticsTSRepo implements domanalytics.TimeSeriesRepository using testify/mock.
 type mockAnalyticsTSRepo struct{ mock.Mock }

@@ -103,8 +103,14 @@ func main() {
 	retentionDays := 0
 	if cfg.RetentionEnabled() {
 		retentionDays = cfg.RetentionDays
+		log.Infow("retention archival enabled", "retention_days", retentionDays)
 	}
-	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase, retentionDays)
+	purgeMaxDays := 0
+	if cfg.MaxRetentionEnabled() {
+		purgeMaxDays = cfg.MaxRetentionDays
+		log.Infow("S3 purge enabled", "max_retention_days", purgeMaxDays)
+	}
+	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase, retentionDays, purgeMaxDays)
 	scheduler.Start()
 
 	go func() {

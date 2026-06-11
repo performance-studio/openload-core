@@ -124,6 +124,9 @@ func (m *mockAnalyticsRepoH) ListRunIDsEligibleForArchival(projectIID, serviceII
 func (m *mockAnalyticsRepoH) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
 	return nil, nil
 }
+func (m *mockAnalyticsRepoH) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
+	return nil, nil
+}
 
 // -- stub: domanalytics.TimeSeriesRepository (all-noop) ----------------------
 

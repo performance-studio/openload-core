@@ -47,6 +47,8 @@ func Migrate(db *gorm.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_datasets_project_id ON datasets(project_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_datasets_service_id ON datasets(service_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_datasets_status ON datasets(status)`,
+		// runs.archived_at — used by retention and archival eligibility queries
+		`CREATE INDEX IF NOT EXISTS idx_runs_archived_at ON runs(archived_at)`,
 	}
 	for _, ddl := range indexes {
 		if err := db.Exec(ddl).Error; err != nil {

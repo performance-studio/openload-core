@@ -25,6 +25,7 @@ type s3API interface {
 	PutObject(ctx context.Context, params *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error)
 	GetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 	HeadObject(ctx context.Context, params *s3.HeadObjectInput, optFns ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
+	DeleteObject(ctx context.Context, params *s3.DeleteObjectInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
 }
 
 // Archiver stores and retrieves per-run ClickHouse timeseries data in any
@@ -95,19 +96,38 @@ func (a *Archiver) Restore(ctx context.Context, runID string) ([]domanalytics.Hi
 	return history, events, nil
 }
 
-// Exists checks whether the history object for runID is present in S3.
+// Exists reports whether a complete archive for runID is present in S3.
+// Both objects (history and errors) must exist; a partial upload returns false.
 func (a *Archiver) Exists(ctx context.Context, runID string) (bool, error) {
-	_, err := a.client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(a.bucket),
-		Key:    aws.String(a.key(runID, "history.ndjson.gz")),
-	})
-	if err != nil {
-		if isNotFound(err) {
-			return false, nil
+	for _, file := range []string{"history.ndjson.gz", "errors.ndjson.gz"} {
+		_, err := a.client.HeadObject(ctx, &s3.HeadObjectInput{
+			Bucket: aws.String(a.bucket),
+			Key:    aws.String(a.key(runID, file)),
+		})
+		if err != nil {
+			if isNotFound(err) {
+				return false, nil
+			}
+			return false, err
 		}
-		return false, err
 	}
 	return true, nil
+}
+
+// Delete permanently removes both archived objects for runID from S3.
+// Idempotent: missing objects are not treated as errors (S3 DeleteObject is
+// always 204 whether or not the key existed).
+func (a *Archiver) Delete(ctx context.Context, runID string) error {
+	for _, file := range []string{"history.ndjson.gz", "errors.ndjson.gz"} {
+		_, err := a.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+			Bucket: aws.String(a.bucket),
+			Key:    aws.String(a.key(runID, file)),
+		})
+		if err != nil && !isNotFound(err) {
+			return fmt.Errorf("s3 delete %s for %s: %w", file, runID, err)
+		}
+	}
+	return nil
 }
 
 func (a *Archiver) key(runID, file string) string {

@@ -42,6 +42,7 @@ services:
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - RETENTION_DAYS=${RETENTION_DAYS:-0}
+      - S3_MAX_RETENTION_DAYS=${S3_MAX_RETENTION_DAYS:-0}
     depends_on:
       postgres:
         condition: service_healthy

@@ -45,6 +45,9 @@ type Repository interface {
 	// ListRunIDsForRetention returns run_ids of terminal, non-archived runs whose
 	// ended_at is before cutoff — used by the retention scheduler.
 	ListRunIDsForRetention(cutoff time.Time) ([]string, error)
+	// ListRunIDsForPurge returns run_ids of archived runs whose archived_at is
+	// before cutoff — used by the max-retention purge pass.
+	ListRunIDsForPurge(cutoff time.Time) ([]string, error)
 }
 
 type TimeSeriesRepository interface {

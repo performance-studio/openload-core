@@ -18,8 +18,11 @@ type RunArchiver interface {
 	// Restore retrieves previously archived data. The caller should check Exists
 	// first; behaviour on a missing archive is implementation-defined.
 	Restore(ctx context.Context, runID string) (history []HistoryData, events []ErrorEvent, err error)
-	// Exists reports whether an archive exists for runID.
+	// Exists reports whether a complete archive for runID is present in object storage.
 	Exists(ctx context.Context, runID string) (bool, error)
+	// Delete permanently removes archived objects for runID. Idempotent: missing
+	// objects are not treated as errors.
+	Delete(ctx context.Context, runID string) error
 }
 
 // NoopArchiver is used when S3 is not configured. All operations return
@@ -36,4 +39,8 @@ func (NoopArchiver) Restore(_ context.Context, _ string) ([]HistoryData, []Error
 
 func (NoopArchiver) Exists(_ context.Context, _ string) (bool, error) {
 	return false, ErrArchiverNotConfigured
+}
+
+func (NoopArchiver) Delete(_ context.Context, _ string) error {
+	return ErrArchiverNotConfigured
 }

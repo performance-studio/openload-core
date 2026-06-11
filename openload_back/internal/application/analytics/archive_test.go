@@ -603,3 +603,95 @@ func (m *mockRunArchiver) Exists(ctx context.Context, runID string) (bool, error
 	args := m.Called(ctx, runID)
 	return args.Bool(0), args.Error(1)
 }
+
+func (m *mockRunArchiver) Delete(ctx context.Context, runID string) error {
+	return m.Called(ctx, runID).Error(0)
+}
+
+// ---- PurgeArchivedRuns -------------------------------------------------------
+
+func TestPurgeArchivedRuns_ListError_ReturnsError(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	cutoff := time.Now().AddDate(0, 0, -90)
+	repo.On("ListRunIDsForPurge", cutoff).Return([]string(nil), errors.New("db error"))
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	_, _, err := uc.PurgeArchivedRuns(cutoff)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "list runs for purge")
+}
+
+func TestPurgeArchivedRuns_EmptyList_ReturnsZero(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	cutoff := time.Now().AddDate(0, 0, -90)
+	repo.On("ListRunIDsForPurge", cutoff).Return([]string{}, nil)
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	purged, failed, err := uc.PurgeArchivedRuns(cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, 0, purged)
+	assert.Equal(t, 0, failed)
+}
+
+func TestPurgeArchivedRuns_AllSucceed_CountsPurged(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	cutoff := time.Now().AddDate(0, 0, -90)
+	repo.On("ListRunIDsForPurge", cutoff).Return([]string{"r1", "r2"}, nil)
+	for _, id := range []string{"r1", "r2"} {
+		archiver.On("Delete", mock.Anything, id).Return(nil)
+		repo.On("DeleteRun", id).Return(nil)
+	}
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	purged, failed, err := uc.PurgeArchivedRuns(cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, 2, purged)
+	assert.Equal(t, 0, failed)
+}
+
+func TestPurgeArchivedRuns_S3DeleteFails_CountsFailed(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	cutoff := time.Now().AddDate(0, 0, -90)
+	repo.On("ListRunIDsForPurge", cutoff).Return([]string{"ok", "fail"}, nil)
+
+	archiver.On("Delete", mock.Anything, "ok").Return(nil)
+	repo.On("DeleteRun", "ok").Return(nil)
+	archiver.On("Delete", mock.Anything, "fail").Return(errors.New("s3 error"))
+
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	purged, failed, err := uc.PurgeArchivedRuns(cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, 1, purged)
+	assert.Equal(t, 1, failed)
+	repo.AssertNotCalled(t, "DeleteRun", "fail")
+}
+
+func TestPurgeArchivedRuns_DBDeleteFails_CountsFailed(t *testing.T) {
+	t.Parallel()
+	repo := &mockAnalyticsRepo{}
+	tsRepo := &mockAnalyticsTSRepo{}
+	archiver := &mockRunArchiver{}
+	cutoff := time.Now().AddDate(0, 0, -90)
+	repo.On("ListRunIDsForPurge", cutoff).Return([]string{"r1"}, nil)
+	archiver.On("Delete", mock.Anything, "r1").Return(nil)
+	repo.On("DeleteRun", "r1").Return(errors.New("pg error"))
+	uc := newArchiveUC(repo, tsRepo, archiver)
+
+	purged, failed, err := uc.PurgeArchivedRuns(cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, 0, purged)
+	assert.Equal(t, 1, failed)
+}

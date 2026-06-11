@@ -20,20 +20,23 @@ import (
 // Per-key error maps (putErrOnKey, getErrOnKey) let individual keys fail while
 // others succeed, enabling targeted second-call failure tests.
 type fakeS3 struct {
-	mu           sync.Mutex
-	objects      map[string][]byte
-	putErr       error
-	getErr       error
-	headErr      error
-	putErrOnKey  map[string]error
-	getErrOnKey  map[string]error
+	mu              sync.Mutex
+	objects         map[string][]byte
+	putErr          error
+	getErr          error
+	headErr         error
+	deleteErr       error
+	putErrOnKey     map[string]error
+	getErrOnKey     map[string]error
+	deleteErrOnKey  map[string]error
 }
 
 func newFakeS3() *fakeS3 {
 	return &fakeS3{
-		objects:     make(map[string][]byte),
-		putErrOnKey: make(map[string]error),
-		getErrOnKey: make(map[string]error),
+		objects:        make(map[string][]byte),
+		putErrOnKey:    make(map[string]error),
+		getErrOnKey:    make(map[string]error),
+		deleteErrOnKey: make(map[string]error),
 	}
 }
 
@@ -78,6 +81,19 @@ func (f *fakeS3) HeadObject(_ context.Context, p *awss3.HeadObjectInput, _ ...fu
 		return nil, &s3types.NotFound{}
 	}
 	return &awss3.HeadObjectOutput{}, nil
+}
+
+func (f *fakeS3) DeleteObject(_ context.Context, p *awss3.DeleteObjectInput, _ ...func(*awss3.Options)) (*awss3.DeleteObjectOutput, error) {
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
+	if err := f.deleteErrOnKey[*p.Key]; err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	delete(f.objects, *p.Key)
+	f.mu.Unlock()
+	return &awss3.DeleteObjectOutput{}, nil
 }
 
 func newTestArchiver(fake *fakeS3) *Archiver {
@@ -198,6 +214,21 @@ func TestArchiver_Exists_MissingObject_ReturnsFalse(t *testing.T) {
 	assert.False(t, exists)
 }
 
+func TestArchiver_Exists_PartialArchive_ReturnsFalse(t *testing.T) {
+	t.Parallel()
+	fake := newFakeS3()
+	a := newTestArchiver(fake)
+
+	// Manually store only the history object (simulates a failed second PutObject).
+	fake.mu.Lock()
+	fake.objects["runs/run_partial/history.ndjson.gz"] = []byte("data")
+	fake.mu.Unlock()
+
+	exists, err := a.Exists(context.Background(), "run_partial")
+	require.NoError(t, err)
+	assert.False(t, exists, "partial archive (history only) must not report as complete")
+}
+
 func TestArchiver_Exists_HeadObjectError_PropagatesError(t *testing.T) {
 	t.Parallel()
 	fake := newFakeS3()
@@ -207,6 +238,50 @@ func TestArchiver_Exists_HeadObjectError_PropagatesError(t *testing.T) {
 	_, err := a.Exists(context.Background(), "run_5")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "network error")
+}
+
+// ---- Delete ------------------------------------------------------------------
+
+func TestArchiver_Delete_RemovesBothObjects(t *testing.T) {
+	t.Parallel()
+	fake := newFakeS3()
+	a := newTestArchiver(fake)
+
+	require.NoError(t, a.Archive(context.Background(), "run_d1", nil, nil))
+
+	fake.mu.Lock()
+	_, beforeH := fake.objects["runs/run_d1/history.ndjson.gz"]
+	_, beforeE := fake.objects["runs/run_d1/errors.ndjson.gz"]
+	fake.mu.Unlock()
+	require.True(t, beforeH && beforeE, "precondition: both objects must exist after Archive")
+
+	require.NoError(t, a.Delete(context.Background(), "run_d1"))
+
+	fake.mu.Lock()
+	_, afterH := fake.objects["runs/run_d1/history.ndjson.gz"]
+	_, afterE := fake.objects["runs/run_d1/errors.ndjson.gz"]
+	fake.mu.Unlock()
+	assert.False(t, afterH, "history object must be deleted")
+	assert.False(t, afterE, "errors object must be deleted")
+}
+
+func TestArchiver_Delete_MissingObjects_IsIdempotent(t *testing.T) {
+	t.Parallel()
+	fake := newFakeS3()
+	a := newTestArchiver(fake)
+	// Nothing was ever archived — delete should succeed silently.
+	require.NoError(t, a.Delete(context.Background(), "run_never_archived"))
+}
+
+func TestArchiver_Delete_Error_PropagatesError(t *testing.T) {
+	t.Parallel()
+	fake := newFakeS3()
+	fake.deleteErr = errors.New("permission denied")
+	a := newTestArchiver(fake)
+
+	err := a.Delete(context.Background(), "run_d2")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "run_d2")
 }
 
 // ---- isNotFound --------------------------------------------------------------

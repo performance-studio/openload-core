@@ -79,6 +79,11 @@ AWS_SECRET_ACCESS_KEY=openload123
 RETENTION_DAYS=7   # 0 = disabled; 7–14 recommended
 ```
 
+> **After `docker compose down -v`** (volume deleted) the `minio-init` bucket-creation container does not re-run automatically. Re-create the bucket manually:
+> ```bash
+> docker compose --profile local-storage up minio-init
+> ```
+
 ---
 
 ### Option 2: External Databases

@@ -21,6 +21,10 @@ import (
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
 
+func setHasReport(run *domanalytics.Run, hasHistory bool) {
+	run.HasReport = hasHistory || run.ArchivedAt != nil
+}
+
 // errorPageCache is a TTL cache for paginated error-event query results.
 // Keyed by "runID:offset:limit"; entries expire after cacheTTL.
 // Expired entries are evicted lazily on the next access for the same key.
@@ -102,7 +106,7 @@ func (u *Usecase) ListRuns() ([]domanalytics.Run, error) {
 	}
 
 	for index := range runs {
-		runs[index].HasReport = hasHistoryMap[runs[index].RunID] || runs[index].ArchivedAt != nil
+		setHasReport(&runs[index], hasHistoryMap[runs[index].RunID])
 		normalizeRunStatus(&runs[index])
 		runs[index].RoundTimeValues()
 	}
@@ -120,7 +124,7 @@ func (u *Usecase) GetRun(runID string) (*domanalytics.Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	run.HasReport = hasHistory || run.ArchivedAt != nil
+	setHasReport(run, hasHistory)
 	normalizeRunStatus(run)
 	run.RoundTimeValues()
 	return run, nil
@@ -295,7 +299,7 @@ func (u *Usecase) ListRunsPaginated(filter domanalytics.RunFilter) (*domanalytic
 	}
 
 	for i := range result.Runs {
-		result.Runs[i].HasReport = hasHistoryMap[result.Runs[i].RunID] || result.Runs[i].ArchivedAt != nil
+		setHasReport(&result.Runs[i], hasHistoryMap[result.Runs[i].RunID])
 		normalizeRunStatus(&result.Runs[i])
 		result.Runs[i].RoundTimeValues()
 	}
@@ -350,7 +354,7 @@ func (u *Usecase) GetScheduledRunExecutions(scheduledRunID string, page, pageSiz
 		hasHistoryMap, err := u.tsRepo.HasHistoryBatch(runIDsForHistory)
 		if err == nil {
 			for i := range runs {
-				runs[i].HasReport = hasHistoryMap[runs[i].RunID] || runs[i].ArchivedAt != nil
+				setHasReport(&runs[i], hasHistoryMap[runs[i].RunID])
 			}
 		}
 	}
@@ -444,7 +448,7 @@ func (u *Usecase) GetRunsBatch(runIDs []string) map[string]*RunWithStats {
 	hasHistoryMap, _ := u.tsRepo.HasHistoryBatch(runIDList)
 
 	for i := range runs {
-		runs[i].HasReport = hasHistoryMap[runs[i].RunID] || runs[i].ArchivedAt != nil
+		setHasReport(&runs[i], hasHistoryMap[runs[i].RunID])
 		normalizeRunStatus(&runs[i])
 		runs[i].RoundTimeValues()
 	}

@@ -88,6 +88,9 @@ func (s *analyticsRepoStub) ListRunIDsEligibleForArchival(projectIID, serviceIID
 func (s *analyticsRepoStub) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
 	return nil, nil
 }
+func (s *analyticsRepoStub) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
+	return nil, nil
+}
 
 type analyticsTSRepoStub struct{}
 
@@ -145,20 +148,20 @@ func newTestScheduler(schedRepo domscheduled.Repository) *Scheduler {
 	pr := infraexec.NewProgressRegistry()
 	analyticsUC := appanalytics.New(&analyticsRepoStub{}, &analyticsTSRepoStub{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
 	scheduledUC := appscheduled.NewUseCase(schedRepo, &projRepoStub{}, analyticsUC)
-	return NewScheduler(schedRepo, scheduledUC, analyticsUC, 0)
+	return NewScheduler(schedRepo, scheduledUC, analyticsUC, 0, 0)
 }
 
 // -- Tests -------------------------------------------------------------------
 
 func TestNewScheduler_NotNil(t *testing.T) {
 	repo := &mockScheduledRepo{}
-	s := NewScheduler(repo, nil, nil, 0)
+	s := NewScheduler(repo, nil, nil, 0, 0)
 	assert.NotNil(t, s)
 }
 
 func TestNewScheduler_DoneChannelInitialized(t *testing.T) {
 	repo := &mockScheduledRepo{}
-	s := NewScheduler(repo, nil, nil, 0)
+	s := NewScheduler(repo, nil, nil, 0, 0)
 	assert.NotNil(t, s.done)
 }
 
@@ -198,13 +201,13 @@ func TestScheduler_StartStop_NoDeadlock(t *testing.T) {
 
 func TestScheduler_Stop_BeforeStart_DoesNotPanic(t *testing.T) {
 	// Stop before Start: close(done) via sync.Once — must not block or panic.
-	s := NewScheduler(&mockScheduledRepo{}, nil, nil, 0)
+	s := NewScheduler(&mockScheduledRepo{}, nil, nil, 0, 0)
 	assert.NotPanics(t, func() { s.Stop() })
 }
 
 func TestScheduler_Stop_Idempotent(t *testing.T) {
 	// Calling Stop twice must not panic (sync.Once guards the close).
-	s := NewScheduler(&mockScheduledRepo{}, nil, nil, 0)
+	s := NewScheduler(&mockScheduledRepo{}, nil, nil, 0, 0)
 	assert.NotPanics(t, func() {
 		s.Stop()
 		s.Stop()
@@ -275,7 +278,7 @@ func TestScheduler_Tick_NeverRunBefore_ExecutesIfTimeHasPassed(t *testing.T) {
 
 func TestScheduler_CronParser_InitializedWithCorrectFields(t *testing.T) {
 	repo := &mockScheduledRepo{}
-	s := NewScheduler(repo, nil, nil, 0)
+	s := NewScheduler(repo, nil, nil, 0, 0)
 
 	// The cron parser should be initialized
 	assert.NotNil(t, s.cronParser)
@@ -312,7 +315,7 @@ func TestMaybeRunRetention_StaleLastRun_ExecutesAndUpdatesTimestamp(t *testing.T
 	pr := infraexec.NewProgressRegistry()
 	analyticsUC := appanalytics.New(&analyticsRepoStub{}, &analyticsTSRepoStub{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
 	scheduledUC := appscheduled.NewUseCase(repo, &projRepoStub{}, analyticsUC)
-	s := NewScheduler(repo, scheduledUC, analyticsUC, 7)
+	s := NewScheduler(repo, scheduledUC, analyticsUC, 7, 0)
 
 	// Force lastRetention stale — well outside the 24 h window.
 	staleMark := time.Now().Add(-25 * time.Hour)
@@ -334,11 +337,63 @@ func TestMaybeRunRetention_ZeroValue_LastRetention_ExecutesOnFirstCall(t *testin
 	pr := infraexec.NewProgressRegistry()
 	analyticsUC := appanalytics.New(&analyticsRepoStub{}, &analyticsTSRepoStub{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
 	scheduledUC := appscheduled.NewUseCase(repo, &projRepoStub{}, analyticsUC)
-	s := NewScheduler(repo, scheduledUC, analyticsUC, 14)
+	s := NewScheduler(repo, scheduledUC, analyticsUC, 14, 0)
 	// lastRetention is zero value — must be treated as stale.
 	assert.True(t, s.lastRetention.IsZero(), "precondition: lastRetention starts at zero")
 	assert.NotPanics(t, func() { s.maybeRunRetention(context.Background()) })
 	// After firing, the throttle must block immediate re-entry.
 	assert.False(t, s.lastRetention.IsZero(), "lastRetention must be set after first run")
 	assert.True(t, time.Since(s.lastRetention) < retentionInterval)
+}
+
+// -- maybeRunPurge ------------------------------------------------------------
+
+func TestMaybeRunPurge_ZeroDays_IsNoop(t *testing.T) {
+	t.Parallel()
+	s := newTestScheduler(&mockScheduledRepo{})
+	s.purgeMaxDays = 0
+	assert.NotPanics(t, func() { s.maybeRunPurge(context.Background()) })
+}
+
+func TestMaybeRunPurge_RecentRun_Skips(t *testing.T) {
+	t.Parallel()
+	s := newTestScheduler(&mockScheduledRepo{})
+	s.purgeMaxDays = 90
+	s.lastPurge = time.Now()
+	assert.NotPanics(t, func() { s.maybeRunPurge(context.Background()) })
+	assert.WithinDuration(t, time.Now(), s.lastPurge, 2*time.Second)
+}
+
+func TestMaybeRunPurge_StaleLastPurge_ExecutesAndUpdatesTimestamp(t *testing.T) {
+	t.Parallel()
+	repo := &mockScheduledRepo{}
+	runners := infraexec.NewRegistry()
+	cm := infraexec.NewRunContextManager()
+	pr := infraexec.NewProgressRegistry()
+	analyticsUC := appanalytics.New(&analyticsRepoStub{}, &analyticsTSRepoStub{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
+	scheduledUC := appscheduled.NewUseCase(repo, &projRepoStub{}, analyticsUC)
+	s := NewScheduler(repo, scheduledUC, analyticsUC, 0, 90)
+
+	staleMark := time.Now().Add(-25 * time.Hour)
+	s.lastPurge = staleMark
+
+	assert.NotPanics(t, func() { s.maybeRunPurge(context.Background()) })
+	assert.True(t, s.lastPurge.After(staleMark), "lastPurge must advance after a successful run")
+	assert.True(t, time.Since(s.lastPurge) < retentionInterval)
+}
+
+func TestMaybeRunPurge_ZeroValue_ExecutesOnFirstCall(t *testing.T) {
+	t.Parallel()
+	repo := &mockScheduledRepo{}
+	runners := infraexec.NewRegistry()
+	cm := infraexec.NewRunContextManager()
+	pr := infraexec.NewProgressRegistry()
+	analyticsUC := appanalytics.New(&analyticsRepoStub{}, &analyticsTSRepoStub{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
+	scheduledUC := appscheduled.NewUseCase(repo, &projRepoStub{}, analyticsUC)
+	s := NewScheduler(repo, scheduledUC, analyticsUC, 0, 90)
+
+	assert.True(t, s.lastPurge.IsZero(), "precondition: lastPurge starts at zero")
+	assert.NotPanics(t, func() { s.maybeRunPurge(context.Background()) })
+	assert.False(t, s.lastPurge.IsZero(), "lastPurge must be set after first run")
+	assert.True(t, time.Since(s.lastPurge) < retentionInterval)
 }
