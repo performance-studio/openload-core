@@ -119,6 +119,7 @@ def service_run_history_section() -> rx.Component:
                             lambda run: run_card(
                                 run=run,
                                 back_url=ProjectState.service_detail_url_encoded,
+                                show_checkbox=False,
                             ),
                         ),
                         spacing="4",

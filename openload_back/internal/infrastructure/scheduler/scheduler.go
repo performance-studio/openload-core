@@ -179,6 +179,46 @@ func (s *Scheduler) tick(ctx context.Context) {
 	}
 }
 
+// SchedulerStats is a snapshot of the scheduler's retention and purge state.
+type SchedulerStats struct {
+	RetentionEnabled    bool       `json:"retention_enabled"`
+	RetentionDays       int        `json:"retention_days"`
+	LastRetention       *time.Time `json:"last_retention,omitempty"`
+	MaxRetentionEnabled bool       `json:"max_retention_enabled"`
+	MaxRetentionDays    int        `json:"max_retention_days"`
+	LastPurge           *time.Time `json:"last_purge,omitempty"`
+}
+
+// Stats returns a point-in-time snapshot of the scheduler's retention/purge state.
+func (s *Scheduler) Stats() SchedulerStats {
+	s.retentionMu.Lock()
+	lastRet := s.lastRetention
+	s.retentionMu.Unlock()
+
+	s.purgeMu.Lock()
+	lastPurge := s.lastPurge
+	s.purgeMu.Unlock()
+
+	var lastRetPtr, lastPurgePtr *time.Time
+	if !lastRet.IsZero() {
+		t := lastRet
+		lastRetPtr = &t
+	}
+	if !lastPurge.IsZero() {
+		t := lastPurge
+		lastPurgePtr = &t
+	}
+
+	return SchedulerStats{
+		RetentionEnabled:    s.retentionDays > 0,
+		RetentionDays:       s.retentionDays,
+		LastRetention:       lastRetPtr,
+		MaxRetentionEnabled: s.purgeMaxDays > 0,
+		MaxRetentionDays:    s.purgeMaxDays,
+		LastPurge:           lastPurgePtr,
+	}
+}
+
 // executeRun executes a scheduled run and updates timestamps.
 func (s *Scheduler) executeRun(ctx context.Context, sr *domscheduled.ScheduledRun, schedule cron.Schedule, now time.Time) {
 	// Build analytics run request from scheduled run config

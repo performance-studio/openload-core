@@ -20,13 +20,13 @@ func TestRegister_DoesNotPanic(t *testing.T) {
 	var dataset *handlers.DatasetHandler
 
 	assert.NotPanics(t, func() {
-		Register(app, analytics, project, scheduled, sequence, dataset)
+		Register(app, analytics, project, scheduled, sequence, dataset, nil)
 	})
 }
 
 func TestRegister_HealthRoute_IsRegistered(t *testing.T) {
 	app := fiber.New()
-	Register(app, nil, nil, nil, nil, nil)
+	Register(app, nil, nil, nil, nil, nil, nil)
 
 	routes := app.GetRoutes(true)
 	var found bool
@@ -42,7 +42,7 @@ func TestRegister_HealthRoute_IsRegistered(t *testing.T) {
 func TestRegister_UnknownRoute_Returns404(t *testing.T) {
 	app := fiber.New()
 	var analytics *handlers.AnalyticsHandler
-	Register(app, analytics, nil, nil, nil, nil)
+	Register(app, analytics, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest("GET", "/unknown-path-xyz", nil)
 	resp, err := app.Test(req)
@@ -52,7 +52,7 @@ func TestRegister_UnknownRoute_Returns404(t *testing.T) {
 
 func TestRegister_V1PrefixRoutes_Registered(t *testing.T) {
 	app := fiber.New()
-	Register(app, nil, nil, nil, nil, nil)
+	Register(app, nil, nil, nil, nil, nil, nil)
 
 	// Verify routes are registered by checking the route list.
 	routes := app.GetRoutes(true)

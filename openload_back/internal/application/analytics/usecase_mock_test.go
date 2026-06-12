@@ -59,6 +59,10 @@ func (m *mockAnalyticsRepo) CountRuns() (int64, error) {
 	args := m.Called()
 	return args.Get(0).(int64), args.Error(1)
 }
+func (m *mockAnalyticsRepo) CountRunsByStatus(status string) (int64, error) {
+	args := m.Called(status)
+	return args.Get(0).(int64), args.Error(1)
+}
 func (m *mockAnalyticsRepo) DeleteRun(runID string) error {
 	return m.Called(runID).Error(0)
 }

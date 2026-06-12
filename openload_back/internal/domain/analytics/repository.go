@@ -36,6 +36,7 @@ type Repository interface {
 	UpdateRun(run *Run) error
 	CreateRequestStats(stats []RequestStat) error
 	CountRuns() (int64, error)
+	CountRunsByStatus(status string) (int64, error)
 	DeleteRun(runID string) error
 	DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error)
 	GetRunsByScheduledRunIDPaginated(scheduledRunID string, page, pageSize int) (runIDs []string, total int, err error)

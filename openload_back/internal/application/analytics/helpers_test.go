@@ -413,8 +413,9 @@ func (s *analyticsRepoStub) UpdateRun(run *domanalytics.Run) error {
 func (s *analyticsRepoStub) CreateRequestStats(stats []domanalytics.RequestStat) error {
 	return nil
 }
-func (s *analyticsRepoStub) CountRuns() (int64, error) { return 0, nil }
-func (s *analyticsRepoStub) DeleteRun(runID string) error { return nil }
+func (s *analyticsRepoStub) CountRuns() (int64, error)                      { return 0, nil }
+func (s *analyticsRepoStub) CountRunsByStatus(string) (int64, error)        { return 0, nil }
+func (s *analyticsRepoStub) DeleteRun(runID string) error                   { return nil }
 func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error) {
 	return nil, nil
 }

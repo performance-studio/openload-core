@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	domanalytics "openload-backend/internal/domain/analytics"
@@ -247,7 +248,7 @@ func (r *AnalyticsRepository) ListRunsPaginated(filter domanalytics.RunFilter) (
 		q = q.Where("LOWER(name) LIKE LOWER(?)", "%"+filter.Search+"%")
 	}
 	if filter.Status != "" {
-		q = q.Where("status = ?", filter.Status)
+		q = q.Where("status = ?", strings.ToUpper(filter.Status))
 	}
 	if filter.ProjectIID != "" {
 		q = q.Where("project_id IN (SELECT id FROM projects WHERE iid = ?)", filter.ProjectIID)
@@ -309,6 +310,14 @@ func (r *AnalyticsRepository) ListRunsPaginated(filter domanalytics.RunFilter) (
 func (r *AnalyticsRepository) CountRuns() (int64, error) {
 	var count int64
 	if err := r.db.Model(&domanalytics.Run{}).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (r *AnalyticsRepository) CountRunsByStatus(status string) (int64, error) {
+	var count int64
+	if err := r.db.Model(&domanalytics.Run{}).Where("status = ?", status).Count(&count).Error; err != nil {
 		return 0, err
 	}
 	return count, nil

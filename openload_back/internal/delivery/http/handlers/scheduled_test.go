@@ -59,6 +59,7 @@ func (m *mockSchedRepoH) Toggle(ctx context.Context, id uint, active bool, nextR
 func (m *mockSchedRepoH) UpdateTimestamps(ctx context.Context, id uint, lastRunAt, nextRunAt time.Time) error {
 	return m.Called(ctx, id, lastRunAt, nextRunAt).Error(0)
 }
+func (m *mockSchedRepoH) CountScheduledRuns(onlyActive bool) (int64, error) { return 0, nil }
 
 // -- stub: domproject.Repository (all-noop) -----------------------------------
 
@@ -127,6 +128,7 @@ func (m *mockAnalyticsRepoH) ListRunIDsForRetention(cutoff time.Time) ([]string,
 func (m *mockAnalyticsRepoH) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
 	return nil, nil
 }
+func (m *mockAnalyticsRepoH) CountRunsByStatus(status string) (int64, error) { return 0, nil }
 
 // -- stub: domanalytics.TimeSeriesRepository (all-noop) ----------------------
 

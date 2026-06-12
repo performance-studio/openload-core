@@ -23,6 +23,7 @@ import (
 	grpcrunner "openload-backend/internal/infrastructure/execution/grpc"
 	websocketrunner "openload-backend/internal/infrastructure/execution/websocket"
 	seqrunner "openload-backend/internal/infrastructure/execution/sequence"
+	infraapimetrics "openload-backend/internal/infrastructure/apimetrics"
 	infrascheduler "openload-backend/internal/infrastructure/scheduler"
 	infrapgres "openload-backend/internal/infrastructure/persistence/postgres"
 	infraclickhouse "openload-backend/internal/infrastructure/persistence/clickhouse"
@@ -96,10 +97,7 @@ func main() {
 	sequenceHandler := handlers.NewSequenceHandler(sequenceUsecase)
 	datasetHandler := handlers.NewDatasetHandler(datasetUsecase)
 
-	// HTTP server
-	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler)
-
-	// Scheduler for executing scheduled runs
+	// Scheduler for executing scheduled runs (created before appInfoHandler so it can be passed in)
 	retentionDays := 0
 	if cfg.RetentionEnabled() {
 		retentionDays = cfg.RetentionDays
@@ -111,6 +109,16 @@ func main() {
 		log.Infow("S3 purge enabled", "max_retention_days", purgeMaxDays)
 	}
 	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase, retentionDays, purgeMaxDays)
+
+	// API metrics collector — batches request telemetry to PostgreSQL and runs
+	// a daily cleanup keeping only the last 7 days of data.
+	metricsCollector := infraapimetrics.NewCollector(db)
+
+	appInfoHandler := handlers.NewAppInfoHandler(db, chDB, analyticsRepo, scheduledRepo, archiver, scheduler, cfg, metricsCollector)
+
+	// HTTP server — metrics middleware inserted after built-ins, before routes
+	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler, appInfoHandler, metricsCollector.Middleware())
+
 	scheduler.Start()
 
 	go func() {
@@ -125,6 +133,7 @@ func main() {
 	signal.Notify(interrupt, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 	<-interrupt
 
+	metricsCollector.Stop()
 	scheduler.Stop()
 	if err := server.ShutdownWithTimeout(5 * time.Second); err != nil {
 		log.Errorw("shutdown error", "error", err)

@@ -198,6 +198,7 @@ graph TB
 - **Architecture**: 4-layer clean architecture (domain → application → infrastructure → delivery)
 - **Protocols**: HTTP, WebSocket, and gRPC fully implemented; GraphQL/SOAP stubs registered
 - **Scheduling**: Background cron scheduler (`infrastructure/scheduler/`) for automated test execution and daily retention archival
+- **API telemetry**: `infrastructure/apimetrics/` — buffered collector logs every non-diagnostic request asynchronously; batched inserts (200 entries / 5 s), daily 7-day retention cleanup
 - **Location**: `openload_back/`
 
 ### Frontend (Python/Reflex) — Layered Modular Architecture
@@ -209,8 +210,9 @@ graph TB
   - `core/protocols/` — load-test protocol plugin system (HTTP, WebSocket, gRPC)
   - `shared/models/` — Pydantic models for all API types (entities, responses)
   - `shared/components/` — common UI (sidebar, charts, cards, badges)
-  - `states/` — one state class per feature
-  - `pages/` — thin routing layer, one subdirectory per route group
+  - `core/api/app_info_client.py` — typed client for the `/api/v1/app-info` endpoint
+  - `states/` — one state class per feature (includes `app_info_state.py`)
+  - `pages/` — thin routing layer, one subdirectory per route group (includes `app_info/`)
 
 ### Data Flow
 ```mermaid
@@ -326,6 +328,31 @@ Terminal runs (completed, failed, stopped) can be moved out of ClickHouse into S
 
 **Local development**: use the `local-storage` Docker Compose profile to spin up a bundled MinIO instance as a drop-in S3 replacement — no AWS account needed.
 
+### 🖥️ App Info Dashboard (`/app-info`)
+
+A live admin dashboard that gives a real-time snapshot of the running deployment — refreshes every second automatically.
+
+**System Health** — status strip for each backing service:
+- **PostgreSQL** — live `SELECT 1` probe with round-trip latency
+- **ClickHouse** — live `SELECT 1` probe with round-trip latency
+- **S3 Storage** — `HeadObject` probe via the archiver (`disabled` when S3 is not configured)
+
+**Live Load** — seven real-time metric tiles:
+- Total / Running / Queued runs, Active Scheduled, Total Scheduled, Projects, Services
+
+**Resource Usage** — process and connection-pool metrics without external dependencies:
+- Heap alloc, heap in-use, sys memory, heap %, GC cycles, goroutine count, uptime
+- PostgreSQL and ClickHouse connection-pool stats (open, in-use, idle, max-open)
+- S3 active flag and last health-check latency
+
+**System Activity (Last 7 Days)** — area chart of API request telemetry captured by the built-in collector:
+- Daily counts: Successes (1xx–3xx), 4xx Errors, 5xx Errors
+- Top HTTP error code breakdown rendered as colour-coded badge chips below the chart
+
+**Scheduler & Retention** — last retention run timestamp, last S3 purge timestamp, enabled/disabled indicators
+
+**Auto-refresh** — 1-second background loop using `asyncio.to_thread` (non-blocking); play/pause toggle persists through navigation; always on at first visit.
+
 ### 📄 Pagination & Filtering
 - Server-side pagination with dynamic filtering (search, status, project, service)
 - Smart sorting by date, name, or status
@@ -365,6 +392,7 @@ openload/
 │   │   │   └── scheduled/      # Scheduled run use cases
 │   │   ├── infrastructure/
 │   │   │   ├── execution/      # Protocol runners (HTTP ✅, WebSocket ✅, gRPC ✅, GraphQL/SOAP stubs)
+│   │   │   ├── apimetrics/     # Buffered API telemetry collector (batched inserts, 7-day cleanup)
 │   │   │   ├── persistence/    # PostgreSQL + ClickHouse repositories
 │   │   │   ├── scheduler/      # Cron-based background scheduler + daily retention tick
 │   │   │   └── storage/s3/     # S3 archiver (gzip NDJSON, fakeS3 for tests, s3API interface)
@@ -384,6 +412,7 @@ openload/
 │   │   │   └── constants/      # Routes, filter values, run statuses
 │   │   ├── states/             # One state class per feature
 │   │   │   ├── analytics_state.py
+│   │   │   ├── app_info_state.py   # 1-second auto-refresh loop; process + API telemetry vars
 │   │   │   ├── compare_state.py / compare_selection_state.py
 │   │   │   ├── dataset_state.py
 │   │   │   ├── load_test_state.py
@@ -395,6 +424,7 @@ openload/
 │   │   └── pages/              # Thin routing layer
 │   │       ├── analytics/      # Run list
 │   │       ├── analytics_run/  # Single run detail + live polling
+│   │       ├── app_info/       # Admin dashboard (health, live load, resources, 7-day telemetry)
 │   │       ├── compare/        # Side-by-side comparison
 │   │       ├── create_test/    # Load-test wizard (HTTP, WebSocket, gRPC tabs)
 │   │       ├── prepare_data/   # Dataset list, detail, create wizard, route editor
@@ -420,6 +450,7 @@ openload/
 | **Cold storage** | S3 / MinIO — compressed archives for runs past the retention window; restored on demand |
 | **Archive** | A run whose ClickHouse data has been moved to S3; still queryable after restore |
 | **Retention** | Automatic daily archival of terminal runs older than `RETENTION_DAYS` |
+| **API telemetry** | Per-request log table (`api_request_logs`) capturing method, route, status code, and latency for every non-diagnostic call; 7-day rolling window |
 
 ---
 
@@ -457,6 +488,8 @@ openload/
 - ✅ **Batch Service Archival**: `POST /projects/:iid/services/:iid/runs/archive` bulk-archives all eligible runs for a service
 - ✅ **Retention Policy**: `RETENTION_DAYS` config drives a daily scheduler pass; partial failures never abort the batch
 - ✅ **MinIO dev integration**: `local-storage` Docker Compose profile spins up MinIO + auto-creates the bucket
+- ✅ **App Info Dashboard** (`/app-info`): live admin panel — service health probes, live load tiles (projects, services, runs), resource usage (memory, goroutines, connection pools), 7-day API activity chart, scheduler/retention status; 1-second auto-refresh with play/pause toggle
+- ✅ **API telemetry collector**: buffered async request logger — batched inserts, non-blocking channel drop on full, select/default drain on shutdown, daily 7-day cleanup; `errors4xx`/`errors5xx` GORM column-tag fix (fields were always 0 before)
 
 ### 2026 Roadmap
 

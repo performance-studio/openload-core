@@ -9,11 +9,12 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler) {
+func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler, appInfo *handlers.AppInfoHandler) {
 	if os.Getenv("ENABLE_SWAGGER") == "true" {
 		openapi.Register(app)
 	}
 	app.Get("/health", analytics.Health)
+	app.Get("/api/v1/app-info", appInfo.GetAppInfo)
 
 	v1 := app.Group("/api/v1")
 	v1.Get("/analytics", analytics.Analytics)

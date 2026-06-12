@@ -1,5 +1,6 @@
 from .analytics import analytics
 from .analytics_run import run_analytics
+from .app_info import app_info
 from .compare import compare
 from .create_project import create_project
 from .create_service import create_service
@@ -14,6 +15,7 @@ from .service_detail import service_detail
 
 __all__ = [
     "analytics",
+    "app_info",
     "compare",
     "create_dataset_page",
     "create_project",
