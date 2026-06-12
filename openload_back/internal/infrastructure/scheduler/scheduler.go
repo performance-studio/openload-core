@@ -85,7 +85,7 @@ func (s *Scheduler) Stop() {
 
 // maybeRunRetention runs the retention archival pass at most once per 24 h.
 // It is a no-op when retentionDays == 0.
-func (s *Scheduler) maybeRunRetention(_ context.Context) {
+func (s *Scheduler) maybeRunRetention(ctx context.Context) {
 	if s.retentionDays <= 0 {
 		return
 	}
@@ -98,7 +98,7 @@ func (s *Scheduler) maybeRunRetention(_ context.Context) {
 	s.retentionMu.Unlock()
 
 	cutoff := time.Now().AddDate(0, 0, -s.retentionDays)
-	archived, failed, err := s.analyticsUC.RunRetentionArchival(cutoff)
+	archived, failed, err := s.analyticsUC.RunRetentionArchival(ctx, cutoff)
 	if err != nil {
 		log.Errorw("retention archival error", "error", err)
 		return
@@ -111,7 +111,7 @@ func (s *Scheduler) maybeRunRetention(_ context.Context) {
 
 // maybeRunPurge permanently deletes S3 objects and postgres records for archived
 // runs that exceed the max-retention window. Runs at most once per 24 h.
-func (s *Scheduler) maybeRunPurge(_ context.Context) {
+func (s *Scheduler) maybeRunPurge(ctx context.Context) {
 	if s.purgeMaxDays <= 0 {
 		return
 	}
@@ -124,7 +124,7 @@ func (s *Scheduler) maybeRunPurge(_ context.Context) {
 	s.purgeMu.Unlock()
 
 	cutoff := time.Now().AddDate(0, 0, -s.purgeMaxDays)
-	purged, failed, err := s.analyticsUC.PurgeArchivedRuns(cutoff)
+	purged, failed, err := s.analyticsUC.PurgeArchivedRuns(ctx, cutoff)
 	if err != nil {
 		log.Errorw("purge archival error", "error", err)
 		return

@@ -73,6 +73,12 @@ func New(cfg appcfg.Config) (*Archiver, error) {
 // Archive serialises history rows and error events to S3.
 // If either upload fails the object store may be partially written; the caller
 // must not delete the ClickHouse source data until this returns nil.
+//
+// Partial-upload invariant: if history.ndjson.gz succeeds but errors.ndjson.gz
+// fails, the history object becomes an orphan. Exists() returns false (requires
+// both files), so a subsequent RestoreRun reports "not found". The orphan is not
+// automatically cleaned up; re-running Archive after resolving the underlying
+// error overwrites it safely.
 func (a *Archiver) Archive(ctx context.Context, runID string, history []domanalytics.HistoryData, events []domanalytics.ErrorEvent) error {
 	if err := putGzNDJSON(ctx, a.client, a.bucket, a.key(runID, "history.ndjson.gz"), history); err != nil {
 		return fmt.Errorf("s3 archive history for %s: %w", runID, err)

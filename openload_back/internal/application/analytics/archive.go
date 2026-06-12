@@ -17,7 +17,7 @@ import (
 //  3. Upload to S3 via the configured RunArchiver.
 //  4. Delete from ClickHouse.
 //  5. Stamp run.ArchivedAt in Postgres.
-func (u *Usecase) ArchiveRun(runID string) error {
+func (u *Usecase) ArchiveRun(ctx context.Context, runID string) error {
 	run, err := u.repo.GetRun(runID)
 	if err != nil {
 		return fmt.Errorf("get run: %w", err)
@@ -38,7 +38,7 @@ func (u *Usecase) ArchiveRun(runID string) error {
 		return fmt.Errorf("fetch error events: %w", err)
 	}
 
-	if err := u.archiver.Archive(context.Background(), runID, history, events); err != nil {
+	if err := u.archiver.Archive(ctx, runID, history, events); err != nil {
 		return fmt.Errorf("upload to S3: %w", err)
 	}
 
@@ -59,7 +59,7 @@ func (u *Usecase) ArchiveRun(runID string) error {
 //  2. Check that the archive still exists in S3.
 //  3. Download and re-insert into ClickHouse.
 //  4. Clear run.ArchivedAt in Postgres.
-func (u *Usecase) RestoreRun(runID string) error {
+func (u *Usecase) RestoreRun(ctx context.Context, runID string) error {
 	run, err := u.repo.GetRun(runID)
 	if err != nil {
 		return fmt.Errorf("get run: %w", err)
@@ -68,7 +68,7 @@ func (u *Usecase) RestoreRun(runID string) error {
 		return fmt.Errorf("run %s is not archived: %w", runID, domanalytics.ErrRunNotArchived)
 	}
 
-	exists, err := u.archiver.Exists(context.Background(), runID)
+	exists, err := u.archiver.Exists(ctx, runID)
 	if err != nil {
 		return fmt.Errorf("check S3: %w", err)
 	}
@@ -76,7 +76,7 @@ func (u *Usecase) RestoreRun(runID string) error {
 		return fmt.Errorf("archive for run %s not found in S3", runID)
 	}
 
-	history, events, err := u.archiver.Restore(context.Background(), runID)
+	history, events, err := u.archiver.Restore(ctx, runID)
 	if err != nil {
 		return fmt.Errorf("download from S3: %w", err)
 	}
@@ -104,13 +104,13 @@ func (u *Usecase) RestoreRun(runID string) error {
 // ArchiveServiceRuns archives every eligible (terminal, not yet archived) run
 // for the given project/service pair. Both IIDs may be empty to target all runs.
 // Individual failures are counted but do not abort the batch.
-func (u *Usecase) ArchiveServiceRuns(projectIID, serviceIID string) (archived, failed int, err error) {
+func (u *Usecase) ArchiveServiceRuns(ctx context.Context, projectIID, serviceIID string) (archived, failed int, err error) {
 	runIDs, err := u.repo.ListRunIDsEligibleForArchival(projectIID, serviceIID)
 	if err != nil {
 		return 0, 0, fmt.Errorf("list runs for archival: %w", err)
 	}
 	for _, id := range runIDs {
-		if archErr := u.ArchiveRun(id); archErr != nil {
+		if archErr := u.ArchiveRun(ctx, id); archErr != nil {
 			failed++
 			continue
 		}
@@ -122,13 +122,13 @@ func (u *Usecase) ArchiveServiceRuns(projectIID, serviceIID string) (archived, f
 // RunRetentionArchival archives all terminal runs whose ended_at is before
 // cutoff. Used by the retention scheduler. Individual failures are counted but
 // do not abort the batch.
-func (u *Usecase) RunRetentionArchival(cutoff time.Time) (archived, failed int, err error) {
+func (u *Usecase) RunRetentionArchival(ctx context.Context, cutoff time.Time) (archived, failed int, err error) {
 	runIDs, err := u.repo.ListRunIDsForRetention(cutoff)
 	if err != nil {
 		return 0, 0, fmt.Errorf("list runs for retention: %w", err)
 	}
 	for _, id := range runIDs {
-		if archErr := u.ArchiveRun(id); archErr != nil {
+		if archErr := u.ArchiveRun(ctx, id); archErr != nil {
 			failed++
 			continue
 		}
@@ -140,13 +140,13 @@ func (u *Usecase) RunRetentionArchival(cutoff time.Time) (archived, failed int, 
 // PurgeArchivedRuns permanently deletes S3 objects and postgres records for
 // archived runs whose archived_at is before cutoff (the max-retention window).
 // Individual failures are counted but do not abort the batch.
-func (u *Usecase) PurgeArchivedRuns(cutoff time.Time) (purged, failed int, err error) {
+func (u *Usecase) PurgeArchivedRuns(ctx context.Context, cutoff time.Time) (purged, failed int, err error) {
 	runIDs, err := u.repo.ListRunIDsForPurge(cutoff)
 	if err != nil {
 		return 0, 0, fmt.Errorf("list runs for purge: %w", err)
 	}
 	for _, id := range runIDs {
-		if delErr := u.archiver.Delete(context.Background(), id); delErr != nil {
+		if delErr := u.archiver.Delete(ctx, id); delErr != nil {
 			failed++
 			continue
 		}

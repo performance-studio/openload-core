@@ -36,7 +36,7 @@ func TestArchiveRun_RunNotFound(t *testing.T) {
 	repo.On("GetRun", "r1").Return((*domanalytics.Run)(nil), errors.New("not found"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.ArchiveRun("r1")
+	err := uc.ArchiveRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "get run")
 }
@@ -50,7 +50,7 @@ func TestArchiveRun_RunIsRunning_Rejected(t *testing.T) {
 	repo.On("GetRun", "r1").Return(run, nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.ArchiveRun("r1")
+	err := uc.ArchiveRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "RUNNING")
 }
@@ -64,7 +64,7 @@ func TestArchiveRun_RunIsQueued_Rejected(t *testing.T) {
 	repo.On("GetRun", "r1").Return(run, nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.ArchiveRun("r1")
+	err := uc.ArchiveRun(context.Background(), "r1")
 	require.Error(t, err)
 }
 
@@ -78,7 +78,7 @@ func TestArchiveRun_AlreadyArchived_Rejected(t *testing.T) {
 	repo.On("GetRun", "r1").Return(run, nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.ArchiveRun("r1")
+	err := uc.ArchiveRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already archived")
 }
@@ -92,7 +92,7 @@ func TestArchiveRun_GetHistoryError(t *testing.T) {
 	tsRepo.On("GetRunHistory", "r1").Return([]domanalytics.HistoryData{}, errors.New("ch error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.ArchiveRun("r1")
+	err := uc.ArchiveRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "fetch history")
 }
@@ -107,7 +107,7 @@ func TestArchiveRun_GetErrorEventsError(t *testing.T) {
 	tsRepo.On("GetRunErrorEvents", "r1").Return([]domanalytics.ErrorEvent{}, errors.New("ch error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.ArchiveRun("r1")
+	err := uc.ArchiveRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "fetch error events")
 }
@@ -123,7 +123,7 @@ func TestArchiveRun_S3Fails_ClickHouseNotDeleted(t *testing.T) {
 	archiver.On("Archive", mock.Anything, "r1", mock.Anything, mock.Anything).Return(errors.New("s3 down"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.ArchiveRun("r1")
+	err := uc.ArchiveRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "upload to S3")
 	tsRepo.AssertNotCalled(t, "DeleteRunData", mock.Anything)
@@ -141,7 +141,7 @@ func TestArchiveRun_ClickHouseDeleteFails_UpdateRunNotCalled(t *testing.T) {
 	tsRepo.On("DeleteRunData", "r1").Return(errors.New("ch delete failed"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.ArchiveRun("r1")
+	err := uc.ArchiveRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "delete from clickhouse")
 	repo.AssertNotCalled(t, "UpdateRun", mock.Anything)
@@ -160,7 +160,7 @@ func TestArchiveRun_UpdateRunFails(t *testing.T) {
 	repo.On("UpdateRun", mock.Anything).Return(errors.New("pg error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.ArchiveRun("r1")
+	err := uc.ArchiveRun(context.Background(), "r1")
 	require.Error(t, err)
 }
 
@@ -178,7 +178,7 @@ func TestArchiveRun_HappyPath_SetsArchivedAt(t *testing.T) {
 	repo.On("UpdateRun", mock.Anything).Return(nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	require.NoError(t, uc.ArchiveRun("r1"))
+	require.NoError(t, uc.ArchiveRun(context.Background(), "r1"))
 	require.NotNil(t, run.ArchivedAt, "ArchivedAt must be stamped after successful archive")
 	archiver.AssertExpectations(t)
 	tsRepo.AssertExpectations(t)
@@ -208,7 +208,7 @@ func TestArchiveRun_AllTerminalStatuses_Accepted(t *testing.T) {
 			tsRepo.On("DeleteRunData", "r1").Return(nil)
 			repo.On("UpdateRun", mock.Anything).Return(nil)
 			uc := newArchiveUC(repo, tsRepo, archiver)
-			require.NoError(t, uc.ArchiveRun("r1"))
+			require.NoError(t, uc.ArchiveRun(context.Background(), "r1"))
 		})
 	}
 }
@@ -232,7 +232,7 @@ func TestRestoreRun_RunNotFound(t *testing.T) {
 	repo.On("GetRun", "r1").Return((*domanalytics.Run)(nil), errors.New("not found"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.RestoreRun("r1")
+	err := uc.RestoreRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "get run")
 }
@@ -246,7 +246,7 @@ func TestRestoreRun_NotArchived_Rejected(t *testing.T) {
 	repo.On("GetRun", "r1").Return(run, nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.RestoreRun("r1")
+	err := uc.RestoreRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not archived")
 }
@@ -260,7 +260,7 @@ func TestRestoreRun_ExistsCheckFails(t *testing.T) {
 	archiver.On("Exists", mock.Anything, "r1").Return(false, errors.New("s3 error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.RestoreRun("r1")
+	err := uc.RestoreRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "check S3")
 }
@@ -274,7 +274,7 @@ func TestRestoreRun_NotInS3(t *testing.T) {
 	archiver.On("Exists", mock.Anything, "r1").Return(false, nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.RestoreRun("r1")
+	err := uc.RestoreRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found in S3")
 }
@@ -291,7 +291,7 @@ func TestRestoreRun_RestoreFails(t *testing.T) {
 	)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.RestoreRun("r1")
+	err := uc.RestoreRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "download from S3")
 }
@@ -309,7 +309,7 @@ func TestRestoreRun_CreateHistoryFails(t *testing.T) {
 	tsRepo.On("CreateHistory", "r1", history).Return(errors.New("ch write error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.RestoreRun("r1")
+	err := uc.RestoreRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "insert history into clickhouse")
 }
@@ -329,7 +329,7 @@ func TestRestoreRun_CreateErrorEventsFails(t *testing.T) {
 	tsRepo.On("CreateErrorEvents", "r1", events).Return(errors.New("ch write error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.RestoreRun("r1")
+	err := uc.RestoreRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "insert error events into clickhouse")
 }
@@ -349,7 +349,7 @@ func TestRestoreRun_UpdateRunFails(t *testing.T) {
 	repo.On("UpdateRun", mock.Anything).Return(errors.New("pg error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.RestoreRun("r1")
+	err := uc.RestoreRun(context.Background(), "r1")
 	require.Error(t, err)
 }
 
@@ -370,7 +370,7 @@ func TestRestoreRun_HappyPath_ClearsArchivedAt(t *testing.T) {
 	repo.On("UpdateRun", mock.Anything).Return(nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	require.NoError(t, uc.RestoreRun("r1"))
+	require.NoError(t, uc.RestoreRun(context.Background(), "r1"))
 	assert.Nil(t, run.ArchivedAt, "ArchivedAt must be cleared after restore")
 	archiver.AssertExpectations(t)
 	tsRepo.AssertExpectations(t)
@@ -392,7 +392,7 @@ func TestRestoreRun_AlreadyHasHistory_SkipsInsert(t *testing.T) {
 	repo.On("UpdateRun", mock.Anything).Return(nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	require.NoError(t, uc.RestoreRun("r1"))
+	require.NoError(t, uc.RestoreRun(context.Background(), "r1"))
 	tsRepo.AssertNotCalled(t, "CreateHistory", mock.Anything, mock.Anything)
 }
 
@@ -432,7 +432,7 @@ func TestArchiveServiceRuns_ListError_ReturnsError(t *testing.T) {
 	repo.On("ListRunIDsEligibleForArchival", "proj1", "svc1").Return([]string(nil), errors.New("db error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	_, _, err := uc.ArchiveServiceRuns("proj1", "svc1")
+	_, _, err := uc.ArchiveServiceRuns(context.Background(), "proj1", "svc1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list runs for archival")
 }
@@ -445,7 +445,7 @@ func TestArchiveServiceRuns_EmptyList_ReturnsZero(t *testing.T) {
 	repo.On("ListRunIDsEligibleForArchival", "", "").Return([]string{}, nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	archived, failed, err := uc.ArchiveServiceRuns("", "")
+	archived, failed, err := uc.ArchiveServiceRuns(context.Background(), "", "")
 	require.NoError(t, err)
 	assert.Equal(t, 0, archived)
 	assert.Equal(t, 0, failed)
@@ -467,7 +467,7 @@ func TestArchiveServiceRuns_AllSucceed_CountsArchived(t *testing.T) {
 	}
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	archived, failed, err := uc.ArchiveServiceRuns("p", "s")
+	archived, failed, err := uc.ArchiveServiceRuns(context.Background(), "p", "s")
 	require.NoError(t, err)
 	assert.Equal(t, 2, archived)
 	assert.Equal(t, 0, failed)
@@ -493,7 +493,7 @@ func TestArchiveServiceRuns_PartialFailure_CountsBoth(t *testing.T) {
 
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	archived, failed, err := uc.ArchiveServiceRuns("p", "s")
+	archived, failed, err := uc.ArchiveServiceRuns(context.Background(), "p", "s")
 	require.NoError(t, err)
 	assert.Equal(t, 1, archived)
 	assert.Equal(t, 1, failed)
@@ -510,7 +510,7 @@ func TestRunRetentionArchival_ListError_ReturnsError(t *testing.T) {
 	repo.On("ListRunIDsForRetention", cutoff).Return([]string(nil), errors.New("db error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	_, _, err := uc.RunRetentionArchival(cutoff)
+	_, _, err := uc.RunRetentionArchival(context.Background(), cutoff)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list runs for retention")
 }
@@ -524,7 +524,7 @@ func TestRunRetentionArchival_EmptyList_ReturnsZero(t *testing.T) {
 	repo.On("ListRunIDsForRetention", cutoff).Return([]string{}, nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	archived, failed, err := uc.RunRetentionArchival(cutoff)
+	archived, failed, err := uc.RunRetentionArchival(context.Background(), cutoff)
 	require.NoError(t, err)
 	assert.Equal(t, 0, archived)
 	assert.Equal(t, 0, failed)
@@ -547,7 +547,7 @@ func TestRunRetentionArchival_AllSucceed_CountsArchived(t *testing.T) {
 	}
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	archived, failed, err := uc.RunRetentionArchival(cutoff)
+	archived, failed, err := uc.RunRetentionArchival(context.Background(), cutoff)
 	require.NoError(t, err)
 	assert.Equal(t, 3, archived)
 	assert.Equal(t, 0, failed)
@@ -577,7 +577,7 @@ func TestRunRetentionArchival_PartialFailure_ContinuesBatch(t *testing.T) {
 
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	archived, failed, err := uc.RunRetentionArchival(cutoff)
+	archived, failed, err := uc.RunRetentionArchival(context.Background(), cutoff)
 	require.NoError(t, err)
 	assert.Equal(t, 2, archived)
 	assert.Equal(t, 1, failed)
@@ -619,7 +619,7 @@ func TestPurgeArchivedRuns_ListError_ReturnsError(t *testing.T) {
 	repo.On("ListRunIDsForPurge", cutoff).Return([]string(nil), errors.New("db error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	_, _, err := uc.PurgeArchivedRuns(cutoff)
+	_, _, err := uc.PurgeArchivedRuns(context.Background(), cutoff)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list runs for purge")
 }
@@ -633,7 +633,7 @@ func TestPurgeArchivedRuns_EmptyList_ReturnsZero(t *testing.T) {
 	repo.On("ListRunIDsForPurge", cutoff).Return([]string{}, nil)
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	purged, failed, err := uc.PurgeArchivedRuns(cutoff)
+	purged, failed, err := uc.PurgeArchivedRuns(context.Background(), cutoff)
 	require.NoError(t, err)
 	assert.Equal(t, 0, purged)
 	assert.Equal(t, 0, failed)
@@ -652,7 +652,7 @@ func TestPurgeArchivedRuns_AllSucceed_CountsPurged(t *testing.T) {
 	}
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	purged, failed, err := uc.PurgeArchivedRuns(cutoff)
+	purged, failed, err := uc.PurgeArchivedRuns(context.Background(), cutoff)
 	require.NoError(t, err)
 	assert.Equal(t, 2, purged)
 	assert.Equal(t, 0, failed)
@@ -672,7 +672,7 @@ func TestPurgeArchivedRuns_S3DeleteFails_CountsFailed(t *testing.T) {
 
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	purged, failed, err := uc.PurgeArchivedRuns(cutoff)
+	purged, failed, err := uc.PurgeArchivedRuns(context.Background(), cutoff)
 	require.NoError(t, err)
 	assert.Equal(t, 1, purged)
 	assert.Equal(t, 1, failed)
@@ -690,7 +690,7 @@ func TestPurgeArchivedRuns_DBDeleteFails_CountsFailed(t *testing.T) {
 	repo.On("DeleteRun", "r1").Return(errors.New("pg error"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	purged, failed, err := uc.PurgeArchivedRuns(cutoff)
+	purged, failed, err := uc.PurgeArchivedRuns(context.Background(), cutoff)
 	require.NoError(t, err)
 	assert.Equal(t, 0, purged)
 	assert.Equal(t, 1, failed)

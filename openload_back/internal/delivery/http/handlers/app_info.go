@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"errors"
 	"math"
 	"runtime"
@@ -152,7 +151,7 @@ func (h *AppInfoHandler) collectProcess() processMetrics {
 }
 
 func (h *AppInfoHandler) GetAppInfo(c fiber.Ctx) error {
-	ctx := context.Background()
+	ctx := c.Context()
 
 	services := make([]serviceStatus, 0, 3)
 

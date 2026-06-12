@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -28,7 +29,7 @@ func TestRestoreRun_HasHistoryError_Propagates(t *testing.T) {
 	tsRepo.On("HasHistory", "r1").Return(false, errors.New("ch query failed"))
 	uc := newArchiveUC(repo, tsRepo, archiver)
 
-	err := uc.RestoreRun("r1")
+	err := uc.RestoreRun(context.Background(), "r1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "check clickhouse history")
 	tsRepo.AssertNotCalled(t, "CreateHistory", mock.Anything, mock.Anything)

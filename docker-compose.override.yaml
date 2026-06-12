@@ -2,4 +2,5 @@
 # Storage service ports (postgres, clickhouse, minio) are defined directly in docker-compose.yaml
 # since they are already gated behind the local-storage profile (dev-only).
 # Add any other dev-only overrides here as needed.
-services: {}
+# No dev-specific overrides currently needed; file retained so Compose auto-loads it.
+# Add service-level dev overrides (e.g. volume mounts, env vars, port mappings) here.
