@@ -23,10 +23,10 @@ func (u *Usecase) ArchiveRun(runID string) error {
 		return fmt.Errorf("get run: %w", err)
 	}
 	if !isTerminal(run.Status) {
-		return fmt.Errorf("run %s is still %s; only terminal runs can be archived", runID, run.Status)
+		return fmt.Errorf("run %s is still %s; only terminal runs can be archived: %w", runID, run.Status, domanalytics.ErrRunNotTerminal)
 	}
 	if run.ArchivedAt != nil {
-		return fmt.Errorf("run %s is already archived", runID)
+		return fmt.Errorf("run %s is already archived: %w", runID, domanalytics.ErrRunAlreadyArchived)
 	}
 
 	history, err := u.tsRepo.GetRunHistory(runID)
@@ -65,7 +65,7 @@ func (u *Usecase) RestoreRun(runID string) error {
 		return fmt.Errorf("get run: %w", err)
 	}
 	if run.ArchivedAt == nil {
-		return fmt.Errorf("run %s is not archived", runID)
+		return fmt.Errorf("run %s is not archived: %w", runID, domanalytics.ErrRunNotArchived)
 	}
 
 	exists, err := u.archiver.Exists(context.Background(), runID)
