@@ -18,6 +18,9 @@ type Repository interface {
 	Toggle(ctx context.Context, id uint, active bool, nextRunAt *time.Time) error
 	// UpdateTimestamps updates only last_run_at and next_run_at for a scheduled run.
 	UpdateTimestamps(ctx context.Context, id uint, lastRunAt, nextRunAt time.Time) error
+	// CountScheduledRuns returns the number of scheduled runs. If onlyActive is true,
+	// only enabled (is_active = true) runs are counted.
+	CountScheduledRuns(onlyActive bool) (int64, error)
 }
 
 // ListFilter for querying scheduled runs.

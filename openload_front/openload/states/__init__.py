@@ -1,4 +1,5 @@
 from .analytics_state import AnalyticsState
+from .app_info_state import AppInfoState
 from .compare_selection_state import CompareSelectionState
 from .compare_state import CompareState
 from .dataset_state import DatasetSelectionState
@@ -15,6 +16,7 @@ from .ws_route_state import WsRouteState
 
 __all__ = [
     "AnalyticsState",
+    "AppInfoState",
     "CompareSelectionState",
     "DatasetSelectionState",
     "GrpcRouteState",

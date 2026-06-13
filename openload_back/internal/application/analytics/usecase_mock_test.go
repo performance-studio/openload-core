@@ -3,6 +3,7 @@ package analytics
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -58,6 +59,10 @@ func (m *mockAnalyticsRepo) CountRuns() (int64, error) {
 	args := m.Called()
 	return args.Get(0).(int64), args.Error(1)
 }
+func (m *mockAnalyticsRepo) CountRunsByStatus(status string) (int64, error) {
+	args := m.Called(status)
+	return args.Get(0).(int64), args.Error(1)
+}
 func (m *mockAnalyticsRepo) DeleteRun(runID string) error {
 	return m.Called(runID).Error(0)
 }
@@ -69,6 +74,21 @@ func (m *mockAnalyticsRepo) DeleteRunsByScheduledRunID(scheduledRunID string) ([
 func (m *mockAnalyticsRepo) GetRunsByScheduledRunIDPaginated(scheduledRunID string, page, pageSize int) ([]string, int, error) {
 	args := m.Called(scheduledRunID, page, pageSize)
 	return args.Get(0).([]string), args.Int(1), args.Error(2)
+}
+func (m *mockAnalyticsRepo) ListRunIDsEligibleForArchival(projectIID, serviceIID string) ([]string, error) {
+	args := m.Called(projectIID, serviceIID)
+	v, _ := args.Get(0).([]string)
+	return v, args.Error(1)
+}
+func (m *mockAnalyticsRepo) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
+	args := m.Called(cutoff)
+	v, _ := args.Get(0).([]string)
+	return v, args.Error(1)
+}
+func (m *mockAnalyticsRepo) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
+	args := m.Called(cutoff)
+	v, _ := args.Get(0).([]string)
+	return v, args.Error(1)
 }
 
 // mockAnalyticsTSRepo implements domanalytics.TimeSeriesRepository using testify/mock.
@@ -112,10 +132,14 @@ func (m *mockAnalyticsTSRepo) DeleteRunDataBatch(runIDs []string) error {
 }
 
 func newMockUC(repo *mockAnalyticsRepo, tsRepo *mockAnalyticsTSRepo) *Usecase {
+	return newMockUCWithArchiver(repo, tsRepo, domanalytics.NoopArchiver{})
+}
+
+func newMockUCWithArchiver(repo *mockAnalyticsRepo, tsRepo *mockAnalyticsTSRepo, archiver domanalytics.RunArchiver) *Usecase {
 	runners := infraexec.NewRegistry()
 	cm := infraexec.NewRunContextManager()
 	pr := infraexec.NewProgressRegistry()
-	return New(repo, tsRepo, runners, cm, pr, nil)
+	return New(repo, tsRepo, runners, cm, pr, nil, archiver)
 }
 
 // -- ListRuns -----------------------------------------------------------------

@@ -14,7 +14,10 @@ import (
 	domscheduled "openload-backend/internal/domain/scheduled"
 )
 
-// Scheduler executes scheduled runs based on their cron expression.
+const retentionInterval = 24 * time.Hour
+
+// Scheduler executes scheduled runs based on their cron expression and
+// optionally runs daily retention and purge passes for S3 archival.
 type Scheduler struct {
 	scheduledRepo domscheduled.Repository
 	scheduledUC   *appscheduled.UseCase
@@ -23,13 +26,24 @@ type Scheduler struct {
 	done          chan struct{}
 	stopOnce      sync.Once
 	cronParser    cron.Parser
+
+	retentionDays int
+	retentionMu   sync.Mutex
+	lastRetention time.Time
+
+	purgeMaxDays int
+	purgeMu      sync.Mutex
+	lastPurge    time.Time
 }
 
 // NewScheduler creates a new scheduler.
+// retentionDays=0 disables auto-archival; purgeMaxDays=0 disables S3 purge.
 func NewScheduler(
 	scheduledRepo domscheduled.Repository,
 	scheduledUC *appscheduled.UseCase,
 	analyticsUC *appanalytics.Usecase,
+	retentionDays int,
+	purgeMaxDays int,
 ) *Scheduler {
 	return &Scheduler{
 		scheduledRepo: scheduledRepo,
@@ -37,6 +51,8 @@ func NewScheduler(
 		analyticsUC:   analyticsUC,
 		done:          make(chan struct{}),
 		cronParser:    cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
+		retentionDays: retentionDays,
+		purgeMaxDays:  purgeMaxDays,
 	}
 }
 
@@ -67,8 +83,63 @@ func (s *Scheduler) Stop() {
 	s.stopOnce.Do(func() { close(s.done) })
 }
 
+// maybeRunRetention runs the retention archival pass at most once per 24 h.
+// It is a no-op when retentionDays == 0.
+func (s *Scheduler) maybeRunRetention(ctx context.Context) {
+	if s.retentionDays <= 0 {
+		return
+	}
+	s.retentionMu.Lock()
+	if time.Since(s.lastRetention) < retentionInterval {
+		s.retentionMu.Unlock()
+		return
+	}
+	s.lastRetention = time.Now()
+	s.retentionMu.Unlock()
+
+	cutoff := time.Now().AddDate(0, 0, -s.retentionDays)
+	archived, failed, err := s.analyticsUC.RunRetentionArchival(ctx, cutoff)
+	if err != nil {
+		log.Errorw("retention archival error", "error", err)
+		return
+	}
+	if archived > 0 || failed > 0 {
+		log.Infow("retention archival completed",
+			"archived", archived, "failed", failed, "retention_days", s.retentionDays)
+	}
+}
+
+// maybeRunPurge permanently deletes S3 objects and postgres records for archived
+// runs that exceed the max-retention window. Runs at most once per 24 h.
+func (s *Scheduler) maybeRunPurge(ctx context.Context) {
+	if s.purgeMaxDays <= 0 {
+		return
+	}
+	s.purgeMu.Lock()
+	if time.Since(s.lastPurge) < retentionInterval {
+		s.purgeMu.Unlock()
+		return
+	}
+	s.lastPurge = time.Now()
+	s.purgeMu.Unlock()
+
+	cutoff := time.Now().AddDate(0, 0, -s.purgeMaxDays)
+	purged, failed, err := s.analyticsUC.PurgeArchivedRuns(ctx, cutoff)
+	if err != nil {
+		log.Errorw("purge archival error", "error", err)
+		return
+	}
+	if purged > 0 || failed > 0 {
+		log.Infow("purge archival completed",
+			"purged", purged, "failed", failed, "max_retention_days", s.purgeMaxDays)
+	}
+}
+
 // tick checks and executes scheduled runs whose cron expression matches current time.
 func (s *Scheduler) tick(ctx context.Context) {
+	s.maybeRunRetention(ctx)
+	s.maybeRunPurge(ctx)
+
 	// Fetch all active scheduled runs
 	runs, err := s.scheduledRepo.ListActive(ctx)
 	if err != nil {
@@ -105,6 +176,46 @@ func (s *Scheduler) tick(ctx context.Context) {
 		if shouldExecute {
 			s.executeRun(ctx, &run, schedule, now)
 		}
+	}
+}
+
+// SchedulerStats is a snapshot of the scheduler's retention and purge state.
+type SchedulerStats struct {
+	RetentionEnabled    bool       `json:"retention_enabled"`
+	RetentionDays       int        `json:"retention_days"`
+	LastRetention       *time.Time `json:"last_retention,omitempty"`
+	MaxRetentionEnabled bool       `json:"max_retention_enabled"`
+	MaxRetentionDays    int        `json:"max_retention_days"`
+	LastPurge           *time.Time `json:"last_purge,omitempty"`
+}
+
+// Stats returns a point-in-time snapshot of the scheduler's retention/purge state.
+func (s *Scheduler) Stats() SchedulerStats {
+	s.retentionMu.Lock()
+	lastRet := s.lastRetention
+	s.retentionMu.Unlock()
+
+	s.purgeMu.Lock()
+	lastPurge := s.lastPurge
+	s.purgeMu.Unlock()
+
+	var lastRetPtr, lastPurgePtr *time.Time
+	if !lastRet.IsZero() {
+		t := lastRet
+		lastRetPtr = &t
+	}
+	if !lastPurge.IsZero() {
+		t := lastPurge
+		lastPurgePtr = &t
+	}
+
+	return SchedulerStats{
+		RetentionEnabled:    s.retentionDays > 0,
+		RetentionDays:       s.retentionDays,
+		LastRetention:       lastRetPtr,
+		MaxRetentionEnabled: s.purgeMaxDays > 0,
+		MaxRetentionDays:    s.purgeMaxDays,
+		LastPurge:           lastPurgePtr,
 	}
 }
 

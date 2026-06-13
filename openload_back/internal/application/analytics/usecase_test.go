@@ -18,7 +18,7 @@ func TestCreateRunDraft(t *testing.T) {
 	runners := infraexec.NewRegistry()
 	contextManager := infraexec.NewRunContextManager()
 	progressRegistry := infraexec.NewProgressRegistry()
-	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil)
+	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil, domanalytics.NoopArchiver{})
 
 	request := CreateRunRequest{
 		Name:        "Checkout smoke",
@@ -64,7 +64,7 @@ func TestCreateRunDraftRejectsInvalidURL(t *testing.T) {
 	runners := infraexec.NewRegistry()
 	contextManager := infraexec.NewRunContextManager()
 	progressRegistry := infraexec.NewProgressRegistry()
-	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil)
+	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil, domanalytics.NoopArchiver{})
 
 	request := CreateRunRequest{
 		Kind:      "http",
@@ -125,7 +125,7 @@ func TestGetRunProgress_LowercaseRunningStatus(t *testing.T) {
 	runners := infraexec.NewRegistry()
 	contextManager := infraexec.NewRunContextManager()
 	progressRegistry := infraexec.NewProgressRegistry()
-	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil)
+	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil, domanalytics.NoopArchiver{})
 
 	progress, err := usecase.GetRunProgress("test-run-id")
 	require.NoError(t, err, "GetRunProgress returned error")

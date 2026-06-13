@@ -133,6 +133,20 @@ func (r *ScheduledRunRepository) UpdateTimestamps(ctx context.Context, id uint, 
 	})
 }
 
+// CountScheduledRuns returns the number of scheduled runs. If onlyActive is true,
+// only enabled (is_active = true) runs are counted.
+func (r *ScheduledRunRepository) CountScheduledRuns(onlyActive bool) (int64, error) {
+	var count int64
+	query := r.db.Model(&domscheduled.ScheduledRun{})
+	if onlyActive {
+		query = query.Where("is_active = ?", true)
+	}
+	if err := query.Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 // populateIIDs populates ProjectIID and ServiceIID from related entities.
 func (r *ScheduledRunRepository) populateIIDs(ctx context.Context, sr *domscheduled.ScheduledRun) {
 	if sr.ProjectID != nil {

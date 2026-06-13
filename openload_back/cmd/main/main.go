@@ -17,14 +17,17 @@ import (
 	"openload-backend/internal/database"
 	"openload-backend/internal/delivery/http"
 	"openload-backend/internal/delivery/http/handlers"
+	domanalytics "openload-backend/internal/domain/analytics"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	httprunner "openload-backend/internal/infrastructure/execution/http"
 	grpcrunner "openload-backend/internal/infrastructure/execution/grpc"
 	websocketrunner "openload-backend/internal/infrastructure/execution/websocket"
 	seqrunner "openload-backend/internal/infrastructure/execution/sequence"
+	infraapimetrics "openload-backend/internal/infrastructure/apimetrics"
 	infrascheduler "openload-backend/internal/infrastructure/scheduler"
 	infrapgres "openload-backend/internal/infrastructure/persistence/postgres"
 	infraclickhouse "openload-backend/internal/infrastructure/persistence/clickhouse"
+	infras3 "openload-backend/internal/infrastructure/storage/s3"
 )
 
 func main() {
@@ -69,9 +72,20 @@ func main() {
 	datasetRepo := infrapgres.NewDatasetRepository(db)
 	historyRepo := infraclickhouse.NewHistoryRepository(chDB)
 
+	// S3 archiver (opt-in — only wired when all four credentials are present)
+	var archiver domanalytics.RunArchiver = domanalytics.NoopArchiver{}
+	if cfg.S3Enabled() {
+		a, err := infras3.New(cfg)
+		if err != nil {
+			log.Fatalw("init S3 archiver", "error", err)
+		}
+		archiver = a
+		log.Infow("S3 archiver enabled", "bucket", cfg.S3Bucket, "region", cfg.S3Region)
+	}
+
 	// Use cases
 	projectUsecase := appproj.New(projectRepo)
-	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager, progressRegistry, datasetRepo)
+	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager, progressRegistry, datasetRepo, archiver)
 	scheduledUsecase := appscheduled.NewUseCase(scheduledRepo, projectRepo, analyticsUsecase)
 	sequenceUsecase := appseq.NewUseCase(sequenceRepo, projectRepo)
 	datasetUsecase := appdataset.NewUseCase(datasetRepo, projectRepo)
@@ -83,11 +97,37 @@ func main() {
 	sequenceHandler := handlers.NewSequenceHandler(sequenceUsecase)
 	datasetHandler := handlers.NewDatasetHandler(datasetUsecase)
 
-	// HTTP server
-	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler)
+	// Scheduler for executing scheduled runs (created before appInfoHandler so it can be passed in)
+	retentionDays := 0
+	if cfg.RetentionEnabled() {
+		retentionDays = cfg.RetentionDays
+		log.Infow("retention archival enabled", "retention_days", retentionDays)
+	}
+	purgeMaxDays := 0
+	if cfg.MaxRetentionEnabled() {
+		purgeMaxDays = cfg.MaxRetentionDays
+		log.Infow("S3 purge enabled", "max_retention_days", purgeMaxDays)
+	}
+	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase, retentionDays, purgeMaxDays)
 
-	// Scheduler for executing scheduled runs
-	scheduler := infrascheduler.NewScheduler(scheduledRepo, scheduledUsecase, analyticsUsecase)
+	// API metrics collector — batches request telemetry to PostgreSQL and runs
+	// a daily cleanup keeping only the last 7 days of data.
+	metricsCollector := infraapimetrics.NewCollector(db)
+
+	appInfoHandler := handlers.NewAppInfoHandler(handlers.AppInfoDeps{
+		PGDB:          db,
+		CHDB:          chDB,
+		AnalyticsRepo: analyticsRepo,
+		ScheduledRepo: scheduledRepo,
+		Archiver:      archiver,
+		Scheduler:     scheduler,
+		Cfg:           cfg,
+		Collector:     metricsCollector,
+	})
+
+	// HTTP server — metrics middleware inserted after built-ins, before routes
+	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler, appInfoHandler, metricsCollector.Middleware())
+
 	scheduler.Start()
 
 	go func() {
@@ -102,6 +142,7 @@ func main() {
 	signal.Notify(interrupt, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 	<-interrupt
 
+	metricsCollector.Stop()
 	scheduler.Stop()
 	if err := server.ShutdownWithTimeout(5 * time.Second); err != nil {
 		log.Errorw("shutdown error", "error", err)

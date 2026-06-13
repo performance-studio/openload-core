@@ -59,6 +59,7 @@ func (m *mockSchedRepoH) Toggle(ctx context.Context, id uint, active bool, nextR
 func (m *mockSchedRepoH) UpdateTimestamps(ctx context.Context, id uint, lastRunAt, nextRunAt time.Time) error {
 	return m.Called(ctx, id, lastRunAt, nextRunAt).Error(0)
 }
+func (m *mockSchedRepoH) CountScheduledRuns(onlyActive bool) (int64, error) { return 0, nil }
 
 // -- stub: domproject.Repository (all-noop) -----------------------------------
 
@@ -118,6 +119,16 @@ func (m *mockAnalyticsRepoH) GetRunsByScheduledRunIDPaginated(id string, page, p
 	args := m.Called(id, page, pageSize)
 	return args.Get(0).([]string), args.Int(1), args.Error(2)
 }
+func (m *mockAnalyticsRepoH) ListRunIDsEligibleForArchival(projectIID, serviceIID string) ([]string, error) {
+	return nil, nil
+}
+func (m *mockAnalyticsRepoH) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
+	return nil, nil
+}
+func (m *mockAnalyticsRepoH) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
+	return nil, nil
+}
+func (m *mockAnalyticsRepoH) CountRunsByStatus(status string) (int64, error) { return 0, nil }
 
 // -- stub: domanalytics.TimeSeriesRepository (all-noop) ----------------------
 
@@ -153,7 +164,7 @@ func newScheduledApp(schedRepo domscheduled.Repository, analyticsRepo domanalyti
 	runners := infraexec.NewRegistry()
 	cm := infraexec.NewRunContextManager()
 	pr := infraexec.NewProgressRegistry()
-	analyticsUC := appanalytics.New(analyticsRepo, &stubAnalyticsTSRepoH{}, runners, cm, pr, nil)
+	analyticsUC := appanalytics.New(analyticsRepo, &stubAnalyticsTSRepoH{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
 	uc := appscheduled.NewUseCase(schedRepo, &stubProjRepoHSched{}, analyticsUC)
 	h := NewScheduledHandler(uc, analyticsUC)
 	app.Post("/scheduled-runs", h.CreateScheduledRun)

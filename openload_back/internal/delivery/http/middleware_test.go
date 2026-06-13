@@ -9,7 +9,7 @@ import (
 )
 
 func TestNewServer_HasRecoverMiddleware(t *testing.T) {
-	app := NewServer(nil, nil, nil, nil, nil)
+	app := NewServer(nil, nil, nil, nil, nil, nil)
 
 	// Verify the app was created and has middleware
 	assert.NotNil(t, app)
@@ -20,7 +20,7 @@ func TestNewServer_HasRecoverMiddleware(t *testing.T) {
 }
 
 func TestNewServer_HasCORSMiddleware(t *testing.T) {
-	app := NewServer(nil, nil, nil, nil, nil)
+	app := NewServer(nil, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest("GET", "/unknown-path-xyz", nil)
 	req.Header.Set("Origin", "http://example.com")
@@ -34,7 +34,7 @@ func TestNewServer_HasCORSMiddleware(t *testing.T) {
 }
 
 func TestNewServer_HasCacheMiddleware(t *testing.T) {
-	app := NewServer(nil, nil, nil, nil, nil)
+	app := NewServer(nil, nil, nil, nil, nil, nil)
 
 	// GET requests should be cached (if handler doesn't skip)
 	req := httptest.NewRequest("GET", "/any-path", nil)
@@ -46,7 +46,7 @@ func TestNewServer_HasCacheMiddleware(t *testing.T) {
 }
 
 func TestNewServer_CompressMiddleware_Applied(t *testing.T) {
-	app := NewServer(nil, nil, nil, nil, nil)
+	app := NewServer(nil, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest("GET", "/unknown", nil)
 	req.Header.Set("Accept-Encoding", "gzip")

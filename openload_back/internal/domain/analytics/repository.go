@@ -1,5 +1,7 @@
 package analytics
 
+import "time"
+
 // RunFilter holds parameters for paginated, filtered run queries.
 type RunFilter struct {
 	Search     string
@@ -34,9 +36,19 @@ type Repository interface {
 	UpdateRun(run *Run) error
 	CreateRequestStats(stats []RequestStat) error
 	CountRuns() (int64, error)
+	CountRunsByStatus(status string) (int64, error)
 	DeleteRun(runID string) error
 	DeleteRunsByScheduledRunID(scheduledRunID string) ([]string, error)
 	GetRunsByScheduledRunIDPaginated(scheduledRunID string, page, pageSize int) (runIDs []string, total int, err error)
+	// ListRunIDsEligibleForArchival returns run_ids of terminal, non-archived runs
+	// for the given project/service. Either IID may be empty to skip that filter.
+	ListRunIDsEligibleForArchival(projectIID, serviceIID string) ([]string, error)
+	// ListRunIDsForRetention returns run_ids of terminal, non-archived runs whose
+	// ended_at is before cutoff — used by the retention scheduler.
+	ListRunIDsForRetention(cutoff time.Time) ([]string, error)
+	// ListRunIDsForPurge returns run_ids of archived runs whose archived_at is
+	// before cutoff — used by the max-retention purge pass.
+	ListRunIDsForPurge(cutoff time.Time) ([]string, error)
 }
 
 type TimeSeriesRepository interface {

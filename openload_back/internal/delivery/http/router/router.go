@@ -9,11 +9,12 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler) {
+func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler, appInfo *handlers.AppInfoHandler) {
 	if os.Getenv("ENABLE_SWAGGER") == "true" {
 		openapi.Register(app)
 	}
 	app.Get("/health", analytics.Health)
+	app.Get("/api/v1/app-info", appInfo.GetAppInfo)
 
 	v1 := app.Group("/api/v1")
 	v1.Get("/analytics", analytics.Analytics)
@@ -28,6 +29,10 @@ func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *han
 	v1.Get("/runs/:run_id/request-stats", analytics.GetRunRequestStats)
 	v1.Get("/runs/:run_id/error-events", analytics.GetRunErrorEvents)
 	v1.Delete("/runs/:run_id", analytics.DeleteRun)
+	v1.Post("/runs/:run_id/archive", analytics.ArchiveRun)
+	v1.Post("/runs/:run_id/restore", analytics.RestoreRun)
+
+	v1.Post("/projects/:project_iid/services/:service_iid/runs/archive", analytics.ArchiveServiceRuns)
 
 	v1.Get("/projects", project.ListProjects)
 	v1.Post("/projects", project.CreateProject)

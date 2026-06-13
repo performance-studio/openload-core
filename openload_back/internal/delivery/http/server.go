@@ -16,7 +16,11 @@ func init() {
 	log.MustSetContextTemplate(log.ContextConfig{Format: log.RequestIDFormat})
 }
 
-func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler) *fiber.App {
+// NewServer builds and returns the Fiber application.
+// Any extra fiber.Handler values passed as extraMiddleware are applied (in order)
+// after the built-in middleware stack and before the route registry, so they see
+// all requests with their final status codes already set.
+func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler, appInfo *handlers.AppInfoHandler, extraMiddleware ...fiber.Handler) *fiber.App {
 	app := fiber.New()
 
 	// Recover from panics and return 500 instead of crashing.
@@ -42,6 +46,10 @@ func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHa
 		AllowCredentials: false,
 	}))
 
-	router.Register(app, analytics, project, scheduled, sequence, dataset)
+	for _, mw := range extraMiddleware {
+		app.Use(mw)
+	}
+
+	router.Register(app, analytics, project, scheduled, sequence, dataset, appInfo)
 	return app
 }

@@ -7,6 +7,8 @@ import (
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+
+	dbutil "openload-backend/pkg/storage/db"
 )
 
 func Open(dsn string) (*gorm.DB, error) {
@@ -14,9 +16,19 @@ func Open(dsn string) (*gorm.DB, error) {
 		return nil, fmt.Errorf("postgres dsn is empty")
 	}
 
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	var db *gorm.DB
+	var err error
+	for attempt := 1; attempt <= dbutil.MaxConnAttempts; attempt++ {
+		db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{})
+		if err == nil {
+			break
+		}
+		if attempt < dbutil.MaxConnAttempts {
+			time.Sleep(dbutil.ConnRetryDelay)
+		}
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("postgres: failed to connect after %d attempts: %w", dbutil.MaxConnAttempts, err)
 	}
 
 	sqlDB, err := db.DB()

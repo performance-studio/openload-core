@@ -69,6 +69,11 @@ class AnalyticsState(rx.State):
             else:
                 self.runs = [r.model_dump() for r in result.runs]
                 self.total_count = result.total
+                # If this page is empty but earlier pages have data, auto-jump back
+                if not self.runs and self.current_page > 1:
+                    self.current_page -= 1
+                    self._fetch_runs()
+                    return
         except Exception as e:
             logger.error(f"Failed to fetch runs: {e}", exc_info=True)
             self.error_message = "Failed to load runs"

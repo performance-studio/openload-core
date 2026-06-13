@@ -54,6 +54,10 @@ func (m *mockScheduledRepo) Toggle(ctx context.Context, id uint, active bool, ne
 func (m *mockScheduledRepo) UpdateTimestamps(ctx context.Context, id uint, lastRunAt, nextRunAt time.Time) error {
 	return m.Called(ctx, id, lastRunAt, nextRunAt).Error(0)
 }
+func (m *mockScheduledRepo) CountScheduledRuns(onlyActive bool) (int64, error) {
+	args := m.Called(onlyActive)
+	return args.Get(0).(int64), args.Error(1)
+}
 
 type mockProjectRepo struct{ mock.Mock }
 
@@ -129,12 +133,22 @@ func (s *analyticsRepoStub) CreateRun(r *domanalytics.Run) error          { retu
 func (s *analyticsRepoStub) UpdateRun(r *domanalytics.Run) error          { return nil }
 func (s *analyticsRepoStub) CreateRequestStats([]domanalytics.RequestStat) error { return nil }
 func (s *analyticsRepoStub) CountRuns() (int64, error)                    { return 0, nil }
+func (s *analyticsRepoStub) CountRunsByStatus(string) (int64, error)      { return 0, nil }
 func (s *analyticsRepoStub) DeleteRun(id string) error                    { return nil }
 func (s *analyticsRepoStub) DeleteRunsByScheduledRunID(id string) ([]string, error) {
 	return nil, nil
 }
 func (s *analyticsRepoStub) GetRunsByScheduledRunIDPaginated(id string, _, _ int) ([]string, int, error) {
 	return nil, 0, nil
+}
+func (s *analyticsRepoStub) ListRunIDsEligibleForArchival(projectIID, serviceIID string) ([]string, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) ListRunIDsForRetention(cutoff time.Time) ([]string, error) {
+	return nil, nil
+}
+func (s *analyticsRepoStub) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
+	return nil, nil
 }
 
 type analyticsTSRepoStub struct{}
@@ -166,7 +180,7 @@ func newAnalyticsUC() *appanalytics.Usecase {
 	runners := infraexec.NewRegistry()
 	cm := infraexec.NewRunContextManager()
 	pr := infraexec.NewProgressRegistry()
-	return appanalytics.New(&analyticsRepoStub{}, &analyticsTSRepoStub{}, runners, cm, pr, nil)
+	return appanalytics.New(&analyticsRepoStub{}, &analyticsTSRepoStub{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
 }
 
 // -- helpers -----------------------------------------------------------------
