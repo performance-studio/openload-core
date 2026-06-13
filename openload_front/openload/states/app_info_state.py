@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+
 from datetime import datetime, timezone
 
 import reflex as rx
@@ -135,12 +136,15 @@ class AppInfoState(rx.State):
         self.projects_count = stats.get("projects", 0)
         self.services_count = stats.get("services", 0)
 
-        self.api_history = data.get("api_history") or []
+        raw_history = data.get("api_history") or []
+        self.api_history = raw_history if isinstance(raw_history, list) else []
         # Pre-compute badge color so the template doesn't need a Var comparison
-        self.api_error_codes = [
-            {**e, "color": "red" if e.get("code", 0) >= 500 else "orange"}
-            for e in (data.get("api_error_codes") or [])
-        ]
+        raw_codes = data.get("api_error_codes") or []
+        self.api_error_codes = (
+            [{**e, "color": "red" if e.get("code", 0) >= 500 else "orange"} for e in raw_codes if isinstance(e, dict)]
+            if isinstance(raw_codes, list)
+            else []
+        )
 
         sched = data.get("scheduler", {})
         self.scheduler_last_retention = _fmt_dt(sched.get("last_retention") or "")
@@ -231,8 +235,8 @@ class AppInfoState(rx.State):
         """
         Background loop: fetch /app-info every _REFRESH_INTERVAL_SEC seconds.
 
-        Uses asyncio.to_thread so the blocking httpx call never touches the
-        async event loop — without this the loop silently stalls.
+        Usehread so the blocking httpx call never touches the
+        async event loop — withs asyncio.to_tout this the loop silently stalls.
         """
         # Capture generation so we can detect re-enable and exit stale loops
         async with self:

@@ -183,6 +183,7 @@ func (c *Collector) purgeOld() {
 
 // Last7DaysStats returns daily success/error aggregates and the top error codes
 // over the previous 7 days for the /app-info activity chart.
+// Uses PostgreSQL-specific syntax (date_trunc, INTERVAL literal) — must run against pgDB.
 func (c *Collector) Last7DaysStats() ([]DailyAPIStats, []ErrorCodeCount) {
 	type dayRow struct {
 		Day       time.Time

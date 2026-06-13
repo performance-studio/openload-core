@@ -120,6 +120,8 @@ services:
     networks: [app, storage]
     ports:
       - "${MINIO_API_PORT:-9000}:9000"
+      # Console port exposed intentionally so developers can browse buckets at localhost:9002.
+      # Postgres/ClickHouse omit host ports because they are accessed only inside the storage network.
       - "${MINIO_CONSOLE_PORT:-9002}:9001"
     command: server /data --console-address ":9001"
     environment:

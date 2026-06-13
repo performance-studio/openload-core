@@ -29,25 +29,29 @@ type AppInfoHandler struct {
 	startedAt     time.Time
 }
 
-func NewAppInfoHandler(
-	pgDB *gorm.DB,
-	chDB *gorm.DB,
-	analyticsRepo domanalytics.Repository,
-	scheduledRepo domscheduled.Repository,
-	archiver domanalytics.RunArchiver,
-	scheduler *infrascheduler.Scheduler,
-	cfg config.Config,
-	collector *infraapimetrics.Collector,
-) *AppInfoHandler {
+// AppInfoDeps groups the dependencies required by AppInfoHandler so the
+// constructor doesn't have an unwieldy positional parameter list.
+type AppInfoDeps struct {
+	PGDB          *gorm.DB
+	CHDB          *gorm.DB
+	AnalyticsRepo domanalytics.Repository
+	ScheduledRepo domscheduled.Repository
+	Archiver      domanalytics.RunArchiver
+	Scheduler     *infrascheduler.Scheduler
+	Cfg           config.Config
+	Collector     *infraapimetrics.Collector
+}
+
+func NewAppInfoHandler(d AppInfoDeps) *AppInfoHandler {
 	return &AppInfoHandler{
-		pgDB:          pgDB,
-		chDB:          chDB,
-		analyticsRepo: analyticsRepo,
-		scheduledRepo: scheduledRepo,
-		archiver:      archiver,
-		scheduler:     scheduler,
-		collector:     collector,
-		cfg:           cfg,
+		pgDB:          d.PGDB,
+		chDB:          d.CHDB,
+		analyticsRepo: d.AnalyticsRepo,
+		scheduledRepo: d.ScheduledRepo,
+		archiver:      d.Archiver,
+		scheduler:     d.Scheduler,
+		collector:     d.Collector,
+		cfg:           d.Cfg,
 		startedAt:     time.Now(),
 	}
 }

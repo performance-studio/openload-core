@@ -9,9 +9,11 @@ from ...states import AppInfoState
 # Low-level primitives
 # ---------------------------------------------------------------------------
 
+
 def _dot(color: str) -> rx.Component:
     return rx.box(
-        width="8px", height="8px",
+        width="8px",
+        height="8px",
         border_radius="50%",
         background_color=color,
         flex_shrink="0",
@@ -56,6 +58,7 @@ def _skeleton_card(w: str = "100%", h: str = "80px") -> rx.Component:
 # ---------------------------------------------------------------------------
 # System Health strip
 # ---------------------------------------------------------------------------
+
 
 def _service_tile(svc: dict) -> rx.Component:
     return rx.card(
@@ -133,6 +136,7 @@ def _health_section() -> rx.Component:
 # Live Load metrics
 # ---------------------------------------------------------------------------
 
+
 def _metric_tile(label: str, value: rx.Var, color: str = "gray") -> rx.Component:
     return rx.card(
         rx.vstack(
@@ -191,9 +195,10 @@ def _load_section() -> rx.Component:
 # 7-day API activity chart + error code breakdown
 # ---------------------------------------------------------------------------
 
+
 def _error_code_chip(item: dict) -> rx.Component:
     return rx.badge(
-        item["code"].to_string() + " × " + item["count"].to_string(),
+        item["code"].to_string() + " x " + item["count"].to_string(),
         color_scheme=item["color"],
         variant="soft",
         size="2",
@@ -219,7 +224,7 @@ def _history_chart() -> rx.Component:
                             data_key="successes",
                             stroke=rx.color("green", 9),
                             fill=rx.color("green", 3),
-                            name="Success (1xx–3xx)",
+                            name="Success (1xx-3xx)",
                             is_animation_active=False,
                             type_="monotone",
                         ),
@@ -306,6 +311,7 @@ def _history_chart() -> rx.Component:
 # ---------------------------------------------------------------------------
 # Resource Usage panel
 # ---------------------------------------------------------------------------
+
 
 def _mini_bar(pct: rx.Var, color: str = "blue") -> rx.Component:
     return rx.box(
@@ -453,6 +459,7 @@ def _resources_panel() -> rx.Component:
 # Scheduler & Retention panel
 # ---------------------------------------------------------------------------
 
+
 def _policy_block(
     icon: str,
     title: str,
@@ -542,6 +549,7 @@ def _scheduler_panel() -> rx.Component:
 # Bottom two-column row
 # ---------------------------------------------------------------------------
 
+
 def _bottom_row() -> rx.Component:
     return rx.cond(
         AppInfoState.is_loading,
@@ -565,6 +573,7 @@ def _bottom_row() -> rx.Component:
 # ---------------------------------------------------------------------------
 # Page entry point
 # ---------------------------------------------------------------------------
+
 
 @rx.page(route="/app-info", title="App Dashboard", on_load=AppInfoState.load)
 def app_info() -> rx.Component:

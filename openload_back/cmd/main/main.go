@@ -114,7 +114,16 @@ func main() {
 	// a daily cleanup keeping only the last 7 days of data.
 	metricsCollector := infraapimetrics.NewCollector(db)
 
-	appInfoHandler := handlers.NewAppInfoHandler(db, chDB, analyticsRepo, scheduledRepo, archiver, scheduler, cfg, metricsCollector)
+	appInfoHandler := handlers.NewAppInfoHandler(handlers.AppInfoDeps{
+		PGDB:          db,
+		CHDB:          chDB,
+		AnalyticsRepo: analyticsRepo,
+		ScheduledRepo: scheduledRepo,
+		Archiver:      archiver,
+		Scheduler:     scheduler,
+		Cfg:           cfg,
+		Collector:     metricsCollector,
+	})
 
 	// HTTP server — metrics middleware inserted after built-ins, before routes
 	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler, appInfoHandler, metricsCollector.Middleware())

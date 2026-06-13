@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -146,6 +147,20 @@ func (stubArchiverDisabled) Exists(context.Context, string) (bool, error) {
 }
 func (stubArchiverDisabled) Delete(context.Context, string) error { return nil }
 
+// stubArchiverDegraded simulates a configured-but-unreachable archiver (connection error).
+type stubArchiverDegraded struct{}
+
+func (stubArchiverDegraded) Archive(context.Context, string, []domanalytics.HistoryData, []domanalytics.ErrorEvent) error {
+	return nil
+}
+func (stubArchiverDegraded) Restore(context.Context, string) ([]domanalytics.HistoryData, []domanalytics.ErrorEvent, error) {
+	return nil, nil, nil
+}
+func (stubArchiverDegraded) Exists(context.Context, string) (bool, error) {
+	return false, errors.New("connection timeout")
+}
+func (stubArchiverDegraded) Delete(context.Context, string) error { return nil }
+
 // ── test factory ──────────────────────────────────────────────────────────────
 
 func newTestAppInfoHandler(t *testing.T, pgDB, chDB *gorm.DB, archiver domanalytics.RunArchiver) *AppInfoHandler {
@@ -161,7 +176,16 @@ func newTestAppInfoHandler(t *testing.T, pgDB, chDB *gorm.DB, archiver domanalyt
 	collector.Stop()
 
 	cfg := config.Config{Host: "localhost", Port: "8080"}
-	return NewAppInfoHandler(pgDB, chDB, arRepo, scRepo, archiver, sched, cfg, collector)
+	return NewAppInfoHandler(AppInfoDeps{
+		PGDB:          pgDB,
+		CHDB:          chDB,
+		AnalyticsRepo: arRepo,
+		ScheduledRepo: scRepo,
+		Archiver:      archiver,
+		Scheduler:     sched,
+		Cfg:           cfg,
+		Collector:     collector,
+	})
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -286,4 +310,119 @@ func TestGetAppInfo_PostgreSQLDegraded(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "degraded", pgStatus)
+}
+
+// TestGetAppInfo_ClickHouseDegraded verifies that a ClickHouse health-check failure
+// surfaces as "degraded" in the service list without crashing the handler.
+func TestGetAppInfo_ClickHouseDegraded(t *testing.T) {
+	t.Parallel()
+
+	pgDB, pgMock := newAppInfoTestGormDB(t)
+	chDB, chMock := newAppInfoTestGormDB(t)
+
+	pgMock.ExpectExec(`SELECT 1`).WillReturnResult(sqlmock.NewResult(0, 0))
+	chMock.ExpectExec(`SELECT 1`).WillReturnError(assert.AnError)
+	pgMock.ExpectQuery(`SELECT count\(\*\) FROM "projects"`).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	pgMock.ExpectQuery(`SELECT count\(\*\) FROM "services"`).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+
+	h := newTestAppInfoHandler(t, pgDB, chDB, stubArchiverDisabled{})
+
+	app := fiber.New()
+	app.Get("/api/v1/app-info", h.GetAppInfo)
+
+	req := httptest.NewRequest("GET", "/api/v1/app-info", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var body map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+
+	services := body["services"].([]any)
+	var chStatus string
+	for _, svc := range services {
+		m := svc.(map[string]any)
+		if m["name"] == "ClickHouse" {
+			chStatus = m["status"].(string)
+		}
+	}
+	assert.Equal(t, "degraded", chStatus)
+}
+
+// TestGetAppInfo_ArchiverDegraded verifies that a configured-but-failing archiver
+// shows "degraded" (not "disabled") in the S3 service entry.
+func TestGetAppInfo_ArchiverDegraded(t *testing.T) {
+	t.Parallel()
+
+	pgDB, pgMock := newAppInfoTestGormDB(t)
+	chDB, chMock := newAppInfoTestGormDB(t)
+
+	pgMock.ExpectExec(`SELECT 1`).WillReturnResult(sqlmock.NewResult(0, 0))
+	chMock.ExpectExec(`SELECT 1`).WillReturnResult(sqlmock.NewResult(0, 0))
+	pgMock.ExpectQuery(`SELECT count\(\*\) FROM "projects"`).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	pgMock.ExpectQuery(`SELECT count\(\*\) FROM "services"`).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+
+	h := newTestAppInfoHandler(t, pgDB, chDB, stubArchiverDegraded{})
+
+	app := fiber.New()
+	app.Get("/api/v1/app-info", h.GetAppInfo)
+
+	req := httptest.NewRequest("GET", "/api/v1/app-info", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var body map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+
+	services := body["services"].([]any)
+	var s3Status string
+	for _, svc := range services {
+		m := svc.(map[string]any)
+		if m["name"] == "S3 Storage" {
+			s3Status = m["status"].(string)
+		}
+	}
+	assert.Equal(t, "degraded", s3Status)
+}
+
+// TestGetAppInfo_BothDBsDegraded verifies the handler returns 200 and marks both
+// database services "degraded" when both health checks fail simultaneously.
+func TestGetAppInfo_BothDBsDegraded(t *testing.T) {
+	t.Parallel()
+
+	pgDB, pgMock := newAppInfoTestGormDB(t)
+	chDB, chMock := newAppInfoTestGormDB(t)
+
+	pgMock.ExpectExec(`SELECT 1`).WillReturnError(assert.AnError)
+	chMock.ExpectExec(`SELECT 1`).WillReturnError(assert.AnError)
+	pgMock.ExpectQuery(`SELECT count\(\*\) FROM "projects"`).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	pgMock.ExpectQuery(`SELECT count\(\*\) FROM "services"`).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+
+	h := newTestAppInfoHandler(t, pgDB, chDB, stubArchiverDisabled{})
+
+	app := fiber.New()
+	app.Get("/api/v1/app-info", h.GetAppInfo)
+
+	req := httptest.NewRequest("GET", "/api/v1/app-info", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var body map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+
+	statusByName := map[string]string{}
+	for _, svc := range body["services"].([]any) {
+		m := svc.(map[string]any)
+		statusByName[m["name"].(string)] = m["status"].(string)
+	}
+	assert.Equal(t, "degraded", statusByName["PostgreSQL"])
+	assert.Equal(t, "degraded", statusByName["ClickHouse"])
 }
