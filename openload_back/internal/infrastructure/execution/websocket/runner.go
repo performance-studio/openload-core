@@ -1122,7 +1122,7 @@ func dialWebSocket(ctx context.Context, targetURL string, route domexec.RouteDef
 	start := time.Now()
 	conn, resp, err := websocket.Dial(dialCtx, targetURL, &websocket.DialOptions{
 		HTTPHeader: headers,
-		HTTPClient: wsDialClient,
+		HTTPClient: &http.Client{Transport: &http.Transport{}},
 	})
 	dialLatency := float64(time.Since(start).Milliseconds())
 
@@ -1131,17 +1131,6 @@ func dialWebSocket(ctx context.Context, targetURL string, route domexec.RouteDef
 		respHeaders = marshalHeaders(resp.Header)
 	}
 	return conn, resp, reqHeaders, respHeaders, dialLatency, err
-}
-
-// wsDialClient is used for every WebSocket upgrade. DisableKeepAlives forces
-// a fresh TCP connection for each dial so the transport never returns a
-// post-WS socket to the keep-alive pool. Without this, the next Dial reuses
-// the same TCP connection and servers like http4s Blaze reject the second
-// upgrade with 422 (RFC 6455 requires a new TCP connection per handshake).
-var wsDialClient = &http.Client{
-	Transport: &http.Transport{
-		DisableKeepAlives: true,
-	},
 }
 
 func closeAllConnections(connPool map[string]*websocket.Conn) {
