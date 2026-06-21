@@ -54,6 +54,8 @@ func Migrate(db *gorm.DB) error {
 		// api_request_logs — 7-day range scans and status-code grouping
 		`CREATE INDEX IF NOT EXISTS idx_api_request_logs_created_at  ON api_request_logs(created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_api_request_logs_status_code ON api_request_logs(status_code)`,
+		// scheduled_runs.is_active — polled every tick by the scheduler
+		`CREATE INDEX IF NOT EXISTS idx_scheduled_runs_is_active ON scheduled_runs(is_active)`,
 	}
 	for _, ddl := range indexes {
 		if err := db.Exec(ddl).Error; err != nil {
