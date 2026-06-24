@@ -31,5 +31,14 @@ func Open(dsn string) (*gorm.DB, error) {
 		return nil, fmt.Errorf("clickhouse: failed to connect after %d attempts: %w", dbutil.MaxConnAttempts, err)
 	}
 
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(20)
+	sqlDB.SetMaxIdleConns(5)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+
 	return db, nil
 }

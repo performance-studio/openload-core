@@ -49,6 +49,11 @@ type entry struct {
 	At         time.Time
 }
 
+type statsCache struct {
+	history    []DailyAPIStats
+	errorCodes []ErrorCodeCount
+}
+
 // Collector captures API request telemetry asynchronously.
 // Create one with NewCollector; call Stop() on shutdown.
 type Collector struct {
@@ -56,6 +61,9 @@ type Collector struct {
 	buffer chan entry
 	done   chan struct{}
 	once   sync.Once
+
+	statsMu sync.RWMutex
+	stats   statsCache
 }
 
 // NewCollector creates a Collector and starts its background write and cleanup goroutines.
@@ -67,6 +75,7 @@ func NewCollector(db *gorm.DB) *Collector {
 	}
 	go c.writeLoop()
 	go c.cleanupLoop()
+	go c.statsRefreshLoop()
 	return c
 }
 
@@ -181,10 +190,30 @@ func (c *Collector) purgeOld() {
 	}
 }
 
-// Last7DaysStats returns daily success/error aggregates and the top error codes
-// over the previous 7 days for the /app-info activity chart.
-// Uses PostgreSQL-specific syntax (date_trunc, INTERVAL literal) — must run against pgDB.
+// Last7DaysStats returns the most recently computed daily aggregates and top
+// error codes. Results are pre-computed by statsRefreshLoop every 30 seconds
+// so this call never blocks on a DB query.
 func (c *Collector) Last7DaysStats() ([]DailyAPIStats, []ErrorCodeCount) {
+	c.statsMu.RLock()
+	defer c.statsMu.RUnlock()
+	return c.stats.history, c.stats.errorCodes
+}
+
+func (c *Collector) statsRefreshLoop() {
+	c.refreshStats() // populate cache immediately on startup
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			c.refreshStats()
+		case <-c.done:
+			return
+		}
+	}
+}
+
+func (c *Collector) refreshStats() {
 	type dayRow struct {
 		Day       time.Time
 		Successes int64
@@ -234,5 +263,7 @@ func (c *Collector) Last7DaysStats() ([]DailyAPIStats, []ErrorCodeCount) {
 		errCodes = append(errCodes, ErrorCodeCount{Code: r.StatusCode, Count: r.Count})
 	}
 
-	return history, errCodes
+	c.statsMu.Lock()
+	c.stats = statsCache{history: history, errorCodes: errCodes}
+	c.statsMu.Unlock()
 }
