@@ -194,6 +194,38 @@ func (a *runAccumulator) recordMessage(route domexec.RouteDefinition, responseTi
 	a.recordWithKind(route, responseTimeMS, success, statusCode, contentLength, activeUsers, opts.RequestBody, opts.ActualURL, opts.ActualHeaders, opts.ResponseBody, opts.ResponseHeaders, false)
 }
 
+// parseErrorEventURL extracts the path and a JSON-encoded query-param map from a
+// resolved request URL for failed-request error logging. It is intentionally
+// called outside the accumulator lock — url.Parse and json.Marshal are expensive
+// enough that holding a.mu across them serializes all worker goroutines.
+func parseErrorEventURL(actualURL, routePath string) (resolvedPath, queryStr string) {
+	resolvedPath = routePath
+	if actualURL == "" {
+		return resolvedPath, ""
+	}
+	parsed, err := url.Parse(actualURL)
+	if err != nil {
+		return resolvedPath, ""
+	}
+	resolvedPath = parsed.Path
+	qVals := parsed.Query()
+	if len(qVals) == 0 {
+		return resolvedPath, ""
+	}
+	flat := make(map[string]any, len(qVals))
+	for k, v := range qVals {
+		if len(v) == 1 {
+			flat[k] = v[0]
+		} else {
+			flat[k] = v
+		}
+	}
+	if b, err := json.Marshal(flat); err == nil {
+		queryStr = string(b)
+	}
+	return resolvedPath, queryStr
+}
+
 func (a *runAccumulator) recordWithKind(route domexec.RouteDefinition, responseTimeMS float64, success bool, statusCode int, contentLength int, activeUsers int, requestBody, actualURL, actualHeaders, responseBody, responseHeaders string, isHandshake bool) {
 	elapsed := time.Since(a.startedAt).Seconds()
 	ts := math.Floor(elapsed) + 1
@@ -203,6 +235,27 @@ func (a *runAccumulator) recordWithKind(route domexec.RouteDefinition, responseT
 	}
 
 	key := injector.RouteKey(route)
+
+	// Build the failure event's expensive fields (url.Parse + json.Marshal) BEFORE
+	// taking the global lock. Doing this work under a.mu serializes every one of
+	// the (up to 15k) worker goroutines through a URL parse + JSON marshal on each
+	// error, which dominates CPU on error-heavy runs.
+	var errEvent *domexec.ErrorEvent
+	if !success {
+		resolvedPath, queryStr := parseErrorEventURL(actualURL, route.Path)
+		errEvent = &domexec.ErrorEvent{
+			Timestamp:       ts,
+			Method:          route.Method,
+			Path:            resolvedPath,
+			StatusCode:      statusCode,
+			ResponseTimeMS:  responseTimeMS,
+			RequestHeaders:  actualHeaders,
+			QueryParams:     queryStr,
+			RequestBody:     requestBody,
+			ResponseBody:    responseBody,
+			ResponseHeaders: responseHeaders,
+		}
+	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -238,39 +291,8 @@ func (a *runAccumulator) recordWithKind(route domexec.RouteDefinition, responseT
 			routeMetrics.FailHandshakeTimes.Add(responseTimeMS)
 		}
 
-		resolvedPath := route.Path
-		queryStr := ""
-		if actualURL != "" {
-			if parsed, err := url.Parse(actualURL); err == nil {
-				resolvedPath = parsed.Path
-				if qVals := parsed.Query(); len(qVals) > 0 {
-					flat := make(map[string]any, len(qVals))
-					for k, v := range qVals {
-						if len(v) == 1 {
-							flat[k] = v[0]
-						} else {
-							flat[k] = v
-						}
-					}
-					if b, err := json.Marshal(flat); err == nil {
-						queryStr = string(b)
-					}
-				}
-			}
-		}
 		if len(a.errors) < maxStoredErrors {
-			a.errors = append(a.errors, domexec.ErrorEvent{
-				Timestamp:       ts,
-				Method:          route.Method,
-				Path:            resolvedPath,
-				StatusCode:      statusCode,
-				ResponseTimeMS:  responseTimeMS,
-				RequestHeaders:  actualHeaders,
-				QueryParams:     queryStr,
-				RequestBody:     requestBody,
-				ResponseBody:    responseBody,
-				ResponseHeaders: responseHeaders,
-			})
+			a.errors = append(a.errors, *errEvent)
 		}
 	} else {
 		routeMetrics.PassResponseTimes.Add(responseTimeMS)

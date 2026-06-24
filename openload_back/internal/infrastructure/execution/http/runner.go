@@ -176,6 +176,12 @@ func (a *runAccumulator) record(
 
 	key := injector.RouteKey(route)
 
+	// Parse the error URL outside the lock (url.Parse + json.Marshal are costly).
+	var resolvedPath, queryStr string
+	if !success {
+		resolvedPath, queryStr = parseErrorEventURL(actualURL, route.Path)
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -187,7 +193,7 @@ func (a *runAccumulator) record(
 	if !success {
 		routeMetrics.Failures++
 		routeMetrics.FailResponseTimesMS = reservoirSample(routeMetrics.FailResponseTimesMS, responseTimeMS, routeMetrics.Failures, routeReservoirSize)
-		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders, responseBody, responseHeaders)
+		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, resolvedPath, queryStr, actualHeaders, responseBody, responseHeaders)
 	} else {
 		passN := n - routeMetrics.Failures
 		routeMetrics.PassResponseTimesMS = reservoirSample(routeMetrics.PassResponseTimesMS, responseTimeMS, passN, routeReservoirSize)
@@ -217,29 +223,42 @@ func (a *runAccumulator) record(
 // to prevent unbounded memory growth at very high error rates.
 const maxStoredErrors = 10_000
 
-func appendError(a *runAccumulator, ts float64, route domexec.RouteDefinition, statusCode int, responseTimeMS float64, requestBody, actualURL, actualHeaders, responseBody, responseHeaders string) {
-	// Parse actual path and query params from the resolved URL (post-injection).
-	// Query params are serialized as JSON so the frontend can syntax-highlight them.
-	resolvedPath := route.Path
-	queryStr := ""
-	if actualURL != "" {
-		if parsed, err := url.Parse(actualURL); err == nil {
-			resolvedPath = parsed.Path
-			if qVals := parsed.Query(); len(qVals) > 0 {
-				flat := make(map[string]any, len(qVals))
-				for k, v := range qVals {
-					if len(v) == 1 {
-						flat[k] = v[0]
-					} else {
-						flat[k] = v
-					}
-				}
-				if b, err := json.Marshal(flat); err == nil {
-					queryStr = string(b)
-				}
-			}
+// parseErrorEventURL extracts the path and JSON-encoded query-param map from a
+// resolved request URL. Callers run this BEFORE taking the accumulator lock so
+// url.Parse + json.Marshal don't serialize all worker goroutines through a.mu.
+func parseErrorEventURL(actualURL, routePath string) (resolvedPath, queryStr string) {
+	resolvedPath = routePath
+	if actualURL == "" {
+		return resolvedPath, ""
+	}
+	parsed, err := url.Parse(actualURL)
+	if err != nil {
+		return resolvedPath, ""
+	}
+	resolvedPath = parsed.Path
+	qVals := parsed.Query()
+	if len(qVals) == 0 {
+		return resolvedPath, ""
+	}
+	flat := make(map[string]any, len(qVals))
+	for k, v := range qVals {
+		if len(v) == 1 {
+			flat[k] = v[0]
+		} else {
+			flat[k] = v
 		}
 	}
+	if b, err := json.Marshal(flat); err == nil {
+		queryStr = string(b)
+	}
+	return resolvedPath, queryStr
+}
+
+// appendError adds a failed request error to the accumulator, capping at maxStoredErrors
+// to prevent unbounded memory growth at very high error rates.
+// resolvedPath/queryStr must be pre-computed by the caller (via parseErrorEventURL)
+// outside the lock; this function only does the append and must be called under a.mu.
+func appendError(a *runAccumulator, ts float64, route domexec.RouteDefinition, statusCode int, responseTimeMS float64, requestBody, resolvedPath, queryStr, actualHeaders, responseBody, responseHeaders string) {
 	a.errors = append(a.errors, domexec.ErrorEvent{
 		Timestamp:       ts,
 		Method:          route.Method,
@@ -276,6 +295,12 @@ func (a *runAccumulator) recordWithRole(
 
 	key := injector.RouteKeyWithRole(route, role)
 
+	// Parse the error URL outside the lock (url.Parse + json.Marshal are costly).
+	var resolvedPath, queryStr string
+	if !success {
+		resolvedPath, queryStr = parseErrorEventURL(actualURL, route.Path)
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -297,7 +322,7 @@ func (a *runAccumulator) recordWithRole(
 	if !success {
 		routeMetrics.Failures++
 		routeMetrics.FailResponseTimesMS = reservoirSample(routeMetrics.FailResponseTimesMS, responseTimeMS, routeMetrics.Failures, routeReservoirSize)
-		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, actualURL, actualHeaders, responseBody, responseHeaders)
+		appendError(a, ts, route, statusCode, responseTimeMS, requestBody, resolvedPath, queryStr, actualHeaders, responseBody, responseHeaders)
 	} else {
 		passN := n - routeMetrics.Failures
 		routeMetrics.PassResponseTimesMS = reservoirSample(routeMetrics.PassResponseTimesMS, responseTimeMS, passN, routeReservoirSize)
