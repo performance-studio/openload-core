@@ -1119,10 +1119,23 @@ func dialWebSocket(ctx context.Context, targetURL string, route domexec.RouteDef
 	}
 	reqHeaders := marshalHeaders(headers)
 
+	// A fresh transport per dial guarantees a brand-new TCP connection for every
+	// upgrade (servers like Blaze reject a second WS handshake on a reused socket
+	// with 422). The transport is closed immediately after the dial so its
+	// per-connection readLoop/writeLoop goroutines cannot leak: on success the WS
+	// conn is hijacked out of the transport's pool and survives; on failure the
+	// leftover connection is evicted. Without this, every reconnect at high RPS
+	// leaks ~2 goroutines, ballooning to tens of thousands and pinning the CPU.
+	transport := &http.Transport{
+		ForceAttemptHTTP2: false,
+		IdleConnTimeout:   time.Second,
+	}
+	defer transport.CloseIdleConnections()
+
 	start := time.Now()
 	conn, resp, err := websocket.Dial(dialCtx, targetURL, &websocket.DialOptions{
 		HTTPHeader: headers,
-		HTTPClient: &http.Client{Transport: &http.Transport{}},
+		HTTPClient: &http.Client{Transport: transport},
 	})
 	dialLatency := float64(time.Since(start).Milliseconds())
 

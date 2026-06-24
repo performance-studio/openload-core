@@ -169,6 +169,9 @@ func TestLast7DaysStats_ReturnsMappedRows(t *testing.T) {
 	mock.ExpectQuery(`SELECT`).WillReturnRows(codeRows)
 
 	c := &Collector{db: db, buffer: make(chan entry, 4096), done: make(chan struct{})}
+	// refreshStats runs the aggregation queries and populates the cache that
+	// Last7DaysStats serves from.
+	c.refreshStats()
 	history, errCodes := c.Last7DaysStats()
 
 	require.Len(t, history, 1)

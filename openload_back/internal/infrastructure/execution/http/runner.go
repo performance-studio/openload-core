@@ -993,16 +993,6 @@ func executeRouteRequest(
 		bodyBytes = rawTemplateBody
 	}
 
-	// Capture the rendered body string for error logging
-	bodyStr := ""
-	if len(route.BodyPayload) > 0 {
-		if b, err := json.Marshal(route.BodyPayload); err == nil {
-			bodyStr = string(b)
-		}
-	} else if len(rawTemplateBody) > 0 {
-		bodyStr = string(rawTemplateBody)
-	}
-
 	// Decouple from parent deadline to prevent context deadline collision.
 	// Use adaptive timeout based on route-specific timeout or remaining test duration.
 	reqCtx := context.WithoutCancel(ctx)
@@ -1027,23 +1017,22 @@ func executeRouteRequest(
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	// Capture actual request data after all headers are set (post-injection + auto-added).
-	actualHeaders := marshalRequestHeaders(req.Header)
-
 	startedAt = time.Now()
 	response, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return routeRequestResult{}
 		}
+		// Failure path: marshal request headers and body only now (not on the hot
+		// success path where they would be discarded).
 		return routeRequestResult{
 			recorded:       true,
 			responseTimeMS: elapsedMilliseconds(startedAt),
 			success:        false,
 			statusCode:     execstatus.NetworkStatusCode(err),
-			bodyStr:        bodyStr,
+			bodyStr:        renderBodyStr(route, rawTemplateBody),
 			actualURL:      requestURL,
-			actualHeaders:  actualHeaders,
+			actualHeaders:  marshalRequestHeaders(req.Header),
 		}
 	}
 	defer response.Body.Close()
@@ -1064,9 +1053,13 @@ func executeRouteRequest(
 		success := statusOK && validatorOK
 		capturedRespBody := ""
 		capturedRespHeaders := ""
+		errBodyStr := ""
+		errActualHeaders := ""
 		if !success {
 			capturedRespBody = string(body)
 			capturedRespHeaders = marshalRequestHeaders(response.Header)
+			errBodyStr = renderBodyStr(route, rawTemplateBody)
+			errActualHeaders = marshalRequestHeaders(req.Header)
 		}
 		return routeRequestResult{
 			recorded:        true,
@@ -1074,11 +1067,11 @@ func executeRouteRequest(
 			success:         success,
 			statusCode:      response.StatusCode,
 			contentLength:   contentLength,
-			bodyStr:         bodyStr,
+			bodyStr:         errBodyStr,
 			responseBody:    capturedRespBody,
 			responseHeaders: capturedRespHeaders,
 			actualURL:       requestURL,
-			actualHeaders:   actualHeaders,
+			actualHeaders:   errActualHeaders,
 		}
 	}
 
@@ -1089,6 +1082,8 @@ func executeRouteRequest(
 	// server's error message in the Failed Requests Log.
 	var capturedResponseBody string
 	var capturedResponseHeaders string
+	errBodyStr := ""
+	errActualHeaders := ""
 	if !statusOK {
 		const maxResponseBodyBytes = 4096
 		limitedReader := io.LimitedReader{R: response.Body, N: maxResponseBodyBytes}
@@ -1098,6 +1093,8 @@ func executeRouteRequest(
 		}
 		capturedResponseBody = string(bodyBytes)
 		capturedResponseHeaders = marshalRequestHeaders(response.Header)
+		errBodyStr = renderBodyStr(route, rawTemplateBody)
+		errActualHeaders = marshalRequestHeaders(req.Header)
 		// Drain any remaining body so the connection can be reused.
 		io.Copy(io.Discard, response.Body) //nolint:errcheck
 	} else {
@@ -1114,12 +1111,26 @@ func executeRouteRequest(
 		success:         statusOK,
 		statusCode:      response.StatusCode,
 		contentLength:   contentLength,
-		bodyStr:         bodyStr,
+		bodyStr:         errBodyStr,
 		responseBody:    capturedResponseBody,
 		responseHeaders: capturedResponseHeaders,
 		actualURL:       requestURL,
-		actualHeaders:   actualHeaders,
+		actualHeaders:   errActualHeaders,
 	}
+}
+
+// renderBodyStr produces the request-body string used only for failed-request
+// error logging. It is intentionally called on the failure path only — on the
+// hot success path the marshaled body would be discarded.
+func renderBodyStr(route domexec.RouteDefinition, rawTemplateBody []byte) string {
+	if len(route.BodyPayload) > 0 {
+		if b, err := json.Marshal(route.BodyPayload); err == nil {
+			return string(b)
+		}
+	} else if len(rawTemplateBody) > 0 {
+		return string(rawTemplateBody)
+	}
+	return ""
 }
 
 func elapsedMilliseconds(startedAt time.Time) float64 {
