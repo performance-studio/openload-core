@@ -16,6 +16,12 @@ import (
 	"github.com/coder/websocket"
 )
 
+// testWorker returns a workerState for tests: shard 0 plus a real transport so
+// dial paths work.
+func testWorker() *workerState {
+	return &workerState{id: 0, transport: newWSTransport()}
+}
+
 // -- applyInjections (local WS package version) -------------------------------
 
 func TestApplyInjectionsWS_SubstitutesVars(t *testing.T) {
@@ -172,7 +178,7 @@ func TestRecordWithKind_FailureWithQueryParams_ParsesURL(t *testing.T) {
 	acc := newRunAccumulator(nil, nil, 1, 0, 5)
 	route := domexec.RouteDefinition{Method: "GET", Path: "/search"}
 	// actualURL with query params — exercises the qVals > 0 branch.
-	acc.recordMessage(route, 50.0, false, 500, 0, 1, recordOpts{
+	acc.recordMessage(0, route, 50.0, false, 500, 0, 1, recordOpts{
 		ActualURL:    "ws://example.com/search?q=hello&filter=recent",
 		ResponseBody: "error body",
 	})
@@ -188,7 +194,7 @@ func TestRecordWithKind_FailureWithMultiValueQueryParam(t *testing.T) {
 	acc := newRunAccumulator(nil, nil, 1, 0, 5)
 	route := domexec.RouteDefinition{Method: "GET", Path: "/filter"}
 	// URL with multi-value query param (e.g., tag=a&tag=b) → exercises the else branch.
-	acc.recordMessage(route, 10.0, false, 400, 0, 1, recordOpts{
+	acc.recordMessage(0, route, 10.0, false, 400, 0, 1, recordOpts{
 		ActualURL: "ws://example.com/filter?tag=a&tag=b",
 	})
 	result := acc.toResult()
@@ -237,7 +243,7 @@ func TestNewRunAccumulator_WithScenario_RegistersRoutes(t *testing.T) {
 	}
 	acc := newRunAccumulator([]domexec.RouteDefinition{}, []domexec.Scenario{scenario}, 1, 0, 5)
 	// Record a message via the scenario route — it should not panic
-	acc.recordMessage(domexec.RouteDefinition{Method: "GET", Path: "/setup"}, 10.0, true, 200, 0, 1, recordOpts{})
+	acc.recordMessage(0, domexec.RouteDefinition{Method: "GET", Path: "/setup"}, 10.0, true, 200, 0, 1, recordOpts{})
 	snapshot := acc.Snapshot()
 	if len(snapshot.Routes) == 0 {
 		t.Error("expected scenario route to appear in snapshot")
@@ -252,8 +258,8 @@ func TestNewRunAccumulator_WithInitialRoutes(t *testing.T) {
 	}
 	acc := newRunAccumulator(routes, nil, 2, 0, 10)
 	// Recording on pre-registered routes should work
-	acc.recordMessage(routes[0], 5.0, true, 200, 0, 1, recordOpts{})
-	acc.recordMessage(routes[1], 10.0, false, 500, 0, 1, recordOpts{})
+	acc.recordMessage(0, routes[0], 5.0, true, 200, 0, 1, recordOpts{})
+	acc.recordMessage(0, routes[1], 10.0, false, 500, 0, 1, recordOpts{})
 	result := acc.toResult()
 	if len(result.Routes) != 2 {
 		t.Errorf("want 2 routes, got %d", len(result.Routes))
@@ -415,7 +421,7 @@ func TestRecordWithKind_TSExceedsDuration_CapsToMax(t *testing.T) {
 	// durationSec=0 → maxTS=0; ts would be math.Floor(~0s)+1 = 1 > 0 → capped to 0.
 	acc := newRunAccumulator(nil, nil, 1, 0, 0)
 	route := domexec.RouteDefinition{Method: "WS", Path: "/cap"}
-	acc.recordHandshake(route, 1.0, true, 200, 0, 1, recordOpts{})
+	acc.recordHandshake(0, route, 1.0, true, 200, 0, 1, recordOpts{})
 	result := acc.toResult()
 	assert.NotEmpty(t, result.Routes)
 }

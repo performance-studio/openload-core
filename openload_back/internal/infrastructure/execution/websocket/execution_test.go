@@ -46,7 +46,7 @@ func TestExecuteScenarioRoute_HTTPMethod_RecordsMessage(t *testing.T) {
 		Method: "GET", Path: "/",
 		SLA: domexec.RouteSLA{ExpectedStatusCode: 200},
 	}
-	r.executeScenarioRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL)
+	r.executeScenarioRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL, testWorker())
 
 	result := acc.toResult()
 	require.Len(t, result.Routes, 1)
@@ -69,7 +69,7 @@ func TestExecuteScenarioRoute_POSTMethod_RecordsMessage(t *testing.T) {
 		BodyPayload: map[string]any{"name": "test"},
 		SLA:         domexec.RouteSLA{ExpectedStatusCode: 200},
 	}
-	r.executeScenarioRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL)
+	r.executeScenarioRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL, testWorker())
 
 	result := acc.toResult()
 	require.Len(t, result.Routes, 1)
@@ -92,7 +92,7 @@ func TestExecuteScenarioHTTPRoute_SuccessfulRequest(t *testing.T) {
 		Method: "GET", Path: "/",
 		SLA: domexec.RouteSLA{ExpectedStatusCode: 200},
 	}
-	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL)
+	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL, testWorker())
 
 	result := acc.toResult()
 	require.Len(t, result.Routes, 1)
@@ -116,7 +116,7 @@ func TestExecuteScenarioHTTPRoute_NonSuccessStatus_RecordsFailure(t *testing.T) 
 		Method: "GET", Path: "/",
 		SLA: domexec.RouteSLA{ExpectedStatusCode: 200},
 	}
-	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL)
+	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL, testWorker())
 
 	result := acc.toResult()
 	require.Len(t, result.Routes, 1)
@@ -134,7 +134,7 @@ func TestExecuteScenarioHTTPRoute_InvalidURL_RecordsFailure(t *testing.T) {
 		Method: "GET", Path: "/test",
 		SLA: domexec.RouteSLA{ExpectedStatusCode: 200},
 	}
-	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, "http://127.0.0.1:0") // port 0 - connection refused
+	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, "http://127.0.0.1:0", testWorker()) // port 0 - connection refused
 
 	result := acc.toResult()
 	// Should record one failed request (connection refused).
@@ -162,7 +162,7 @@ func TestExecuteScenarioHTTPRoute_WithStaticHeader(t *testing.T) {
 		Headers: map[string]any{"Authorization": "Bearer static-token"},
 		SLA:     domexec.RouteSLA{ExpectedStatusCode: 200},
 	}
-	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL)
+	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL, testWorker())
 
 	assert.Equal(t, "Bearer static-token", gotToken)
 }
@@ -183,7 +183,7 @@ func TestExecuteScenarioRoute_WSMethod_DispatchesToWS(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r.executeScenarioRoute(ctx, route, map[string]string{}, acc, users, srv.URL)
+	r.executeScenarioRoute(ctx, route, map[string]string{}, acc, users, srv.URL, testWorker())
 
 	result := acc.toResult()
 	assert.NotEmpty(t, result.Routes, "WS route should be recorded via executeScenarioRoute")
@@ -210,7 +210,7 @@ func TestExecuteScenarioHTTPRoute_WithBodyTemplate_SendsBody(t *testing.T) {
 		BodyParams:   []domexec.BodyParam{},
 		SLA:          domexec.RouteSLA{ExpectedStatusCode: 200},
 	}
-	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL)
+	r.executeScenarioHTTPRoute(context.Background(), route, map[string]string{}, acc, users, srv.URL, testWorker())
 
 	assert.Contains(t, string(gotBody), "Alice")
 }
@@ -243,7 +243,7 @@ func TestExecuteVU_PreScenarioHTTP_RecordsRequests(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1)
+	r.executeVU(ctx, plan, acc, users, 1, testWorker())
 
 	result := acc.toResult()
 	require.Len(t, result.Routes, 1, "pre-scenario route should be recorded")
@@ -282,7 +282,7 @@ func TestExecuteVU_PostScenarioHTTP_RecordsRequests(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1)
+	r.executeVU(ctx, plan, acc, users, 1, testWorker())
 
 	assert.True(t, postCalled, "post-scenario cleanup route should have been called")
 }
@@ -300,7 +300,7 @@ func TestExecuteVU_NoScenarios_ExitsCleanly(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1) // should return immediately with no routes
+	r.executeVU(ctx, plan, acc, users, 1, testWorker()) // should return immediately with no routes
 
 	result := acc.toResult()
 	assert.Len(t, result.Routes, 0)

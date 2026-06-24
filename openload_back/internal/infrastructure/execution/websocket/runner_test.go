@@ -200,7 +200,7 @@ func TestRouteAccumulatorNilInitialization(t *testing.T) {
 		Path:   "/dynamic",
 	}
 
-	acc.recordMessage(route, 100.0, true, 200, 256, 1, recordOpts{})
+	acc.recordMessage(0, route, 100.0, true, 200, 256, 1, recordOpts{})
 
 	// Verify route accumulator was created
 	snapshot := acc.Snapshot()
@@ -282,7 +282,7 @@ func TestRecordHandshake_CountsAsHandshake(t *testing.T) {
 	t.Parallel()
 	acc := newRunAccumulator([]domexec.RouteDefinition{}, []domexec.Scenario{}, 1, 0, 10)
 	route := domexec.RouteDefinition{Method: "WS", Path: "/ws"}
-	acc.recordHandshake(route, 50.0, true, 101, 0, 1, recordOpts{})
+	acc.recordHandshake(0, route, 50.0, true, 101, 0, 1, recordOpts{})
 
 	snapshot := acc.Snapshot()
 	if len(snapshot.Routes) != 1 {
@@ -297,8 +297,8 @@ func TestRecordHandshake_FailureIncrement(t *testing.T) {
 	t.Parallel()
 	acc := newRunAccumulator([]domexec.RouteDefinition{}, []domexec.Scenario{}, 1, 0, 10)
 	route := domexec.RouteDefinition{Method: "WS", Path: "/ws"}
-	acc.recordHandshake(route, 100.0, false, 0, 0, 1, recordOpts{})
-	acc.recordHandshake(route, 100.0, true, 101, 0, 1, recordOpts{})
+	acc.recordHandshake(0, route, 100.0, false, 0, 0, 1, recordOpts{})
+	acc.recordHandshake(0, route, 100.0, true, 101, 0, 1, recordOpts{})
 
 	snapshot := acc.Snapshot()
 	if snapshot.Routes[0].Requests != 2 {
@@ -324,7 +324,7 @@ func TestToResult_WithRecordedRoute_IncludesStats(t *testing.T) {
 	t.Parallel()
 	acc := newRunAccumulator([]domexec.RouteDefinition{}, []domexec.Scenario{}, 1, 0, 10)
 	route := domexec.RouteDefinition{Method: "GET", Path: "/api"}
-	acc.recordMessage(route, 42.0, true, 200, 512, 1, recordOpts{})
+	acc.recordMessage(0, route, 42.0, true, 200, 512, 1, recordOpts{})
 
 	result := acc.toResult()
 	if len(result.Routes) != 1 {
@@ -341,9 +341,9 @@ func TestToResult_WithRecordedRoute_IncludesStats(t *testing.T) {
 func TestToResult_WithErrors_ReturnsCompletedWithErrors(t *testing.T) {
 	t.Parallel()
 	acc := newRunAccumulator([]domexec.RouteDefinition{}, []domexec.Scenario{}, 1, 0, 5)
-	acc.mu.Lock()
-	acc.errors = append(acc.errors, domexec.ErrorEvent{StatusCode: 500})
-	acc.mu.Unlock()
+	acc.shards[0].mu.Lock()
+	acc.shards[0].errors = append(acc.shards[0].errors, domexec.ErrorEvent{StatusCode: 500})
+	acc.shards[0].mu.Unlock()
 
 	result := acc.toResult()
 	if result.Status != domanalytics.RunStatusCompletedWithErrors {
@@ -359,7 +359,7 @@ func TestToResult_SLACheck_Passes(t *testing.T) {
 		SLA: domexec.RouteSLA{P99LatencyMS: 1000},
 	}
 	// Record a fast response
-	acc.recordMessage(route, 10.0, true, 200, 0, 1, recordOpts{})
+	acc.recordMessage(0, route, 10.0, true, 200, 0, 1, recordOpts{})
 	result := acc.toResult()
 	if result.SLAPassed != 1 {
 		t.Errorf("want SLAPassed=1, got %d", result.SLAPassed)
@@ -374,7 +374,7 @@ func TestToResult_SLACheck_Fails(t *testing.T) {
 		SLA: domexec.RouteSLA{P99LatencyMS: 1},
 	}
 	// Record a slow response
-	acc.recordMessage(route, 5000.0, true, 200, 0, 1, recordOpts{})
+	acc.recordMessage(0, route, 5000.0, true, 200, 0, 1, recordOpts{})
 	result := acc.toResult()
 	if result.SLAFailed != 1 {
 		t.Errorf("want SLAFailed=1, got %d", result.SLAFailed)
@@ -388,11 +388,11 @@ func TestSnapshot_MoreThan100Errors_CapsAtRecentErrorsMax(t *testing.T) {
 	acc := newRunAccumulator(nil, nil, 1, 0, 5)
 	route := domexec.RouteDefinition{Method: "GET", Path: "/err"}
 	// Insert 110 errors directly to trigger the start = n - recentErrorsMax branch.
-	acc.mu.Lock()
+	acc.shards[0].mu.Lock()
 	for i := 0; i < 110; i++ {
-		acc.errors = append(acc.errors, domexec.ErrorEvent{StatusCode: 500})
+		acc.shards[0].errors = append(acc.shards[0].errors, domexec.ErrorEvent{StatusCode: 500})
 	}
-	acc.mu.Unlock()
+	acc.shards[0].mu.Unlock()
 
 	snapshot := acc.Snapshot()
 	assert.LessOrEqual(t, len(snapshot.RecentErrors), 100, "should cap recent errors at 100")
