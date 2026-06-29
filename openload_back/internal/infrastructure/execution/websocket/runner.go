@@ -61,26 +61,26 @@ const historyReservoirSize = 500
 const maxStoredErrors = 10_000
 
 type routeAccumulator struct {
-	Method               string
-	Path                 string
-	ScenarioRole         string
-	Requests             int
-	Failures             int
-	HandshakeRequests    int
-	HandshakeFailures    int
-	MessageRequests      int
-	MessageFailures      int
-	ResponseTimes        *infraexec.Reservoir
-	PassResponseTimes    *infraexec.Reservoir
-	FailResponseTimes    *infraexec.Reservoir
-	HandshakeTimes       *infraexec.Reservoir
-	PassHandshakeTimes   *infraexec.Reservoir
-	FailHandshakeTimes   *infraexec.Reservoir
-	MessageTimes         *infraexec.Reservoir
-	PassMessageTimes     *infraexec.Reservoir
-	FailMessageTimes     *infraexec.Reservoir
-	ContentSizeTotal     int64
-	SLA                  domexec.RouteSLA
+	Method             string
+	Path               string
+	ScenarioRole       string
+	Requests           int
+	Failures           int
+	HandshakeRequests  int
+	HandshakeFailures  int
+	MessageRequests    int
+	MessageFailures    int
+	ResponseTimes      *infraexec.Reservoir
+	PassResponseTimes  *infraexec.Reservoir
+	FailResponseTimes  *infraexec.Reservoir
+	HandshakeTimes     *infraexec.Reservoir
+	PassHandshakeTimes *infraexec.Reservoir
+	FailHandshakeTimes *infraexec.Reservoir
+	MessageTimes       *infraexec.Reservoir
+	PassMessageTimes   *infraexec.Reservoir
+	FailMessageTimes   *infraexec.Reservoir
+	ContentSizeTotal   int64
+	SLA                domexec.RouteSLA
 }
 
 func newRouteAccumulator(method, path string, sla domexec.RouteSLA) *routeAccumulator {
@@ -844,7 +844,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 		acc.recordMessage(ws.id, route, 0, false, 0, 0, int(activeUsers.Load()), recordOpts{})
 		return
 	}
-	bodyBytes, requestBody, err := buildScenarioHTTPBody(route, 0)
+	bodyBytes, requestBody, bodyContentType, err := buildScenarioHTTPBody(route, 0)
 	if err != nil {
 		acc.recordMessage(ws.id, route, 0, false, http.StatusBadRequest, 0, int(activeUsers.Load()), recordOpts{ActualURL: targetURL})
 		return
@@ -863,7 +863,10 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 		req.Header.Set(key, fmt.Sprint(value))
 	}
 	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
-		req.Header.Set("Content-Type", "application/json")
+		if bodyContentType == "" {
+			bodyContentType = "application/json"
+		}
+		req.Header.Set("Content-Type", bodyContentType)
 	}
 	actualHeaders := marshalHeaders(req.Header)
 
@@ -895,7 +898,7 @@ func (r *Runner) executeScenarioHTTPRoute(ctx context.Context, route domexec.Rou
 	acc.recordMessage(ws.id, route, elapsed, success, resp.StatusCode, len(body), int(activeUsers.Load()), recordOpts{RequestBody: requestBody, ActualURL: targetURL, ActualHeaders: actualHeaders, ResponseBody: responseBody, ResponseHeaders: responseHeaders})
 }
 
-func buildScenarioHTTPBody(route domexec.RouteDefinition, iterationCount int) ([]byte, string, error) {
+func buildScenarioHTTPBody(route domexec.RouteDefinition, iterationCount int) ([]byte, string, string, error) {
 	// Precedence: BodyTemplate (if set) > BodyPayload (fallback)
 	// Use cases:
 	//   - BodyTemplate: dynamic content with variable substitution ($param per iteration)
@@ -903,19 +906,19 @@ func buildScenarioHTTPBody(route domexec.RouteDefinition, iterationCount int) ([
 	if strings.TrimSpace(route.BodyTemplate) != "" {
 		renderedBody, err := renderBodyTemplate(route.BodyTemplate, route.BodyParams, iterationCount)
 		if err != nil {
-			return nil, "", err
+			return nil, "", "", err
 		}
-		return []byte(renderedBody), renderedBody, nil
+		return []byte(renderedBody), renderedBody, "", nil
 	}
 
-	bodyBytes, err := injector.BuildRequestBody(route)
+	bodyBytes, contentType, err := injector.BuildRequestBody(route)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if len(bodyBytes) == 0 {
-		return nil, "", nil
+		return nil, "", "", nil
 	}
-	return bodyBytes, string(bodyBytes), nil
+	return bodyBytes, string(bodyBytes), contentType, nil
 }
 
 func renderBodyTemplate(template string, params []domexec.BodyParam, iterationCount int) (string, error) {
@@ -1184,6 +1187,22 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 	}
 	closeReason := route.CloseReason
 
+	// Record the successful handshake the instant the connection is established,
+	// rather than waiting for the first message round-trip or read-timeout window.
+	// Without this, passive routes (and routes whose server is slow to respond)
+	// recorded nothing for the entire read-timeout window (default 5s), so the live
+	// chart was blank for the first few seconds of every run. dialLatency is only
+	// meaningful for a freshly dialled connection — pool-reused connections pass
+	// isNewConn=false and must not skew the handshake distribution with a 0ms entry.
+	if isNewConn && ctx.Err() == nil {
+		hsStatus := route.SLA.ExpectedStatusCode
+		if hsStatus == 0 {
+			hsStatus = 200
+		}
+		acc.recordHandshake(ws.id, route, dialLatency, true, hsStatus, 0, int(activeUsers.Load()),
+			recordOpts{ActualURL: targetURL, ActualHeaders: dialReqHeaders})
+	}
+
 	for time.Now().Before(endTime) {
 		select {
 		case <-ctx.Done():
@@ -1256,16 +1275,9 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 			// Read timed out (context deadline exceeded on readCtx).
 			if errors.Is(err, context.DeadlineExceeded) {
 				if msg == "" && receivedCount == 0 {
-					statusCode := route.SLA.ExpectedStatusCode
-					if statusCode == 0 {
-						statusCode = 200
-					}
-					// Passive websocket routes can intentionally receive no app frames.
-					// Only record the handshake on a fresh connection — pool-reused connections
-					// have dialLatency==0 and would skew the handshake distribution.
-					if isNewConn {
-						acc.recordHandshake(ws.id, route, dialLatency, true, statusCode, 0, int(activeUsers.Load()), recordOpts{ActualURL: targetURL, ActualHeaders: dialReqHeaders})
-					}
+					// Passive route received no app frame within the read window.
+					// The successful handshake was already recorded at connect time,
+					// so just decide whether to keep the run alive or reconnect.
 					if ctx.Err() != nil {
 						_ = conn.Close(closeCode, closeReason)
 						return wsLoopDone
@@ -1461,5 +1473,3 @@ func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition, rotat
 	}
 	return parsedURL.String(), nil
 }
-
-

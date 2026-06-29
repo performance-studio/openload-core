@@ -175,7 +175,7 @@ func TestBuildScenarioHTTPBody(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			bodyBytes, reqBody, err := buildScenarioHTTPBody(tt.route, 0)
+			bodyBytes, reqBody, _, err := buildScenarioHTTPBody(tt.route, 0)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("buildScenarioHTTPBody() error = %v, wantErr %v", err, tt.wantErr)
 			}

@@ -31,11 +31,11 @@ import (
 // routeRequestResult bundles the outcome of a single route execution.
 // Replaces the 8-value return tuple from executeRouteRequest.
 type routeRequestResult struct {
-	recorded       bool
-	responseTimeMS float64
-	success        bool
-	statusCode     int
-	contentLength  int
+	recorded        bool
+	responseTimeMS  float64
+	success         bool
+	statusCode      int
+	contentLength   int
 	bodyStr         string
 	responseBody    string // server response body, captured for failed requests
 	responseHeaders string // server response headers, captured for failed requests
@@ -889,7 +889,7 @@ func executeSetupRouteWithMetrics(
 		return time.Since(start).Seconds() * 1000, false, "", "", "", "", "", 400
 	}
 
-	bodyBytes, err := injector.BuildRequestBody(route)
+	bodyBytes, bodyContentType, err := injector.BuildRequestBody(route)
 	if err != nil {
 		return time.Since(start).Seconds() * 1000, false, requestURL, "", "", "", "", 400
 	}
@@ -897,14 +897,7 @@ func executeSetupRouteWithMetrics(
 	if len(bodyBytes) == 0 && len(rawTemplateBody) > 0 {
 		bodyBytes = rawTemplateBody
 	}
-	bodyStr := ""
-	if len(route.BodyPayload) > 0 {
-		if b, err := json.Marshal(route.BodyPayload); err == nil {
-			bodyStr = string(b)
-		}
-	} else if len(rawTemplateBody) > 0 {
-		bodyStr = string(rawTemplateBody)
-	}
+	bodyStr := string(bodyBytes)
 
 	// Decouple from parent deadline to prevent context deadline collision.
 	// Use adaptive timeout based on route-specific timeout or remaining test duration.
@@ -922,7 +915,7 @@ func executeSetupRouteWithMetrics(
 		req.Header.Set(key, injector.ResolveHeaderValue(value, stableKey, injector.NoRotateIdx))
 	}
 	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", bodyContentTypeOrDefault(bodyContentType))
 	}
 
 	hdrs := marshalRequestHeaders(req.Header)
@@ -966,6 +959,16 @@ func executeSetupRouteWithMetrics(
 	return elapsed, ok, requestURL, hdrs, bodyStr, respBody, respHdrs, code
 }
 
+// bodyContentTypeOrDefault returns the body's Content-Type, defaulting to
+// application/json when the body carries no explicit type (bare JSON object or
+// a raw template body).
+func bodyContentTypeOrDefault(contentType string) string {
+	if contentType == "" {
+		return "application/json"
+	}
+	return contentType
+}
+
 // extractVars runs all route extractors against the response, writing non-empty results into vars.
 // Extraction errors are silently skipped; configure extractors with valid rules at test creation time.
 func extractVars(route domexec.RouteDefinition, statusCode int, header http.Header, body []byte, vars map[string]string) {
@@ -978,7 +981,6 @@ func extractVars(route domexec.RouteDefinition, statusCode int, header http.Head
 		vars[ext.VarName] = val
 	}
 }
-
 
 func executeRouteRequest(
 	ctx context.Context,
@@ -1010,7 +1012,7 @@ func executeRouteRequest(
 		return routeRequestResult{recorded: true, responseTimeMS: elapsedMilliseconds(startedAt), statusCode: 400}
 	}
 
-	bodyBytes, err := injector.BuildRequestBody(route)
+	bodyBytes, bodyContentType, err := injector.BuildRequestBody(route)
 	if err != nil {
 		return routeRequestResult{recorded: true, responseTimeMS: elapsedMilliseconds(startedAt), statusCode: 400, actualURL: requestURL}
 	}
@@ -1039,7 +1041,7 @@ func executeRouteRequest(
 		req.Header.Set(key, injector.ResolveHeaderValue(value, stableKey, injector.NoRotateIdx))
 	}
 	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", bodyContentTypeOrDefault(bodyContentType))
 	}
 
 	startedAt = time.Now()
@@ -1161,5 +1163,3 @@ func renderBodyStr(route domexec.RouteDefinition, rawTemplateBody []byte) string
 func elapsedMilliseconds(startedAt time.Time) float64 {
 	return float64(time.Since(startedAt).Microseconds()) / 1000.0
 }
-
-

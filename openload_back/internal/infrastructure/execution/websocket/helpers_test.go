@@ -307,7 +307,7 @@ func TestBuildScenarioHTTPBody_WithBodyTemplate_RendersJSON(t *testing.T) {
 	route := domexec.RouteDefinition{
 		BodyTemplate: `{"action":"login"}`,
 	}
-	bodyBytes, bodyStr, err := buildScenarioHTTPBody(route, 0)
+	bodyBytes, bodyStr, _, err := buildScenarioHTTPBody(route, 0)
 	require.NoError(t, err)
 	assert.Contains(t, string(bodyBytes), "login")
 	assert.Contains(t, bodyStr, "login")
@@ -319,9 +319,9 @@ func TestBuildScenarioHTTPBody_WithBodyTemplate_AndParams_SubstitutesValues(t *t
 		BodyTemplate: `{"user":"$name"}`,
 		BodyParams:   []domexec.BodyParam{{Name: "name", Values: []string{"alice", "bob"}}},
 	}
-	body0, _, err := buildScenarioHTTPBody(route, 0)
+	body0, _, _, err := buildScenarioHTTPBody(route, 0)
 	require.NoError(t, err)
-	body1, _, err := buildScenarioHTTPBody(route, 1)
+	body1, _, _, err := buildScenarioHTTPBody(route, 1)
 	require.NoError(t, err)
 	assert.Contains(t, string(body0), "alice")
 	assert.Contains(t, string(body1), "bob")
@@ -334,14 +334,14 @@ func TestBuildScenarioHTTPBody_InvalidTemplate_ReturnsError(t *testing.T) {
 		BodyTemplate: `{not valid json $name}`,
 		BodyParams:   []domexec.BodyParam{{Name: "name", Values: []string{"x"}}},
 	}
-	_, _, err := buildScenarioHTTPBody(route, 0)
+	_, _, _, err := buildScenarioHTTPBody(route, 0)
 	assert.Error(t, err)
 }
 
 func TestBuildScenarioHTTPBody_EmptyBodyPayloadAndTemplate_ReturnsNil(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{Method: "GET", Path: "/"}
-	bodyBytes, bodyStr, err := buildScenarioHTTPBody(route, 0)
+	bodyBytes, bodyStr, _, err := buildScenarioHTTPBody(route, 0)
 	require.NoError(t, err)
 	assert.Nil(t, bodyBytes)
 	assert.Empty(t, bodyStr)
@@ -410,7 +410,7 @@ func TestBuildScenarioHTTPBody_UnmarshalableBodyPayload_ReturnsError(t *testing.
 		Path:        "/",
 		BodyPayload: map[string]any{"bad": make(chan int)},
 	}
-	_, _, err := buildScenarioHTTPBody(route, 0)
+	_, _, _, err := buildScenarioHTTPBody(route, 0)
 	assert.Error(t, err)
 }
 

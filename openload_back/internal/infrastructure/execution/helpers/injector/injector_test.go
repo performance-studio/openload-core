@@ -273,17 +273,83 @@ func TestRouteKeyWithRole_WithRole(t *testing.T) {
 func TestBuildRequestBody_Empty_ReturnsNil(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{}
-	b, err := BuildRequestBody(route)
+	b, ct, err := BuildRequestBody(route)
 	require.NoError(t, err)
 	assert.Nil(t, b)
+	assert.Empty(t, ct)
 }
 
 func TestBuildRequestBody_Payload_ReturnsJSON(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{BodyPayload: map[string]any{"key": "value"}}
-	b, err := BuildRequestBody(route)
+	b, ct, err := BuildRequestBody(route)
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"key"`)
+	assert.Empty(t, ct, "bare JSON object carries no explicit content-type")
+}
+
+func TestBuildRequestBody_TextEnvelope_UnwrapsTextBody(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{BodyPayload: map[string]any{
+		"content_type": "text",
+		"text_body":    "hello world",
+	}}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	assert.Equal(t, "hello world", string(b))
+	assert.Equal(t, "text/plain; charset=utf-8", ct)
+}
+
+func TestBuildRequestBody_RawEnvelope_UnwrapsVerbatim(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{BodyPayload: map[string]any{
+		"content_type": "raw",
+		"text_body":    `<xml>hi</xml>`,
+	}}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	assert.Equal(t, `<xml>hi</xml>`, string(b))
+	assert.Empty(t, ct, "raw bodies leave the content-type to the caller/header")
+}
+
+func TestBuildRequestBody_URLEncodedEnvelope_EncodesFields(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{BodyPayload: map[string]any{
+		"content_type": "urlencoded",
+		"fields":       map[string]any{"a": "1", "b": "two words"},
+	}}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	assert.Equal(t, "application/x-www-form-urlencoded", ct)
+	assert.Equal(t, "a=1&b=two+words", string(b))
+}
+
+func TestBuildRequestBody_FormDataEnvelope_WritesMultipart(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{BodyPayload: map[string]any{
+		"content_type": "form-data",
+		"fields":       map[string]any{"name": "alice"},
+	}}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	assert.Contains(t, ct, "multipart/form-data; boundary=")
+	assert.Contains(t, string(b), `name="name"`)
+	assert.Contains(t, string(b), "alice")
+}
+
+func TestBuildRequestBody_ContentTypeKeyWithoutCompanion_TreatedAsJSON(t *testing.T) {
+	t.Parallel()
+	// A genuine JSON body that happens to carry a content_type field but no
+	// text_body/fields companion must NOT be mistaken for an envelope.
+	route := domexec.RouteDefinition{BodyPayload: map[string]any{
+		"content_type": "text",
+		"id":           42,
+	}}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	assert.Empty(t, ct)
+	assert.Contains(t, string(b), `"content_type"`)
+	assert.Contains(t, string(b), `"id"`)
 }
 
 // ── ApplyBodyParams ───────────────────────────────────────────────────────────
@@ -352,4 +418,3 @@ func TestExtractMessageText_ParameterisedTextBody_ExternalIndex(t *testing.T) {
 	assert.Equal(t, "alpha", ExtractMessageText(payload, "k", 0))
 	assert.Equal(t, "beta", ExtractMessageText(payload, "k", 1))
 }
-
