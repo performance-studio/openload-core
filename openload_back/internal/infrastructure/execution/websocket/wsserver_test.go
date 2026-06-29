@@ -491,6 +491,43 @@ func TestExecuteMessageLoop_PassiveRoute_NewConn_RecordsHandshake(t *testing.T) 
 	assert.NotEmpty(t, result.Routes)
 }
 
+// TestExecuteMessageLoop_NewConn_RecordsHandshakeAtConnect proves the handshake
+// is recorded the moment the connection is established — not after the read window.
+// endTime is already in the past, so the message loop body never executes; the only
+// way a handshake can be recorded is at connect time (the Bug #1 fix).
+func TestExecuteMessageLoop_NewConn_RecordsHandshakeAtConnect(t *testing.T) {
+	t.Parallel()
+	srv := newPassiveWSServer(t)
+
+	r := newTestRunner()
+	acc := newRunAccumulator(nil, nil, 1, 0, 5)
+	users := &atomic.Int32{}
+	users.Store(1)
+
+	wsURL := "ws" + srv.URL[len("http"):]
+	route := domexec.RouteDefinition{
+		Method:        "WS",
+		Path:          "/",
+		ReadTimeoutMS: 5000, // long read timeout — pre-fix this test would record nothing
+	}
+
+	conn, _, _, _, dialLatency, err := dialWebSocket(context.Background(), wsURL, route, injector.NoRotateIdx, newWSTransport())
+	require.NoError(t, err)
+	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	// endTime in the past → the for-loop never runs a single iteration.
+	endTime := time.Now().Add(-1 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	defer cancel()
+
+	r.executeMessageLoop(ctx, route, map[string]string{}, acc, users, conn, endTime, wsURL, dialLatency, true, injector.NoRotateIdx, "", testWorker())
+
+	result := acc.toResult()
+	require.NotEmpty(t, result.Routes)
+	assert.Equal(t, 1, result.Routes[0].HandshakeCount, "handshake recorded at connect, before any read")
+	assert.Equal(t, 0, result.Routes[0].Failures)
+}
+
 // -- executeMessageLoop edge cases -------------------------------------------
 
 func TestExecuteMessageLoop_ServerClosesConn_ReturnsReconnect(t *testing.T) {

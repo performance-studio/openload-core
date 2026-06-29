@@ -4,10 +4,13 @@
 package injector
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"mime/multipart"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -165,13 +168,101 @@ func JSONEncodeValue(raw string) string {
 	return string(b)
 }
 
-// BuildRequestBody serialises route.BodyPayload to JSON, returning nil when the
-// payload is empty.
-func BuildRequestBody(route domexec.RouteDefinition) ([]byte, error) {
+// multipartBoundary is a fixed boundary so BuildRequestBody (which writes the
+// multipart body) and the returned Content-Type agree without sharing state.
+const multipartBoundary = "openload-form-boundary"
+
+// BuildRequestBody serialises route.BodyPayload into the bytes to put on the wire
+// and returns the matching Content-Type.
+//
+// The frontend sends a JSON body as a bare object (no content_type key) but wraps
+// every non-JSON body in an envelope:
+//
+//	{"content_type":"text"|"raw"|"binary","text_body":"..."}
+//	{"content_type":"form-data"|"urlencoded","fields":{"k":"v", ...}}
+//
+// Bare objects are marshalled as JSON (Content-Type ""); envelopes are unwrapped
+// into their real wire representation. Returns ("", "", nil)→(nil,"",nil) when the
+// payload is empty. A non-empty contentType is only returned for envelopes; callers
+// fall back to application/json when it is empty.
+func BuildRequestBody(route domexec.RouteDefinition) ([]byte, string, error) {
 	if len(route.BodyPayload) == 0 {
-		return nil, nil
+		return nil, "", nil
 	}
-	return json.Marshal(route.BodyPayload)
+	if body, contentType, ok := renderBodyEnvelope(route.BodyPayload); ok {
+		return body, contentType, nil
+	}
+	b, err := json.Marshal(route.BodyPayload)
+	return b, "", err
+}
+
+// renderBodyEnvelope detects and renders the frontend's non-JSON body envelope.
+// ok is false for a bare JSON object (the caller should marshal it as JSON).
+func renderBodyEnvelope(payload map[string]any) (body []byte, contentType string, ok bool) {
+	ct, _ := payload["content_type"].(string)
+	switch ct {
+	case "text", "raw", "binary":
+		text, has := payload["text_body"]
+		if !has {
+			return nil, "", false
+		}
+		return []byte(fmt.Sprint(text)), bodyTextContentType(ct), true
+	case "urlencoded":
+		fields, has := payload["fields"].(map[string]any)
+		if !has {
+			return nil, "", false
+		}
+		return []byte(encodeFormFields(fields)), "application/x-www-form-urlencoded", true
+	case "form-data":
+		fields, has := payload["fields"].(map[string]any)
+		if !has {
+			return nil, "", false
+		}
+		return renderMultipartFields(fields)
+	}
+	return nil, "", false
+}
+
+// bodyTextContentType maps a text-family content_type token to its MIME type.
+// "raw" returns "" so the caller keeps its application/json default — raw bodies
+// are sent verbatim and the user sets a Content-Type header when they need one.
+func bodyTextContentType(ct string) string {
+	switch ct {
+	case "text":
+		return "text/plain; charset=utf-8"
+	case "binary":
+		return "application/octet-stream"
+	default:
+		return ""
+	}
+}
+
+// encodeFormFields renders fields as application/x-www-form-urlencoded.
+// Values are resolved through ResolveParamValue so {{templates}} and multi-value
+// envelopes behave the same as query/path params. url.Values.Encode sorts keys.
+func encodeFormFields(fields map[string]any) string {
+	vals := url.Values{}
+	for key, raw := range fields {
+		vals.Set(key, ResolveParamValue(raw, "body|form|"+key, NoRotateIdx))
+	}
+	return vals.Encode()
+}
+
+// renderMultipartFields renders fields as multipart/form-data with a fixed boundary.
+func renderMultipartFields(fields map[string]any) ([]byte, string, bool) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	_ = w.SetBoundary(multipartBoundary)
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys) // deterministic field order
+	for _, key := range keys {
+		_ = w.WriteField(key, ResolveParamValue(fields[key], "body|multipart|"+key, NoRotateIdx))
+	}
+	_ = w.Close()
+	return buf.Bytes(), w.FormDataContentType(), true
 }
 
 // BuildRouteURL constructs the fully-resolved request URL from baseURL + route.
@@ -263,7 +354,10 @@ func ExtractMessageText(payload any, stableKey string, rotateIdx int64) string {
 			}
 			return ResolveParamValue(text, stableKey, rotateIdx)
 		}
+		// A bare object (JSON content-type) — send it as JSON, not Go's map[...] format.
+		if b, err := json.Marshal(m); err == nil {
+			return string(b)
+		}
 	}
 	return fmt.Sprintf("%v", payload)
 }
-
