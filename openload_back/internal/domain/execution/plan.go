@@ -83,6 +83,7 @@ type RouteDefinition struct {
 	RotateOnReconnect  bool        // WebSocket: re-resolve round-robin params on every reconnect (token rotation)
 	CloseCode          int         // WebSocket: close frame status code (0 = 1000 Normal Closure)
 	CloseReason        string      // WebSocket: close frame reason text (max 123 bytes)
+	HoldConnection     bool        // WebSocket: hold a passive connection open until the run ends instead of reconnecting on idle read-timeout
 }
 
 type BodyParam struct {

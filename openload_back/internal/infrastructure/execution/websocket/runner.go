@@ -1180,6 +1180,23 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 	}
 	receivedCount := 0
 
+	// Hold mode holds the connection open until the run ends: the read always
+	// blocks on the run deadline (never woken by the idle read-timeout, which in
+	// coder/websocket would close the connection). A real close frame / network
+	// error still reconnects (see the error branches below). Sending is orthogonal:
+	//   - no payload           → send nothing (pure passive hold)
+	//   - payload, no interval → holdSendOnce: main loop sends once, then holds
+	//   - payload + interval   → holdPeriodic: a writer goroutine sends every
+	//     message_interval concurrently with the held read (coder/websocket allows
+	//     one reader + one writer); the main loop itself sends nothing.
+	holdSendOnce := route.HoldConnection && len(route.BodyPayload) > 0 && messageInterval == 0
+	holdPeriodic := route.HoldConnection && len(route.BodyPayload) > 0 && messageInterval > 0
+	if holdPeriodic {
+		writerCtx, cancelWriter := context.WithCancel(ctx)
+		defer cancelWriter()
+		go holdPeriodicWriter(writerCtx, route, vars, conn, messageInterval, rotateIdx)
+	}
+
 	// Determine close frame code/reason for this route.
 	closeCode := websocket.StatusNormalClosure
 	if route.CloseCode > 0 {
@@ -1216,6 +1233,13 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 		msg := injector.ExtractMessageText(route.BodyPayload, bodyStableKey, rotateIdx)
 		msg = domexec.ResolveTemplates(msg, vars)
 		msg = applyInjections(msg, vars)
+		// In hold mode the main loop only sends in the send-once case; passive holds
+		// send nothing and periodic holds send from the writer goroutine. Clearing
+		// msg here also avoids putting a nil/empty BodyPayload's "null"/"{}"
+		// marshalling artifact on the wire.
+		if route.HoldConnection && !holdSendOnce {
+			msg = ""
+		}
 		recordReadFailure := func(responseTimeMS float64, statusCode int) {
 			if msg != "" || receivedCount > 0 {
 				acc.recordMessage(ws.id, route, responseTimeMS, false, statusCode, 0, int(activeUsers.Load()), recordOpts{RequestBody: msg, ActualURL: targetURL, ActualHeaders: dialReqHeaders})
@@ -1241,8 +1265,23 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 			}
 		}
 
-		// Receive response with timeout
-		readCtx, readCancel := ctxWithReadDeadline(ctx, readTimeout)
+		// Receive response with timeout. For a hold route, block the read on the run
+		// deadline instead of the idle read-timeout so the connection is held open
+		// until the run ends (or the server closes) rather than woken every read
+		// window — coder/websocket closes the connection when a Read's context
+		// expires, so a short read-timeout could not hold it. Any periodic sending
+		// is done concurrently by the writer goroutine. coder/websocket auto-pongs
+		// server pings while a Read is in flight, so the server won't drop us on
+		// pong timeout. Because the read deadline then equals the run deadline, an
+		// idle timeout only fires at end-of-run — where ctx.Err() is non-nil and we
+		// return wsLoopDone below.
+		effectiveReadTimeout := readTimeout
+		if route.HoldConnection {
+			if hold := time.Until(endTime) + time.Second; hold > effectiveReadTimeout {
+				effectiveReadTimeout = hold
+			}
+		}
+		readCtx, readCancel := ctxWithReadDeadline(ctx, effectiveReadTimeout)
 		recvStart := time.Now()
 		_, data, err := conn.Read(readCtx)
 		readCancel()
@@ -1342,6 +1381,47 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 
 	_ = conn.Close(closeCode, closeReason)
 	return wsLoopDone
+}
+
+// holdPeriodicWriter sends the route's message every interval on a held
+// connection until ctx is cancelled (the run ended or the read loop returned) or
+// a write fails. It runs concurrently with the main read loop — coder/websocket
+// permits one reader plus one writer — enabling a heartbeat/keepalive while the
+// connection is held open.
+//
+// vars is snapshotted and the message resolved once up front: the read loop may
+// mutate vars via extractors concurrently, so the writer must not read the live
+// map. Successful sends are not recorded (the read loop records on reply, as
+// elsewhere); on a write failure the writer simply stops and lets the read side
+// observe the broken connection and drive the reconnect.
+func holdPeriodicWriter(ctx context.Context, route domexec.RouteDefinition, vars map[string]string, conn *websocket.Conn, interval time.Duration, rotateIdx int64) {
+	bodyStableKey := route.Method + " " + route.Path + "|body"
+	varsCopy := make(map[string]string, len(vars))
+	for k, v := range vars {
+		varsCopy[k] = v
+	}
+	msg := injector.ExtractMessageText(route.BodyPayload, bodyStableKey, rotateIdx)
+	msg = domexec.ResolveTemplates(msg, varsCopy)
+	msg = applyInjections(msg, varsCopy)
+	if msg == "" {
+		return
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		writeCtx, cancel := ctxWithWriteDeadline(ctx, route.TimeoutMS)
+		err := conn.Write(writeCtx, websocket.MessageText, []byte(msg))
+		cancel()
+		if err != nil {
+			return
+		}
+	}
 }
 
 // dialWebSocket opens a WebSocket connection and returns the connection, HTTP upgrade response,

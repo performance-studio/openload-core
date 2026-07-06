@@ -680,6 +680,21 @@ func TestMockBuildExecutionPlan_ValidRequest_BuildsPlan(t *testing.T) {
 	assert.Equal(t, "/health", plan.Routes[0].Path)
 }
 
+func TestMockBuildExecutionPlan_WSHoldConnection_MapsToDomain(t *testing.T) {
+	t.Parallel()
+	uc := newMockUC(&mockAnalyticsRepo{}, &mockAnalyticsTSRepo{})
+	req := buildValidRequest()
+	req.Kind = "websocket"
+	req.Routes = []RouteDefinitionRequest{
+		{Method: "WS", Path: "/ws", Weight: 1, HoldConnection: true,
+			SuccessCriteria: RouteSuccessCriteriaRequest{ExpectedStatusCode: 200, P99LatencyMS: 500}},
+	}
+	plan, err := uc.buildExecutionPlan(req)
+	require.NoError(t, err)
+	require.Len(t, plan.Routes, 1)
+	assert.True(t, plan.Routes[0].HoldConnection, "hold_connection must flow from request DTO through to the execution plan")
+}
+
 func TestMockBuildExecutionPlan_WithScenario_ValidRole_IncludesIt(t *testing.T) {
 	t.Parallel()
 	uc := newMockUC(&mockAnalyticsRepo{}, &mockAnalyticsTSRepo{})

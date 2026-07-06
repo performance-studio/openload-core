@@ -319,6 +319,29 @@ class WebSocketProtocol(ProtocolPlugin):
                     align="start",
                     width="100%",
                 ),
+                rx.hstack(
+                    rx.checkbox(
+                        checked=route.hold_connection,
+                        on_change=LoadTestState.update_active_ws_route_bool(index, "hold_connection"),  # type: ignore[reportCallIssue]
+                    ),
+                    rx.vstack(
+                        rx.text("Maintain connections (hold to end)", size="3", weight="bold"),
+                        rx.text(
+                            "Open each connection once and hold it open until the run ends instead of "
+                            "reconnecting when idle — for connection-capacity / leak tests. An idle read no "
+                            "longer counts as a failure. Leave the message empty to hold passively; set a "
+                            "message to send it once (e.g. a subscribe frame) and then hold; or set a message "
+                            "plus a message interval to send periodically (heartbeat) while holding.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="1",
+                        align="start",
+                    ),
+                    spacing="3",
+                    align="start",
+                    width="100%",
+                ),
                 rx.divider(),
                 self._render_extractors_section(route, index),
                 self._render_injections_section(route, index),

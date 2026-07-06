@@ -1300,6 +1300,7 @@ class LoadTestState(GrpcRouteState):
                 "timeout_ms": int(route.timeout_ms or "0"),
                 "weight": int(route.weight or "100"),
                 "rotate_on_reconnect": bool(route.rotate_on_reconnect),
+                "hold_connection": bool(route.hold_connection),
                 "close_code": int(route.close_code or "1000"),
                 "close_reason": route.close_reason or "",
                 "success_criteria": {
@@ -1741,6 +1742,7 @@ class LoadTestState(GrpcRouteState):
             weight=str(route_config.get("weight", "100")),
             p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "5000")),
             rotate_on_reconnect=bool(route_config.get("rotate_on_reconnect", False)),
+            hold_connection=bool(route_config.get("hold_connection", False)),
             close_code=str(route_config.get("close_code", 1000)),
             close_reason=str(route_config.get("close_reason", "")),
         )

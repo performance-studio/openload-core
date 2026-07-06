@@ -433,3 +433,189 @@ func TestExecuteWebSocketRun_MultiWorker_NoFalse1006AtTestEnd(t *testing.T) {
 			"route %s %s: no false 1006 failures should appear at test end", rr.Method, rr.Path)
 	}
 }
+
+// TestExecuteWebSocketRun_HoldConnection_PassiveRoute_NoReconnectChurn verifies
+// the "hold to end" mode: a passive route (no outbound message) with
+// HoldConnection set must dial once per VU and hold the idle connection open for
+// the whole run instead of reconnecting every read window. The acceptance
+// criterion is total ≈ N (one handshake per VU), zero idle failures, and no
+// per-idle-cycle message records inflating the count.
+func TestExecuteWebSocketRun_HoldConnection_PassiveRoute_NoReconnectChurn(t *testing.T) {
+	srv := newPassiveWSServer(t)
+
+	const numVUs = 4
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "hold-connection-passive",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       numVUs,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:         "WS",
+				Path:           "/",
+				ReadTimeoutMS:  200, // short read window that WOULD churn without hold
+				HoldConnection: true,
+				// No BodyPayload → passive route.
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+	require.Len(t, result.Routes, 1)
+
+	rr := result.Routes[0]
+	// One handshake per VU, held for the whole run — not N×(duration/readTimeout).
+	assert.Equal(t, numVUs, rr.Requests, "held passive route should record exactly one handshake per VU")
+	assert.Equal(t, numVUs, rr.HandshakeCount, "each held connection counts once")
+	assert.Equal(t, 0, rr.MessageCount, "idle held connection should record no messages")
+	assert.Equal(t, 0, rr.Failures, "idle read on a held connection must not be a failure")
+}
+
+// TestExecuteWebSocketRun_HoldConnection_LiveFramesStillRecorded verifies that a
+// held connection which *does* receive server frames still records those frames
+// as messages (so validators keep working) — hold mode only suppresses the idle
+// reconnect, it does not drop real inbound traffic.
+func TestExecuteWebSocketRun_HoldConnection_LiveFramesStillRecorded(t *testing.T) {
+	srv := newPushNThenPassiveServer(t, 3) // push 3 frames, then hold open
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "hold-connection-live",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:         "WS",
+				Path:           "/",
+				ReadTimeoutMS:  200,
+				HoldConnection: true,
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+	require.Len(t, result.Routes, 1)
+
+	rr := result.Routes[0]
+	assert.Equal(t, 1, rr.HandshakeCount, "single held connection, one handshake")
+	assert.Equal(t, 3, rr.MessageCount, "all pushed frames recorded on the held connection")
+	assert.Equal(t, 0, rr.Failures, "pushed frames validate and holding to end is not a failure")
+}
+
+// TestExecuteWebSocketRun_HoldConnection_SendsConfiguredMessage verifies that
+// hold mode still sends a configured payload (e.g. a subscribe frame) once and
+// then holds the socket open — holding and sending are independent concerns, so
+// hold mode does not suppress an intended outbound message.
+func TestExecuteWebSocketRun_HoldConnection_SendsConfiguredMessage(t *testing.T) {
+	srv, got := newExpectMessageThenHoldServer(t)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "hold-connection-send",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:         "WS",
+				Path:           "/",
+				ReadTimeoutMS:  200,
+				HoldConnection: true,
+				BodyPayload:    map[string]any{"text_body": "subscribe"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	select {
+	case msg := <-got:
+		assert.Equal(t, "subscribe", msg, "hold mode must still send the configured payload")
+	default:
+		t.Fatal("server never received the configured message — hold mode wrongly suppressed the send")
+	}
+
+	require.Len(t, result.Routes, 1)
+	rr := result.Routes[0]
+	assert.Equal(t, 1, rr.HandshakeCount, "one held connection")
+	assert.Equal(t, 0, rr.Failures, "send-once-then-hold to end is not a failure")
+}
+
+// TestExecuteWebSocketRun_HoldConnection_PeriodicSend verifies periodic
+// send-while-holding: hold + a payload + message_interval_ms sends a message on
+// each interval for the whole run over a single held connection (no reconnect),
+// and idle reads between sends are not failures.
+func TestExecuteWebSocketRun_HoldConnection_PeriodicSend(t *testing.T) {
+	srv, count := newCountMessagesThenHoldServer(t)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "hold-connection-periodic",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:            "WS",
+				Path:              "/",
+				ReadTimeoutMS:     100,
+				MessageIntervalMS: 300, // send roughly every 300ms
+				HoldConnection:    true,
+				BodyPayload:       map[string]any{"text_body": "ping"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	// ~2s / 300ms ⇒ several messages; assert clearly-periodic (>=3) but tolerant.
+	assert.GreaterOrEqual(t, count.Load(), int64(3), "hold+interval should keep sending on cadence")
+	require.Len(t, result.Routes, 1)
+	rr := result.Routes[0]
+	assert.Equal(t, 1, rr.HandshakeCount, "periodic send holds a single connection — no reconnect churn")
+	assert.Equal(t, 0, rr.Failures, "idle reads between periodic sends are not failures")
+}
+
+// TestExecuteWebSocketRun_HoldConnection_ReconnectsOnServerClose verifies that
+// hold mode still reconnects on a *real* server close (here a 1008 policy
+// violation), so a VU keeps trying to maintain its held connection for the whole
+// run — hold only absorbs idle reads, not genuine disconnects.
+func TestExecuteWebSocketRun_HoldConnection_ReconnectsOnServerClose(t *testing.T) {
+	srv := newPolicyViolationServer(t) // closes every connection with 1008
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "hold-connection-reconnect",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:         "WS",
+				Path:           "/",
+				ReadTimeoutMS:  200,
+				HoldConnection: true,
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+	require.Len(t, result.Routes, 1)
+
+	rr := result.Routes[0]
+	// The server closes each connection, so the VU must redial repeatedly
+	// (throttled by backoff) rather than give up — more than one handshake.
+	assert.GreaterOrEqual(t, rr.HandshakeCount, 2, "VU should reconnect on real server close to maintain load")
+}

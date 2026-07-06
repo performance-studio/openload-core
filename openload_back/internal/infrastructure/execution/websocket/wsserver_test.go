@@ -63,6 +63,61 @@ func newPassiveWSServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// newExpectMessageThenHoldServer upgrades, reads exactly one inbound message
+// (delivering it on the returned channel), then holds the connection open
+// passively until the client or run ends. Used to verify send-then-hold: the VU
+// sends its configured payload once and then holds the socket open.
+func newExpectMessageThenHoldServer(t *testing.T) (*httptest.Server, <-chan string) {
+	t.Helper()
+	got := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "")
+		_, data, err := conn.Read(r.Context())
+		if err != nil {
+			return
+		}
+		select {
+		case got <- string(data):
+		default:
+		}
+		// Hold passively: drain anything further, send nothing.
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, got
+}
+
+// newCountMessagesThenHoldServer upgrades, then counts every inbound message
+// (into the returned atomic counter) while holding the connection open passively.
+// Used to verify periodic send-while-holding.
+func newCountMessagesThenHoldServer(t *testing.T) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	var count atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "")
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+			count.Add(1)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &count
+}
+
 // newCloseImmediatelyServer accepts a WS upgrade then immediately closes (no messages).
 func newCloseImmediatelyServer(t *testing.T) *httptest.Server {
 	t.Helper()
