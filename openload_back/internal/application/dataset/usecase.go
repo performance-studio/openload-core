@@ -7,7 +7,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,14 +51,82 @@ func isPrivateIP(ip net.IP) bool {
 	return false
 }
 
+// parseSSRFCIDRs parses a comma-separated ENV string into CIDR blocks and a hostname set.
+// Items that parse as CIDR or exact IP go into nets; everything else is treated as a hostname.
+func parseSSRFCIDRs(env string) ([]*net.IPNet, map[string]bool) {
+	if env == "" {
+		return nil, nil
+	}
+	var nets []*net.IPNet
+	hosts := make(map[string]bool)
+	for _, item := range strings.Split(env, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		// Try CIDR first
+		_, cidr, err := net.ParseCIDR(item)
+		if err == nil {
+			nets = append(nets, cidr)
+			continue
+		}
+		// Try exact IP → convert to /32 or /128
+		ip := net.ParseIP(item)
+		if ip != nil {
+			if ip.To4() != nil {
+				_, cidr, _ = net.ParseCIDR(item + "/32")
+			} else {
+				_, cidr, _ = net.ParseCIDR(item + "/128")
+			}
+			nets = append(nets, cidr)
+			continue
+		}
+		// Otherwise treat as hostname
+		hosts[item] = true
+	}
+	return nets, hosts
+}
+
+// isAllowedIP checks whether the IP is covered by the SSRF allowlist CIDR blocks.
+func (uc *UseCase) isAllowedIP(ip net.IP) bool {
+	for _, block := range uc.ssrfAllowNets {
+		if block.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBlockedIP checks whether the IP falls inside standard private ranges
+// or the user-supplied blocklist. Allowlist is checked separately (and has priority).
+func (uc *UseCase) isBlockedIP(ip net.IP) bool {
+	if isPrivateIP(ip) {
+		return true
+	}
+	for _, block := range uc.ssrfBlockNets {
+		if block.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 // isSafeURL resolves the target host and rejects private/loopback addresses (SSRF mitigation).
-// A second check occurs at dial time inside newSafeHTTPClient to close the TOCTOU window.
-func isSafeURL(rawURL string) error {
+// Allowlist has priority: if a hostname or IP/CIDR is in ALLOWLIST, the URL is allowed even
+// if it falls into private ranges. A second check occurs at dial time inside newSafeHTTPClient
+// to close the TOCTOU window.
+func (uc *UseCase) isSafeURL(rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
 	host := u.Hostname()
+
+	// Allowlist by hostname — skip all remaining checks.
+	if uc.ssrfAllowHosts[host] {
+		return nil
+	}
+
 	addrs, err := net.LookupHost(host)
 	if err != nil {
 		return fmt.Errorf("DNS lookup failed for %q: %w", host, err)
@@ -66,8 +136,12 @@ func isSafeURL(rawURL string) error {
 		if ip == nil {
 			continue
 		}
-		if isPrivateIP(ip) {
-			return fmt.Errorf("requests to private/loopback addresses are not allowed")
+		// Allowlist by IP/CIDR — skip blocklist check for this address.
+		if uc.isAllowedIP(ip) {
+			continue
+		}
+		if uc.isBlockedIP(ip) {
+			return fmt.Errorf("blocked request to %s: requests to private/loopback addresses are not allowed", rawURL)
 		}
 	}
 	return nil
@@ -122,9 +196,10 @@ func (c *boundedRegexCache) store(pattern string, re *regexp.Regexp) {
 }
 
 // newSafeHTTPClient builds an HTTP client whose DialContext re-validates resolved IPs
-// against the private range blocklist at actual connect time. This eliminates the
-// TOCTOU window between the pre-flight isSafeURL() check and the TCP dial (DNS rebinding).
-func newSafeHTTPClient() *http.Client {
+// against the SSRF blocklist at actual connect time, respecting the allowlist.
+// This eliminates the TOCTOU window between the pre-flight isSafeURL() check and the
+// TCP dial (DNS rebinding).
+func (uc *UseCase) newSafeHTTPClient() *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -132,13 +207,26 @@ func newSafeHTTPClient() *http.Client {
 			if err != nil {
 				return nil, fmt.Errorf("invalid address %q: %w", addr, err)
 			}
+
+			// Allowlist by hostname — skip all remaining checks.
+			if uc.ssrfAllowHosts[host] {
+				return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+			}
+
 			addrs, err := net.DefaultResolver.LookupHost(ctx, host)
 			if err != nil {
 				return nil, fmt.Errorf("DNS lookup failed for %q: %w", host, err)
 			}
 			for _, resolved := range addrs {
 				ip := net.ParseIP(resolved)
-				if ip != nil && isPrivateIP(ip) {
+				if ip == nil {
+					continue
+				}
+				// Allowlist by IP/CIDR — skip blocklist check.
+				if uc.isAllowedIP(ip) {
+					continue
+				}
+				if uc.isBlockedIP(ip) {
 					return nil, fmt.Errorf("blocked connection to private/loopback address %s", resolved)
 				}
 			}
@@ -174,16 +262,30 @@ type UseCase struct {
 	regexCache    *boundedRegexCache
 	executionSem  chan struct{} // limits concurrent dataset executions
 	safeHostCache sync.Map     // host → safeHostEntry (TTL-bounded)
+
+	// SSRF configuration
+	ssrfAllowNets  []*net.IPNet
+	ssrfBlockNets  []*net.IPNet
+	ssrfAllowHosts map[string]bool
+	ssrfBlockHosts map[string]bool
 }
 
 func NewUseCase(repo domdataset.Repository, projectRepo domproj.Repository) *UseCase {
-	return &UseCase{
-		repo:         repo,
-		projectRepo:  projectRepo,
-		httpClient:   newSafeHTTPClient(),
-		regexCache:   newBoundedRegexCache(),
-		executionSem: make(chan struct{}, maxConcurrentExecutions),
+	allowNets, allowHosts := parseSSRFCIDRs(os.Getenv("OPENLOAD_SSRF_ALLOWLIST"))
+	blockNets, blockHosts := parseSSRFCIDRs(os.Getenv("OPENLOAD_SSRF_BLOCKLIST"))
+
+	uc := &UseCase{
+		repo:           repo,
+		projectRepo:    projectRepo,
+		regexCache:     newBoundedRegexCache(),
+		executionSem:   make(chan struct{}, maxConcurrentExecutions),
+		ssrfAllowNets:  allowNets,
+		ssrfBlockNets:  blockNets,
+		ssrfAllowHosts: allowHosts,
+		ssrfBlockHosts: blockHosts,
 	}
+	uc.httpClient = uc.newSafeHTTPClient()
+	return uc
 }
 
 // checkSafeHost wraps isSafeURL with a host-level TTL cache to avoid redundant DNS
@@ -193,7 +295,7 @@ func NewUseCase(repo domdataset.Repository, projectRepo domproj.Repository) *Use
 func (uc *UseCase) checkSafeHost(rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return isSafeURL(rawURL)
+		return uc.isSafeURL(rawURL)
 	}
 	host := u.Hostname()
 	if v, cached := uc.safeHostCache.Load(host); cached {
@@ -202,7 +304,7 @@ func (uc *UseCase) checkSafeHost(rawURL string) error {
 		}
 		// Entry expired — fall through to re-validate.
 	}
-	if err := isSafeURL(rawURL); err != nil {
+	if err := uc.isSafeURL(rawURL); err != nil {
 		return err
 	}
 	uc.safeHostCache.Store(host, safeHostEntry{expiresAt: time.Now().Add(safeHostCacheTTL)})

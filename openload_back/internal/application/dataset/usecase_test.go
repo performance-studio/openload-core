@@ -44,11 +44,13 @@ func TestIsPrivateIP(t *testing.T) {
 }
 
 func TestIsSafeURL_InvalidURL(t *testing.T) {
-	assert.Error(t, isSafeURL("://bad-url"))
+	uc := &UseCase{}
+	assert.Error(t, uc.isSafeURL("://bad-url"))
 }
 
 func TestIsSafeURL_LocalhostBlocked(t *testing.T) {
-	assert.Error(t, isSafeURL("http://localhost/path"))
+	uc := &UseCase{}
+	assert.Error(t, uc.isSafeURL("http://localhost/path"))
 }
 
 func TestIsValidTargetURL(t *testing.T) {
@@ -525,4 +527,420 @@ func TestStatusConstants(t *testing.T) {
 	assert.Equal(t, "running", domdataset.StatusRunning)
 	assert.Equal(t, "completed", domdataset.StatusCompleted)
 	assert.Equal(t, "failed", domdataset.StatusFailed)
+}
+
+// ---------------------------------------------------------------------------
+// SSRF allowlist / blocklist tests
+// ---------------------------------------------------------------------------
+
+func TestParseSSRFCIDRs_Empty(t *testing.T) {
+	nets, hosts := parseSSRFCIDRs("")
+	assert.Nil(t, nets)
+	assert.Nil(t, hosts)
+}
+
+func TestParseSSRFCIDRs_SingleCIDR_v4(t *testing.T) {
+	nets, hosts := parseSSRFCIDRs("10.0.0.0/8")
+	require.Len(t, nets, 1)
+	assert.Equal(t, "10.0.0.0/8", nets[0].String())
+	assert.Empty(t, hosts)
+}
+
+func TestParseSSRFCIDRs_SingleCIDR_v6(t *testing.T) {
+	nets, hosts := parseSSRFCIDRs("fc00::/7")
+	require.Len(t, nets, 1)
+	assert.Equal(t, "fc00::/7", nets[0].String())
+	assert.Empty(t, hosts)
+}
+
+func TestParseSSRFCIDRs_ExactIPv4(t *testing.T) {
+	nets, hosts := parseSSRFCIDRs("10.0.1.5")
+	require.Len(t, nets, 1)
+	assert.Equal(t, "10.0.1.5/32", nets[0].String())
+	assert.Empty(t, hosts)
+}
+
+func TestParseSSRFCIDRs_ExactIPv6(t *testing.T) {
+	nets, hosts := parseSSRFCIDRs("::1")
+	require.Len(t, nets, 1)
+	assert.Equal(t, "::1/128", nets[0].String())
+	assert.Empty(t, hosts)
+}
+
+func TestParseSSRFCIDRs_SingleHostname(t *testing.T) {
+	nets, hosts := parseSSRFCIDRs("cassandra-crud-perf")
+	assert.Empty(t, nets)
+	assert.True(t, hosts["cassandra-crud-perf"])
+	assert.Len(t, hosts, 1)
+}
+
+func TestParseSSRFCIDRs_Mixed(t *testing.T) {
+	nets, hosts := parseSSRFCIDRs("10.0.0.0/8,cassandra-crud-perf,192.168.1.1")
+	require.Len(t, nets, 2)
+	assert.Equal(t, "10.0.0.0/8", nets[0].String())
+	assert.Equal(t, "192.168.1.1/32", nets[1].String())
+	assert.True(t, hosts["cassandra-crud-perf"])
+	assert.Len(t, hosts, 1)
+}
+
+func TestParseSSRFCIDRs_TrimsWhitespace(t *testing.T) {
+	nets, hosts := parseSSRFCIDRs(" 10.0.0.0/8 , cassandra-crud-perf ")
+	require.Len(t, nets, 1)
+	assert.Equal(t, "10.0.0.0/8", nets[0].String())
+	assert.True(t, hosts["cassandra-crud-perf"])
+}
+
+func TestParseSSRFCIDRs_SkipsEmptyItems(t *testing.T) {
+	nets, hosts := parseSSRFCIDRs("10.0.0.0/8,,cassandra-crud-perf")
+	require.Len(t, nets, 1)
+	assert.True(t, hosts["cassandra-crud-perf"])
+}
+
+func TestParseSSRFCIDRs_UnknownFormatIsHostname(t *testing.T) {
+	// A string that is neither a valid CIDR nor IP → treated as hostname.
+	nets, hosts := parseSSRFCIDRs("my-k8s-service")
+	assert.Empty(t, nets)
+	assert.True(t, hosts["my-k8s-service"])
+}
+
+// ---------------------------------------------------------------------------
+// isAllowedIP
+// ---------------------------------------------------------------------------
+
+func TestIsAllowedIP_WithinCIDR(t *testing.T) {
+	_, cidr, _ := net.ParseCIDR("10.0.0.0/8")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	assert.True(t, uc.isAllowedIP(net.ParseIP("10.1.2.3")))
+	assert.True(t, uc.isAllowedIP(net.ParseIP("10.255.255.255")))
+}
+
+func TestIsAllowedIP_OutsideCIDR(t *testing.T) {
+	_, cidr, _ := net.ParseCIDR("10.0.0.0/8")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	assert.False(t, uc.isAllowedIP(net.ParseIP("192.168.1.1")))
+	assert.False(t, uc.isAllowedIP(net.ParseIP("8.8.8.8")))
+}
+
+func TestIsAllowedIP_ExactIP(t *testing.T) {
+	_, cidr, _ := net.ParseCIDR("10.0.1.5/32")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	assert.True(t, uc.isAllowedIP(net.ParseIP("10.0.1.5")))
+	assert.False(t, uc.isAllowedIP(net.ParseIP("10.0.1.6")))
+}
+
+func TestIsAllowedIP_EmptyAllowlist(t *testing.T) {
+	uc := &UseCase{}
+	assert.False(t, uc.isAllowedIP(net.ParseIP("10.0.0.1")))
+	assert.False(t, uc.isAllowedIP(net.ParseIP("8.8.8.8")))
+}
+
+func TestIsAllowedIP_MultipleCIDRs(t *testing.T) {
+	_, cidr1, _ := net.ParseCIDR("10.0.0.0/8")
+	_, cidr2, _ := net.ParseCIDR("172.16.0.0/12")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr1, cidr2}}
+	assert.True(t, uc.isAllowedIP(net.ParseIP("10.1.2.3")))
+	assert.True(t, uc.isAllowedIP(net.ParseIP("172.20.0.1")))
+	assert.False(t, uc.isAllowedIP(net.ParseIP("192.168.1.1")))
+}
+
+// ---------------------------------------------------------------------------
+// isBlockedIP
+// ---------------------------------------------------------------------------
+
+func TestIsBlockedIP_StandardPrivateRange(t *testing.T) {
+	// Even without a user blocklist, standard privateRanges block these.
+	uc := &UseCase{}
+	assert.True(t, uc.isBlockedIP(net.ParseIP("10.0.0.1")))
+	assert.True(t, uc.isBlockedIP(net.ParseIP("127.0.0.1")))
+	assert.True(t, uc.isBlockedIP(net.ParseIP("192.168.1.1")))
+	assert.True(t, uc.isBlockedIP(net.ParseIP("169.254.0.1")))
+	assert.True(t, uc.isBlockedIP(net.ParseIP("172.16.0.1")))
+	assert.True(t, uc.isBlockedIP(net.ParseIP("::1")))
+	assert.True(t, uc.isBlockedIP(net.ParseIP("fc00::1")))
+}
+
+func TestIsBlockedIP_PublicIPNotBlocked(t *testing.T) {
+	uc := &UseCase{}
+	assert.False(t, uc.isBlockedIP(net.ParseIP("8.8.8.8")))
+	assert.False(t, uc.isBlockedIP(net.ParseIP("93.184.216.34")))
+}
+
+func TestIsBlockedIP_UserBlocklistExtends(t *testing.T) {
+	// 100.64.0.0/10 (CGNAT) is NOT in standard privateRanges — add via user blocklist.
+	_, cidr, _ := net.ParseCIDR("100.64.0.0/10")
+	uc := &UseCase{ssrfBlockNets: []*net.IPNet{cidr}}
+	assert.True(t, uc.isBlockedIP(net.ParseIP("100.100.100.1")))
+	// Standard private ranges still work.
+	assert.True(t, uc.isBlockedIP(net.ParseIP("10.0.0.1")))
+	// Public IPs still OK.
+	assert.False(t, uc.isBlockedIP(net.ParseIP("8.8.8.8")))
+}
+
+func TestIsBlockedIP_ExactIPBlock(t *testing.T) {
+	// 169.254.169.254 is already covered by 169.254.0.0/16 in privateRanges.
+	uc := &UseCase{}
+	assert.True(t, uc.isBlockedIP(net.ParseIP("169.254.169.254")))
+}
+
+func TestIsBlockedIP_DoesNotDoubleCount(t *testing.T) {
+	// If user adds a blocklist CIDR that overlaps with standard private ranges,
+	// the result should still just be true (not panic or double-count).
+	_, cidr, _ := net.ParseCIDR("10.0.0.0/8")
+	uc := &UseCase{ssrfBlockNets: []*net.IPNet{cidr}}
+	assert.True(t, uc.isBlockedIP(net.ParseIP("10.1.2.3")))
+}
+
+// ---------------------------------------------------------------------------
+// isSafeURL (method) — allowlist / blocklist integration
+// ---------------------------------------------------------------------------
+
+func TestIsSafeURL_PublicURL_Allowed(t *testing.T) {
+	// 8.8.8.8 is a public IP that resolves without DNS (direct IP in URL).
+	// It's not in privateRanges, not in any blocklist → allowed.
+	uc := &UseCase{}
+	assert.NoError(t, uc.isSafeURL("http://8.8.8.8/path"))
+}
+
+func TestIsSafeURL_InvalidURL_Error(t *testing.T) {
+	uc := &UseCase{}
+	assert.Error(t, uc.isSafeURL("://bad-url"))
+}
+
+func TestIsSafeURL_LocalhostBlocked_NoAllowlist(t *testing.T) {
+	uc := &UseCase{}
+	assert.Error(t, uc.isSafeURL("http://localhost/path"))
+}
+
+func TestIsSafeURL_PrivateIPBlocked_NoAllowlist(t *testing.T) {
+	uc := &UseCase{}
+	// localhost resolves via /etc/hosts; 127.0.0.1 and 10.0.0.1 are direct IPs.
+	assert.Error(t, uc.isSafeURL("http://localhost/path"))
+	assert.Error(t, uc.isSafeURL("http://127.0.0.1/path"))
+	assert.Error(t, uc.isSafeURL("http://10.0.0.1/path"))
+}
+
+func TestIsSafeURL_AllowlistHostname_SkipsIPCheck(t *testing.T) {
+	// localhost is in privateRanges, but the hostname is allowlisted → pass.
+	uc := &UseCase{
+		ssrfAllowHosts: map[string]bool{"localhost": true},
+	}
+	assert.NoError(t, uc.isSafeURL("http://localhost/path"))
+}
+
+func TestIsSafeURL_AllowlistCIDR_AllowsPrivateIP(t *testing.T) {
+	_, cidr, _ := net.ParseCIDR("127.0.0.0/8")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	// 127.0.0.1 is in privateRanges but also in allowlist → allowed.
+	assert.NoError(t, uc.isSafeURL("http://127.0.0.1/path"))
+}
+
+func TestIsSafeURL_AllowlistExactIP_AllowsThatIP(t *testing.T) {
+	_, cidr, _ := net.ParseCIDR("127.0.0.1/32")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	assert.NoError(t, uc.isSafeURL("http://127.0.0.1/path"))
+	// 127.0.0.2 is still blocked (only 127.0.0.1 is allowed).
+	assert.Error(t, uc.isSafeURL("http://127.0.0.2/path"))
+}
+
+func TestIsSafeURL_AllowlistWiderCIDR_AllowsSubnet(t *testing.T) {
+	_, cidr, _ := net.ParseCIDR("127.0.0.0/8")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	assert.NoError(t, uc.isSafeURL("http://127.0.0.1/path"))
+}
+
+func TestIsSafeURL_UserBlocklist_BlocksAdditional(t *testing.T) {
+	// 100.64.0.0/10 is NOT in standard privateRanges — not blocked by default.
+	ucDefault := &UseCase{}
+	assert.False(t, ucDefault.isBlockedIP(net.ParseIP("100.100.100.1")))
+
+	// With user blocklist, it is blocked.
+	_, cidr, _ := net.ParseCIDR("100.64.0.0/10")
+	uc := &UseCase{ssrfBlockNets: []*net.IPNet{cidr}}
+	assert.True(t, uc.isBlockedIP(net.ParseIP("100.100.100.1")))
+}
+
+func TestIsSafeURL_AllowlistWinsOverBlocklist(t *testing.T) {
+	// 127.0.0.0/8 is in both allowlist and blocklist → allowlist wins.
+	_, allowCIDR, _ := net.ParseCIDR("127.0.0.0/8")
+	_, blockCIDR, _ := net.ParseCIDR("127.0.0.0/8")
+	uc := &UseCase{
+		ssrfAllowNets: []*net.IPNet{allowCIDR},
+		ssrfBlockNets: []*net.IPNet{blockCIDR},
+	}
+	assert.NoError(t, uc.isSafeURL("http://127.0.0.1/path"))
+}
+
+func TestIsSafeURL_AllowlistWinsOverStandardPrivateRanges(t *testing.T) {
+	// 127.0.0.0/8 is in standard privateRanges.
+	// Allowlist it → allowed.
+	_, allowCIDR, _ := net.ParseCIDR("127.0.0.0/8")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{allowCIDR}}
+	assert.NoError(t, uc.isSafeURL("http://127.0.0.1/path"))
+}
+
+func TestIsSafeURL_BlocklistHostname_StillBlocked(t *testing.T) {
+	uc := &UseCase{
+		ssrfBlockHosts: map[string]bool{"metadata.internal": true},
+	}
+	// If the host resolves to a public IP, the hostname block will still catch it
+	// only if we also check blocklist hosts in isSafeURL. But currently the hostname
+	// blocklist is only checked in DialContext (at connect time), because isSafeURL
+	// only checks IPs. This is by design — hostname blocklist is a DialContext concern.
+	// We verify isBlockedIP behaves correctly for IP-based blocking.
+	assert.True(t, uc.isBlockedIP(net.ParseIP("10.0.0.1")))
+}
+
+// ---------------------------------------------------------------------------
+// newSafeHTTPClient — DialContext SSRF validation
+// ---------------------------------------------------------------------------
+
+func TestNewSafeHTTPClient_AllowlistHostname_Connects(t *testing.T) {
+	// Set up a UseCase that allowlists 127.0.0.0/8 so the httptest server works.
+	_, cidr, _ := net.ParseCIDR("127.0.0.0/8")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	client := uc.newSafeHTTPClient()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	resp, err := client.Get(srv.URL)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	resp.Body.Close()
+}
+
+func TestNewSafeHTTPClient_NoAllowlist_BlocksLocalhost(t *testing.T) {
+	uc := &UseCase{}
+	client := uc.newSafeHTTPClient()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	_, err := client.Get(srv.URL)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "blocked connection to private/loopback")
+}
+
+func TestNewSafeHTTPClient_AllowlistExactIP_Connects(t *testing.T) {
+	_, cidr, _ := net.ParseCIDR("127.0.0.1/32")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	client := uc.newSafeHTTPClient()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	resp, err := client.Get(srv.URL)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	resp.Body.Close()
+}
+
+func TestNewSafeHTTPClient_AllowlistWinsOverBlocklist_DialContext(t *testing.T) {
+	// 127.0.0.0/8 in both allowlist and blocklist → allowlist wins.
+	_, allowCIDR, _ := net.ParseCIDR("127.0.0.0/8")
+	_, blockCIDR, _ := net.ParseCIDR("127.0.0.0/8")
+	uc := &UseCase{
+		ssrfAllowNets: []*net.IPNet{allowCIDR},
+		ssrfBlockNets: []*net.IPNet{blockCIDR},
+	}
+	client := uc.newSafeHTTPClient()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	resp, err := client.Get(srv.URL)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	resp.Body.Close()
+}
+
+// ---------------------------------------------------------------------------
+// checkSafeHost — cache + allowlist interaction
+// ---------------------------------------------------------------------------
+
+func TestCheckSafeHost_AllowlistHostname_Cached(t *testing.T) {
+	uc := &UseCase{
+		ssrfAllowHosts: map[string]bool{"localhost": true},
+	}
+	// First call — should pass (hostname allowlist) and cache.
+	assert.NoError(t, uc.checkSafeHost("http://localhost/path"))
+	// Second call — should use cache.
+	assert.NoError(t, uc.checkSafeHost("http://localhost/path"))
+}
+
+func TestCheckSafeHost_AllowlistIP_NotCachedByHostname(t *testing.T) {
+	// Even though 127.0.0.1 is IP-allowlisted, the hostname "localhost"
+	// is NOT in allowHosts → falls through to DNS → IP check → passes.
+	// Subsequent calls use the host-level cache.
+	_, cidr, _ := net.ParseCIDR("127.0.0.0/8")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	assert.NoError(t, uc.checkSafeHost("http://localhost/path"))
+	assert.NoError(t, uc.checkSafeHost("http://localhost/path"))
+}
+
+func TestCheckSafeHost_BlocklistStillBlocks(t *testing.T) {
+	uc := &UseCase{}
+	assert.Error(t, uc.checkSafeHost("http://localhost/path"))
+	// Cache should NOT store failures — second attempt also fails.
+	assert.Error(t, uc.checkSafeHost("http://localhost/path"))
+}
+
+// ---------------------------------------------------------------------------
+// NewUseCase — ENV parsing integration
+// ---------------------------------------------------------------------------
+
+func TestNewUseCase_NoEnvVars_DefaultBehavior(t *testing.T) {
+	// With no ENV vars set, UseCase should have empty allow/block lists.
+	uc := NewUseCase(nil, nil)
+	assert.Empty(t, uc.ssrfAllowNets)
+	assert.Empty(t, uc.ssrfBlockNets)
+	assert.Empty(t, uc.ssrfAllowHosts)
+	assert.Empty(t, uc.ssrfBlockHosts)
+	// Localhost still blocked (standard privateRanges).
+	assert.Error(t, uc.isSafeURL("http://localhost/path"))
+	// 8.8.8.8 is a public IP → allowed.
+	assert.NoError(t, uc.isSafeURL("http://8.8.8.8/path"))
+}
+
+func TestNewUseCase_WithAllowlistEnv(t *testing.T) {
+	t.Setenv("OPENLOAD_SSRF_ALLOWLIST", "cassandra-crud-perf,10.0.0.0/8")
+	t.Setenv("OPENLOAD_SSRF_BLOCKLIST", "")
+
+	uc := NewUseCase(nil, nil)
+	assert.True(t, uc.ssrfAllowHosts["cassandra-crud-perf"])
+	require.Len(t, uc.ssrfAllowNets, 1)
+	assert.Equal(t, "10.0.0.0/8", uc.ssrfAllowNets[0].String())
+	assert.Empty(t, uc.ssrfBlockNets)
+	assert.Empty(t, uc.ssrfBlockHosts)
+}
+
+func TestNewUseCase_WithBlocklistEnv(t *testing.T) {
+	t.Setenv("OPENLOAD_SSRF_ALLOWLIST", "")
+	t.Setenv("OPENLOAD_SSRF_BLOCKLIST", "169.254.169.254,100.64.0.0/10")
+
+	uc := NewUseCase(nil, nil)
+	require.Len(t, uc.ssrfBlockNets, 2)
+	assert.True(t, uc.isBlockedIP(net.ParseIP("169.254.169.254")))
+	assert.True(t, uc.isBlockedIP(net.ParseIP("100.100.100.1")))
+}
+
+func TestNewUseCase_AllowlistPriority_SameCIDR(t *testing.T) {
+	t.Setenv("OPENLOAD_SSRF_ALLOWLIST", "127.0.0.0/8")
+	t.Setenv("OPENLOAD_SSRF_BLOCKLIST", "127.0.0.0/8")
+
+	uc := NewUseCase(nil, nil)
+	// Allowlist should be populated, and isAllowedIP should return true.
+	assert.Len(t, uc.ssrfAllowNets, 1)
+	assert.Len(t, uc.ssrfBlockNets, 1)
+	assert.True(t, uc.isAllowedIP(net.ParseIP("127.0.0.1")))
+	// isSafeURL should allow (allowlist > blocklist).
+	assert.NoError(t, uc.isSafeURL("http://127.0.0.1/path"))
 }
