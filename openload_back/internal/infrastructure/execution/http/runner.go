@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1314,6 +1315,15 @@ func extractHookVar(ext domexec.Extractor, statusCode int, headers http.Header, 
 		_ = seqExt.ValidateRule() // best-effort; non-regex rules are fine
 		val, err := seqExt.Extract(statusCode, headers, body)
 		if err == nil && val != "" {
+			// stringify() in the sequence package JSON-encodes slices/arrays.
+			// Detect a JSON array string and parse it back into []interface{}
+			// so ResolvePreHookPathParams can iterate individual elements.
+			if strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]") {
+				var arr []interface{}
+				if json.Unmarshal([]byte(val), &arr) == nil {
+					return arr
+				}
+			}
 			return val
 		}
 		return nil
