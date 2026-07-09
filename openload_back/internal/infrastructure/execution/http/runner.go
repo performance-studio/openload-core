@@ -708,7 +708,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 			hookClient.Timeout = 30 * time.Second
 		}
 		var err error
-		preHookVars, err = executeGlobalHook(ctx, hookClient, *plan.GlobalPreHook)
+		preHookVars, err = ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPreHook)
 		if err != nil && plan.GlobalPreHook.AbortOnFailure {
 			return domexec.Result{}, fmt.Errorf("global pre-hook failed: %w", err)
 		}
@@ -883,7 +883,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 			hookClient.Timeout = 30 * time.Second
 		}
 		// Post-hook failure is non-fatal — log but don't abort.
-		if _, err := executeGlobalHook(ctx, hookClient, *plan.GlobalPostHook); err != nil {
+		if _, err := ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPostHook); err != nil {
 			log.Printf("global post-hook warning: %v", err)
 		}
 	}
@@ -1203,11 +1203,11 @@ func elapsedMilliseconds(startedAt time.Time) float64 {
 	return float64(time.Since(startedAt).Microseconds()) / 1000.0
 }
 
-// executeGlobalHook runs all routes in a GlobalHook once, serially.
+// ExecuteGlobalHook runs all routes in a GlobalHook once, serially.
 // It extracts variables from responses using the route's extractors and returns
 // a PreHookResult (map[string]any). Scalar extractor values are stored as strings;
 // JSONPath results that are arrays are stored as []any for path-params round-robin.
-func executeGlobalHook(ctx context.Context, client *http.Client, hook domexec.GlobalHook) (domexec.PreHookResult, error) {
+func ExecuteGlobalHook(ctx context.Context, client *http.Client, hook domexec.GlobalHook) (domexec.PreHookResult, error) {
 	result := domexec.PreHookResult{}
 	vars := make(map[string]string) // used for {{var}} template resolution between hook routes
 
