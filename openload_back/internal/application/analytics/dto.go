@@ -24,6 +24,13 @@ type CreateRunRequest struct {
 	CronExpression             string                   `json:"cron_expression,omitempty"`
 	ProjectID                  *uint                    `json:"-"`
 	ServiceID                  *uint                    `json:"-"`
+
+	// Global hooks — one-shot setup/teardown for the entire run.
+	GlobalPreHook  *GlobalHookRequest  `json:"global_pre_hook,omitempty"`
+	GlobalPostHook *GlobalHookRequest  `json:"global_post_hook,omitempty"`
+
+	// Composite run — multiple sub-runs.
+	SubRuns []SubRunRequest `json:"sub_runs,omitempty"`
 }
 
 type LoadShapeRequest struct {
@@ -94,6 +101,27 @@ type ScenarioRequest struct {
 	Order     int                      `json:"order"`
 	TargetURL string                   `json:"target_url"`
 	Routes    []RouteDefinitionRequest `json:"routes"`
+}
+
+// GlobalHookRequest is the DTO for a one-shot setup or teardown phase.
+type GlobalHookRequest struct {
+	TargetURL      string                   `json:"target_url"`
+	TimeoutSeconds int                      `json:"timeout_seconds,omitempty"`
+	RetryCount     int                      `json:"retry_count,omitempty"`
+	AbortOnFailure bool                     `json:"abort_on_failure,omitempty"`
+	Routes         []RouteDefinitionRequest `json:"routes"`
+}
+
+// SubRunRequest is the DTO for one arm of a composite load test.
+type SubRunRequest struct {
+	Name              string                   `json:"name"`
+	Kind              string                   `json:"kind"`
+	TargetURL         string                   `json:"target_url"`
+	LoadMode          string                   `json:"load_mode"`
+	LoadShape         LoadShapeRequest         `json:"load_shape"`
+	StartAfterSeconds int                      `json:"start_after_seconds,omitempty"`
+	Routes            []RouteDefinitionRequest `json:"routes"`
+	Scenarios         []ScenarioRequest        `json:"scenarios,omitempty"`
 }
 
 // ExecutionsPaginatedResponse is the response DTO for the paginated execution history endpoint.

@@ -315,20 +315,17 @@ class ProjectState(rx.State):
 
     # gRPC methods
     def add_grpc_method(self):
-
         methods = deepcopy(self.s_grpc_methods)
         methods.append({"name": "", "description": "", "request_type": "", "response_type": ""})
         self.s_grpc_methods = methods
 
     def remove_grpc_method(self, idx: int):
-
         methods = deepcopy(self.s_grpc_methods)
         if 0 <= idx < len(methods):
             methods.pop(idx)
         self.s_grpc_methods = methods
 
     def update_grpc_method(self, idx: int, field: str, value: str):
-
         methods = deepcopy(self.s_grpc_methods)
         if 0 <= idx < len(methods):
             methods[idx][field] = value

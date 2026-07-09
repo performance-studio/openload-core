@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -643,6 +644,31 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 	activeUsers := atomic.Int32{}
 	var wg sync.WaitGroup
 
+	// ── Global Pre-Hook (one-shot, before any VU) ──────────────────────
+	preHookVars := domexec.PreHookResult{}
+	if plan.GlobalPreHook != nil {
+		hookTimeout := 30 * time.Second
+		if plan.GlobalPreHook.TimeoutSeconds > 0 {
+			hookTimeout = time.Duration(plan.GlobalPreHook.TimeoutSeconds) * time.Second
+		}
+		hookCtx, hookCancel := context.WithTimeout(ctx, hookTimeout)
+		defer hookCancel()
+		var err error
+		preHookVars, err = executeWSGlobalHook(hookCtx, *plan.GlobalPreHook)
+		if err != nil && plan.GlobalPreHook.AbortOnFailure {
+			return domexec.Result{}, fmt.Errorf("global pre-hook failed: %w", err)
+		}
+	}
+	plan.PreHookVars = preHookVars
+	// Resolve path_params that reference pre-hook variables into inline values.
+	if len(preHookVars) > 0 {
+		plan.Routes = injector.ResolvePreHookPathParams(plan.Routes, preHookVars)
+		for i, sc := range plan.Scenarios {
+			plan.Scenarios[i].Routes = injector.ResolvePreHookPathParams(sc.Routes, preHookVars)
+		}
+	}
+	// ── End Global Pre-Hook ────────────────────────────────────────────
+
 	// Staggered startup. Start the first worker immediately so ramp-up only delays
 	// additional workers instead of inserting an artificial pause before the test begins.
 	var ticker *time.Ticker
@@ -703,6 +729,22 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 
 	result := accumulator.toResult()
 	execstatus.ApplyFailureStatus(&result, plan.WebSocketFailurePercentage)
+
+	// ── Global Post-Hook (one-shot, after all VUs) ─────────────────────
+	if plan.GlobalPostHook != nil {
+		hookTimeout := 30 * time.Second
+		if plan.GlobalPostHook.TimeoutSeconds > 0 {
+			hookTimeout = time.Duration(plan.GlobalPostHook.TimeoutSeconds) * time.Second
+		}
+		hookCtx, hookCancel := context.WithTimeout(context.Background(), hookTimeout)
+		defer hookCancel()
+		// Post-hook failure is non-fatal.
+		if _, err := executeWSGlobalHook(hookCtx, *plan.GlobalPostHook); err != nil {
+			log.Printf("global post-hook warning: %v", err)
+		}
+	}
+	// ── End Global Post-Hook ───────────────────────────────────────────
+
 	return result, nil
 }
 
@@ -1552,4 +1594,82 @@ func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition, rotat
 		parsedURL.Scheme = "ws"
 	}
 	return parsedURL.String(), nil
+}
+
+// executeWSGlobalHook runs all routes in a GlobalHook once, serially, using an
+// HTTP client. It extracts variables from responses and returns a PreHookResult.
+// This mirrors executeGlobalHook in the HTTP runner but lives here to avoid a
+// cross-package dependency.
+func executeWSGlobalHook(ctx context.Context, hook domexec.GlobalHook) (domexec.PreHookResult, error) {
+	client := &http.Client{}
+	result := domexec.PreHookResult{}
+	vars := make(map[string]string)
+
+	for _, route := range hook.Routes {
+		route = domexec.ResolveRouteTemplates(route, vars)
+		route = domexec.ApplyInjections(route, vars)
+
+		targetURL := hook.TargetURL
+		requestURL, err := injector.BuildRouteURL(targetURL, route, injector.NoRotateIdx)
+		if err != nil {
+			return result, fmt.Errorf("global hook route %s %s: %w", route.Method, route.Path, err)
+		}
+
+		var rawTemplateBody []byte
+		if len(route.BodyPayload) == 0 && route.BodyTemplate != "" {
+			var parsed map[string]any
+			if jsonErr := json.Unmarshal([]byte(route.BodyTemplate), &parsed); jsonErr == nil {
+				route.BodyPayload = parsed
+			} else {
+				rawTemplateBody = []byte(route.BodyTemplate)
+			}
+		}
+
+		bodyBytes, contentType, err := injector.BuildRequestBody(route)
+		if err != nil {
+			return result, fmt.Errorf("global hook route %s %s: %w", route.Method, route.Path, err)
+		}
+		if len(bodyBytes) == 0 && len(rawTemplateBody) > 0 {
+			bodyBytes = rawTemplateBody
+		}
+
+		req, err := http.NewRequestWithContext(ctx, route.Method, requestURL, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return result, fmt.Errorf("global hook route %s %s: %w", route.Method, route.Path, err)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		} else if len(bodyBytes) > 0 {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range route.Headers {
+			resolved := domexec.ResolveTemplates(fmt.Sprint(v), vars)
+			req.Header.Set(k, resolved)
+		}
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return result, fmt.Errorf("global hook route %s %s: %w", route.Method, route.Path, err)
+		}
+
+		bodyBytes, _ = io.ReadAll(&io.LimitedReader{R: resp.Body, N: 1 << 20})
+		resp.Body.Close()
+
+		// Run extractors against the response.
+		for _, ext := range route.Extractors {
+			seqExt := seqpkg.Extractor{Source: ext.Source, Rule: ext.Rule, VarName: ext.VarName}
+			_ = seqExt.ValidateRule()
+			val, extractErr := seqExt.Extract(resp.StatusCode, resp.Header, bodyBytes)
+			if extractErr == nil && val != "" {
+				result[ext.VarName] = val
+				vars[ext.VarName] = val
+			}
+		}
+
+		if route.SLA.ExpectedStatusCode > 0 && resp.StatusCode != route.SLA.ExpectedStatusCode {
+			return result, fmt.Errorf("global hook route %s %s: expected %d, got %d", route.Method, route.Path, route.SLA.ExpectedStatusCode, resp.StatusCode)
+		}
+	}
+
+	return result, nil
 }

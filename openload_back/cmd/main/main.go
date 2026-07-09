@@ -18,15 +18,17 @@ import (
 	"openload-backend/internal/delivery/http"
 	"openload-backend/internal/delivery/http/handlers"
 	domanalytics "openload-backend/internal/domain/analytics"
-	infraexec "openload-backend/internal/infrastructure/execution"
-	httprunner "openload-backend/internal/infrastructure/execution/http"
-	grpcrunner "openload-backend/internal/infrastructure/execution/grpc"
-	websocketrunner "openload-backend/internal/infrastructure/execution/websocket"
-	seqrunner "openload-backend/internal/infrastructure/execution/sequence"
+	domexec "openload-backend/internal/domain/execution"
 	infraapimetrics "openload-backend/internal/infrastructure/apimetrics"
-	infrascheduler "openload-backend/internal/infrastructure/scheduler"
-	infrapgres "openload-backend/internal/infrastructure/persistence/postgres"
+	infraexec "openload-backend/internal/infrastructure/execution"
+	compositerunner "openload-backend/internal/infrastructure/execution/composite"
+	grpcrunner "openload-backend/internal/infrastructure/execution/grpc"
+	httprunner "openload-backend/internal/infrastructure/execution/http"
+	seqrunner "openload-backend/internal/infrastructure/execution/sequence"
+	websocketrunner "openload-backend/internal/infrastructure/execution/websocket"
 	infraclickhouse "openload-backend/internal/infrastructure/persistence/clickhouse"
+	infrapgres "openload-backend/internal/infrastructure/persistence/postgres"
+	infrascheduler "openload-backend/internal/infrastructure/scheduler"
 	infras3 "openload-backend/internal/infrastructure/storage/s3"
 )
 
@@ -60,6 +62,7 @@ func main() {
 	runners.Register("grpc", grpcrunner.New(progressRegistry))
 	runners.Register("websocket", websocketrunner.New(progressRegistry))
 	runners.Register("sequence", seqrunner.New(""))
+	runners.Register(domexec.KindComposite, compositerunner.New(runners))
 
 	// Create context manager for handling run cancellations
 	contextManager := infraexec.NewRunContextManager()

@@ -98,6 +98,85 @@ func pickFromList(values []string, strategy, stableKey string, rotateIdx int64) 
 	return values[0]
 }
 
+// ResolvePreHookPathParams converts path_params entries that reference a
+// global pre-hook variable (via "from": "pre_hook") into the standard
+// {"values": [...], "strategy": "..."} format. This is called once after
+// the global pre-hook executes and before VU spawning.
+//
+// Example input:
+//
+//	{"{chat_id}": {"from": "pre_hook", "var_name": "chat_ids", "strategy": "round-robin"}}
+//
+// If preHookVars["chat_ids"] = ["uuid-1", "uuid-2"], the result is:
+//
+//	{"{chat_id}": {"values": ["uuid-1", "uuid-2"], "strategy": "round-robin"}}
+func ResolvePreHookPathParams(routes []domexec.RouteDefinition, preHookVars domexec.PreHookResult) []domexec.RouteDefinition {
+	if len(preHookVars) == 0 {
+		return routes
+	}
+
+	resolved := make([]domexec.RouteDefinition, len(routes))
+	for i, route := range routes {
+		resolved[i] = route
+		if len(route.PathParams) == 0 {
+			continue
+		}
+
+		newParams := make(map[string]any, len(route.PathParams))
+		for key, val := range route.PathParams {
+			m, ok := val.(map[string]any)
+			if !ok {
+				newParams[key] = val
+				continue
+			}
+			from, _ := m["from"].(string)
+			if from != "pre_hook" {
+				newParams[key] = val
+				continue
+			}
+
+			varName, _ := m["var_name"].(string)
+			strategy, _ := m["strategy"].(string)
+			if varName == "" {
+				newParams[key] = val
+				continue
+			}
+
+			hookVal, exists := preHookVars[varName]
+			if !exists {
+				newParams[key] = val
+				continue
+			}
+
+			// Convert the pre-hook value into a values list.
+			var values []string
+			switch v := hookVal.(type) {
+			case []interface{}:
+				for _, item := range v {
+					values = append(values, fmt.Sprint(item))
+				}
+			case []string:
+				values = v
+			case string:
+				values = []string{v}
+			default:
+				values = []string{fmt.Sprint(v)}
+			}
+
+			if strategy == "" {
+				strategy = "round-robin"
+			}
+
+			newParams[key] = map[string]any{
+				"values":   values,
+				"strategy": strategy,
+			}
+		}
+		resolved[i].PathParams = newParams
+	}
+	return resolved
+}
+
 func toStringSlice(raw any) []string {
 	var out []string
 	switch v := raw.(type) {

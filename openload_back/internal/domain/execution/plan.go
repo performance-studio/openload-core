@@ -5,6 +5,7 @@ const (
 	KindHTTP      = "http"
 	KindGRPC      = "grpc"
 	KindWebSocket = "websocket"
+	KindComposite = "composite"
 )
 
 // Load mode constants
@@ -41,6 +42,36 @@ const (
 	InjectionIntoBody   = "body"
 )
 
+// PreHookResult holds variables extracted during GlobalPreHook execution.
+// Values may be scalars (string/float64/bool) or arrays ([]interface{}).
+// Scalar values are converted to string for {{var}} template substitution;
+// array values are used for round-robin path_params via from: "pre_hook".
+type PreHookResult map[string]any
+
+// GlobalHook describes a one-shot setup or teardown phase that runs once per
+// entire load test — not per-VU. Routes must be HTTP (no WebSocket).
+type GlobalHook struct {
+	TargetURL      string            // may differ from plan.TargetURL
+	TimeoutSeconds int               // per-route timeout; 0 = default (30s)
+	RetryCount     int               // retries on failure; 0 = no retry
+	AbortOnFailure bool              // pre-hook: abort entire run on failure
+	Routes         []RouteDefinition
+}
+
+// SubRun describes one arm of a composite load test.
+type SubRun struct {
+	Name              string
+	Kind              string
+	TargetURL         string
+	LoadMode          string
+	LoadValue         int
+	RampUpSeconds     int
+	DurationSeconds   int
+	StartAfterSeconds int // delay from composite-run start
+	Routes            []RouteDefinition
+	Scenarios         []Scenario // per-VU pre/post within this sub-run
+}
+
 // Plan is the protocol-agnostic description of a load test to execute.
 type Plan struct {
 	RunID                       string // Populated by usecase before Execute(); used for progress registration
@@ -58,6 +89,14 @@ type Plan struct {
 	WarmupWorkers               int        // Workers (concurrency) during warmup (0 = auto: min 2 or 10% of LoadValue)
 	WebSocketFailurePercentage  int        // WebSocket: failure threshold (default 5); test fails if failures > threshold
 	DatasetRows                 []map[string]string // Pre-loaded dataset rows; VU-N gets rows[N % len] at startup
+
+	// Global hooks — execute once per entire run, not per-VU.
+	GlobalPreHook  *GlobalHook   // one-shot setup before any VU starts; abort on failure
+	GlobalPostHook *GlobalHook   // one-shot cleanup after all VUs finish; non-fatal
+	PreHookVars    PreHookResult // variables extracted by GlobalPreHook, available to all VUs
+
+	// Composite run — multiple sub-runs orchestrated together.
+	SubRuns []SubRun // when Kind == KindComposite
 }
 
 type RouteDefinition struct {

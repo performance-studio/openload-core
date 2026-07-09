@@ -618,3 +618,102 @@ def import_dialog(route_index: int) -> rx.Component:
         ),
         is_open=(LoadTestState.import_dialog_for_route == route_index),
     )
+
+
+# ── Global Hook Editor ────────────────────────────────────────────────────────
+
+def global_hook_editor(is_pre: bool) -> rx.Component:
+    """Editor card for a global pre-hook or post-hook. Rendered when the toggle is on."""
+    hook_target_url = rx.cond(
+        is_pre,
+        LoadTestState.global_pre_hook.target_url,
+        LoadTestState.global_post_hook.target_url,
+    )
+    hook_timeout = rx.cond(
+        is_pre,
+        LoadTestState.global_pre_hook.timeout_seconds,
+        LoadTestState.global_post_hook.timeout_seconds,
+    )
+    hook_abort = rx.cond(
+        is_pre,
+        LoadTestState.global_pre_hook.abort_on_failure,
+        LoadTestState.global_post_hook.abort_on_failure,
+    )
+    is_visible = rx.cond(
+        is_pre,
+        LoadTestState.global_pre_hook_enabled,
+        LoadTestState.global_post_hook_enabled,
+    )
+    label = rx.cond(is_pre, "Global Pre-Hook", "Global Post-Hook")
+    color = rx.cond(is_pre, "orange", "blue")
+
+    return rx.cond(
+        is_visible,
+        rx.card(
+            rx.vstack(
+                rx.hstack(
+                    rx.icon("zap", size=16, color=rx.color(color, 10)),
+                    rx.text(label, size="3", weight="bold", color=rx.color(color, 10)),
+                    rx.spacer(),
+                    rx.text(
+                        "Runs once per test, not per-VU",
+                        size="2",
+                        color=rx.color("gray", 10),
+                    ),
+                    spacing="2",
+                    align="center",
+                    width="100%",
+                ),
+                rx.divider(),
+                # Target URL
+                rx.vstack(
+                    rx.text("Target URL", size="2", weight="bold"),
+                    rx.input(
+                        value=hook_target_url,
+                        placeholder="http://cassandra-crud-perf",
+                        on_change=LoadTestState.set_global_hook_target_url(is_pre),  # type: ignore[reportCallIssue]
+                        width="100%",
+                    ),
+                    spacing="1",
+                    width="100%",
+                ),
+                # Timeout + abort toggle
+                rx.hstack(
+                    rx.vstack(
+                        rx.text("Timeout (seconds)", size="2", weight="bold"),
+                        rx.input(
+                            value=hook_timeout.to_string(),
+                            placeholder="30",
+                            type="number",
+                            on_change=LoadTestState.set_global_hook_timeout(is_pre),  # type: ignore[reportCallIssue]
+                            width="100px",
+                        ),
+                        spacing="1",
+                    ),
+                    rx.vstack(
+                        rx.text("Abort on failure", size="2", weight="bold"),
+                        rx.switch(
+                            checked=hook_abort,
+                            on_change=LoadTestState.set_global_hook_abort(is_pre),  # type: ignore[reportCallIssue]
+                        ),
+                        spacing="1",
+                        align="center",
+                    ),
+                    rx.spacer(),
+                    spacing="4",
+                    align="end",
+                ),
+                # Routes (reuse the routes_card pattern — simplified for hooks)
+                rx.text(
+                    "Hook Routes (HTTP only)",
+                    size="2",
+                    weight="bold",
+                    color=rx.color("gray", 11),
+                ),
+                spacing="3",
+                width="100%",
+            ),
+            width="100%",
+            padding="1rem",
+        ),
+    )

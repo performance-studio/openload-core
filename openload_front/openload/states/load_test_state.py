@@ -28,11 +28,13 @@ from ..shared.models.load_test_config import (
     BodyParamConfig,
     BodyPayloadConfig,
     ExtractorConfig,
+    GlobalHookConfig,
     GRPCRouteConfig,
     HTTPRouteConfig,
     InjectionConfig,
     KeyValueItem,
     ScenarioConfig,
+    SubRunConfig,
     ValidatorConfig,
     WebSocketRouteConfig,
     default_grpc_route,
@@ -98,6 +100,61 @@ class LoadTestState(GrpcRouteState):
     active_scenario_id: str = "main"
     editing_scenario_id: str = ""
     editing_scenario_label: str = ""
+
+    # --- Global hooks ---
+    # One-shot setup/teardown executed once per entire run (not per-VU).
+    global_pre_hook_enabled: bool = False
+    global_pre_hook: GlobalHookConfig = GlobalHookConfig()
+    global_post_hook_enabled: bool = False
+    global_post_hook: GlobalHookConfig = GlobalHookConfig()
+
+    def set_global_pre_hook_enabled(self, val: bool) -> None:
+        self.global_pre_hook_enabled = val
+
+    def set_global_post_hook_enabled(self, val: bool) -> None:
+        self.global_post_hook_enabled = val
+
+    def set_global_hook_target_url(self, is_pre: bool):
+        def handler(val: str):
+            if is_pre:
+                hook = self.global_pre_hook.model_copy()
+                hook.target_url = val
+                self.global_pre_hook = hook
+            else:
+                hook = self.global_post_hook.model_copy()
+                hook.target_url = val
+                self.global_post_hook = hook
+        return handler
+
+    def set_global_hook_timeout(self, is_pre: bool):
+        def handler(val: str):
+            seconds = int(val or "0")
+            if is_pre:
+                hook = self.global_pre_hook.model_copy()
+                hook.timeout_seconds = seconds
+                self.global_pre_hook = hook
+            else:
+                hook = self.global_post_hook.model_copy()
+                hook.timeout_seconds = seconds
+                self.global_post_hook = hook
+        return handler
+
+    def set_global_hook_abort(self, is_pre: bool):
+        def handler(val: bool):
+            if is_pre:
+                hook = self.global_pre_hook.model_copy()
+                hook.abort_on_failure = val
+                self.global_pre_hook = hook
+            else:
+                hook = self.global_post_hook.model_copy()
+                hook.abort_on_failure = val
+                self.global_post_hook = hook
+        return handler
+
+    # --- Composite runs ---
+    is_composite: bool = False
+    sub_runs: list[SubRunConfig] = []
+    active_sub_run_index: int = 0
 
     # Paste payload dialog
     paste_dialog_open: bool = False
@@ -1273,6 +1330,13 @@ class LoadTestState(GrpcRouteState):
             "service_iid": self.selected_service_iid,
             "run_type": self.run_type,
         }
+
+        # Global hooks
+        if self.global_pre_hook_enabled:
+            payload["global_pre_hook"] = self._build_global_hook_dict(self.global_pre_hook)
+        if self.global_post_hook_enabled:
+            payload["global_post_hook"] = self._build_global_hook_dict(self.global_post_hook)
+
         if self.run_type == "scheduled" and self.cron_expression:
             payload["cron_expression"] = self.cron_expression
         if self.selected_dataset_id:
@@ -1389,6 +1453,10 @@ class LoadTestState(GrpcRouteState):
         }
         if self.selected_dataset_id:
             payload["dataset_id"] = self.selected_dataset_id
+        if self.global_pre_hook_enabled:
+            payload["global_pre_hook"] = self._build_global_hook_dict(self.global_pre_hook)
+        if self.global_post_hook_enabled:
+            payload["global_post_hook"] = self._build_global_hook_dict(self.global_post_hook)
         return payload
 
     @rx.var
@@ -1479,7 +1547,7 @@ class LoadTestState(GrpcRouteState):
             elif self.warmup_mode == "workers" and self.warmup_workers:
                 load_shape["warmup_workers"] = int(self.warmup_workers or "0")
 
-        return {
+        result = {
             "name": self.test_name or "Untitled gRPC test",
             "kind": "grpc",
             "target_url": self.target_url,
@@ -1491,6 +1559,11 @@ class LoadTestState(GrpcRouteState):
             "project_iid": self.selected_project_iid,
             "service_iid": self.selected_service_iid,
         }
+        if self.global_pre_hook_enabled:
+            result["global_pre_hook"] = self._build_global_hook_dict(self.global_pre_hook)
+        if self.global_post_hook_enabled:
+            result["global_post_hook"] = self._build_global_hook_dict(self.global_post_hook)
+        return result
 
     @rx.var
     def grpc_payload_preview(self) -> str:
@@ -2145,7 +2218,13 @@ class LoadTestState(GrpcRouteState):
             key = item.key.strip()
             if not key:
                 continue
-            if item.values and len(item.values) > 1:
+            if item.from_pre_hook and item.pre_hook_var_name:
+                payload[key] = {
+                    "from": "pre_hook",
+                    "var_name": item.pre_hook_var_name,
+                    "strategy": item.strategy if item.strategy != "single" else "round-robin",
+                }
+            elif item.values and len(item.values) > 1:
                 payload[key] = {"values": item.values, "strategy": item.strategy}
             else:
                 payload[key] = item.values[0] if item.values else item.value
@@ -2170,3 +2249,13 @@ class LoadTestState(GrpcRouteState):
         if body_config.content_type in ("form-data", "urlencoded"):
             return {"content_type": body_config.content_type, "fields": self._items_to_dict(body_config.fields)}
         return {}
+
+    def _build_global_hook_dict(self, hook: GlobalHookConfig) -> dict:
+        """Build the API payload dict for a GlobalHookConfig."""
+        return {
+            "target_url": hook.target_url,
+            "timeout_seconds": hook.timeout_seconds,
+            "retry_count": hook.retry_count,
+            "abort_on_failure": hook.abort_on_failure,
+            "routes": self._build_route_dicts(hook.http_routes),
+        }

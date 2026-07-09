@@ -11,7 +11,7 @@ import reflex as rx
 
 from ...core.protocols import get_protocol
 from ...states import LoadTestState
-from .common import top_field
+from .common import global_hook_editor, top_field
 from .http_tab import (
     dataset_source_card,
     global_load_config_card,
@@ -402,6 +402,8 @@ def ws_failure_percentage_card() -> rx.Component:
 def websocket_tab() -> rx.Component:
     return rx.vstack(
         scenarios_tab_bar(),
+        global_hook_editor(is_pre=True),
+        global_hook_editor(is_pre=False),
         ws_scenario_config_card(),
         dataset_source_card(),
         ws_routes_card(),

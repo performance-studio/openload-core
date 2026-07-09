@@ -3,7 +3,7 @@ from typing import Any
 import reflex as rx
 
 from ...states import LoadTestState
-from .common import body_payload_editor, import_dialog, key_value_editor, top_field
+from .common import body_payload_editor, global_hook_editor, import_dialog, key_value_editor, top_field
 from .scenarios_tab_bar import scenarios_tab_bar
 
 # Scenario roles
@@ -1297,6 +1297,9 @@ def http_tab() -> rx.Component:
     return rx.vstack(
         # ── Scenario tab bar ──────────────────────────────────────────────────
         scenarios_tab_bar(),
+        # ── Global hooks (rendered when toggled on) ───────────────────────────
+        global_hook_editor(is_pre=True),
+        global_hook_editor(is_pre=False),
         # ── Per-scenario config (URL + Routes) ────────────────────────────────
         scenario_config_card(),
         dataset_source_card(),

@@ -619,8 +619,12 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 		return
 	}
 
-	// Execute with timeout — must account for warmup phase on top of the main test duration
-	totalSeconds := request.LoadShape.DurationSeconds + request.LoadShape.WarmupDurationSec
+	// Execute with timeout — for composite runs, calculate the max of (start_after + duration) across all sub-runs
+	totalSeconds := calcTotalDuration(request)
+	// Add buffer for global hooks (pre + post max 10 min each) and staggered start
+	if request.Kind == domexec.KindComposite {
+		totalSeconds += 600 // 10 min buffer for hooks
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(totalSeconds)*time.Second)
 	defer cancel()
 
@@ -940,7 +944,7 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) (domexec.Plan, error)
 		wsFailureThreshold = 5 // Default 5%
 	}
 
-	return domexec.Plan{
+	plan := domexec.Plan{
 		Kind:                       strings.TrimSpace(req.Kind),
 		TargetURL:                  strings.TrimSpace(req.TargetURL),
 		LoadProfile:                strings.TrimSpace(req.LoadProfile),
@@ -954,6 +958,91 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) (domexec.Plan, error)
 		WarmupRPS:                  req.LoadShape.WarmupRPS,
 		WarmupWorkers:              req.LoadShape.WarmupWorkers,
 		WebSocketFailurePercentage: wsFailureThreshold,
+	}
+
+	// Parse global pre-hook
+	if req.GlobalPreHook != nil {
+		hook, err := buildGlobalHook(*req.GlobalPreHook)
+		if err != nil {
+			return domexec.Plan{}, err
+		}
+		plan.GlobalPreHook = &hook
+	}
+
+	// Parse global post-hook
+	if req.GlobalPostHook != nil {
+		hook, err := buildGlobalHook(*req.GlobalPostHook)
+		if err != nil {
+			return domexec.Plan{}, err
+		}
+		plan.GlobalPostHook = &hook
+	}
+
+	// Parse sub-runs for composite kind
+	for _, sr := range req.SubRuns {
+		subRoutes := make([]domexec.RouteDefinition, len(sr.Routes))
+		for j, r := range sr.Routes {
+			route, err := buildRouteDefinition(r)
+			if err != nil {
+				return domexec.Plan{}, err
+			}
+			subRoutes[j] = route
+		}
+		subScenarios := []domexec.Scenario{}
+		for _, s := range sr.Scenarios {
+			role := strings.TrimSpace(s.Role)
+			if role != domexec.RolePre && role != domexec.RolePost {
+				continue
+			}
+			scenarioRoutes := make([]domexec.RouteDefinition, len(s.Routes))
+			for k, r := range s.Routes {
+				route, err := buildRouteDefinition(r)
+				if err != nil {
+					return domexec.Plan{}, err
+				}
+				scenarioRoutes[k] = route
+			}
+			subScenarios = append(subScenarios, domexec.Scenario{
+				Role:      role,
+				Label:     s.Label,
+				Order:     s.Order,
+				TargetURL: strings.TrimSpace(s.TargetURL),
+				Routes:    scenarioRoutes,
+			})
+		}
+		plan.SubRuns = append(plan.SubRuns, domexec.SubRun{
+			Name:              sr.Name,
+			Kind:              strings.TrimSpace(sr.Kind),
+			TargetURL:         strings.TrimSpace(sr.TargetURL),
+			LoadMode:          strings.TrimSpace(sr.LoadMode),
+			LoadValue:         sr.LoadShape.LoadValue,
+			RampUpSeconds:     sr.LoadShape.RampUpSeconds,
+			DurationSeconds:   sr.LoadShape.DurationSeconds,
+			StartAfterSeconds: sr.StartAfterSeconds,
+			Routes:            subRoutes,
+			Scenarios:         subScenarios,
+		})
+	}
+
+	return plan, nil
+}
+
+// buildGlobalHook converts a GlobalHookRequest into a domain GlobalHook.
+func buildGlobalHook(req GlobalHookRequest) (domexec.GlobalHook, error) {
+	routes := make([]domexec.RouteDefinition, len(req.Routes))
+	for i, r := range req.Routes {
+		route, err := buildRouteDefinition(r)
+		if err != nil {
+			return domexec.GlobalHook{}, err
+		}
+		routes[i] = route
+	}
+	return domexec.GlobalHook{
+		TargetURL:      strings.TrimSpace(req.TargetURL),
+		TimeoutSeconds: req.TimeoutSeconds,
+		RetryCount:     req.RetryCount,
+		AbortOnFailure: req.AbortOnFailure,
+		Routes:         routes,
 	}, nil
 }
 
@@ -995,8 +1084,36 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 		return runValidationErrorf("kind is required")
 	}
 
-	if !slices.Contains([]string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindWebSocket}, kind) {
-		return runValidationErrorf("kind must be one of: http, grpc, websocket")
+	if !slices.Contains([]string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindWebSocket, domexec.KindComposite}, kind) {
+		return runValidationErrorf("kind must be one of: http, grpc, websocket, composite")
+	}
+
+	isComposite := kind == domexec.KindComposite
+
+	if isComposite {
+		if len(request.SubRuns) == 0 {
+			return runValidationErrorf("sub_runs is required for composite kind")
+		}
+		for i, sr := range request.SubRuns {
+			subKind := strings.TrimSpace(sr.Kind)
+			if !slices.Contains([]string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindWebSocket}, subKind) {
+				return runValidationErrorf("sub_runs[%d].kind must be one of: http, grpc, websocket", i)
+			}
+			if strings.TrimSpace(sr.TargetURL) == "" {
+				return runValidationErrorf("sub_runs[%d].target_url is required", i)
+			}
+			if sr.LoadShape.LoadValue <= 0 {
+				return runValidationErrorf("sub_runs[%d].load_shape.load_value must be greater than 0", i)
+			}
+			if sr.LoadShape.DurationSeconds <= 0 {
+				return runValidationErrorf("sub_runs[%d].load_shape.duration_seconds must be greater than 0", i)
+			}
+			if len(sr.Routes) == 0 {
+				return runValidationErrorf("sub_runs[%d]: at least one route is required", i)
+			}
+		}
+		// For composite, validate global hooks (if present) but skip top-level routes/target_url checks.
+		return validateGlobalHooks(request)
 	}
 
 	targetURL := strings.TrimSpace(request.TargetURL)
@@ -1055,7 +1172,48 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 		}
 	}
 
+	return validateGlobalHooks(request)
+}
+
+// validateGlobalHooks checks global_pre_hook and global_post_hook fields.
+func validateGlobalHooks(request CreateRunRequest) error {
+	if hook := request.GlobalPreHook; hook != nil {
+		if strings.TrimSpace(hook.TargetURL) == "" {
+			return runValidationErrorf("global_pre_hook.target_url is required")
+		}
+		if len(hook.Routes) == 0 {
+			return runValidationErrorf("global_pre_hook: at least one route is required")
+		}
+	}
+	if hook := request.GlobalPostHook; hook != nil {
+		if strings.TrimSpace(hook.TargetURL) == "" {
+			return runValidationErrorf("global_post_hook.target_url is required")
+		}
+		if len(hook.Routes) == 0 {
+			return runValidationErrorf("global_post_hook: at least one route is required")
+		}
+	}
 	return nil
+}
+
+// calcTotalDuration returns the total run duration in seconds, accounting for
+// composite sub-runs with staggered start delays.
+func calcTotalDuration(request CreateRunRequest) int {
+	if request.Kind != domexec.KindComposite {
+		return request.LoadShape.DurationSeconds + request.LoadShape.WarmupDurationSec
+	}
+
+	maxDur := 0
+	for _, sr := range request.SubRuns {
+		endTime := sr.StartAfterSeconds + sr.LoadShape.DurationSeconds + sr.LoadShape.WarmupDurationSec
+		if endTime > maxDur {
+			maxDur = endTime
+		}
+	}
+	if maxDur <= 0 {
+		return 60 // fallback: 60 seconds
+	}
+	return maxDur
 }
 
 func normalizeRunStatus(run *domanalytics.Run) {

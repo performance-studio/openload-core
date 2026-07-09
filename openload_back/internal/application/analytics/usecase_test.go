@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	domanalytics "openload-backend/internal/domain/analytics"
+	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
 
 	"github.com/stretchr/testify/assert"
@@ -130,4 +131,218 @@ func TestGetRunProgress_LowercaseRunningStatus(t *testing.T) {
 	progress, err := usecase.GetRunProgress("test-run-id")
 	require.NoError(t, err, "GetRunProgress returned error")
 	assert.Equal(t, domanalytics.RunStatusRunning, progress.Status)
+}
+
+// ── calcTotalDuration ────────────────────────────────────────────────────────
+
+func TestCalcTotalDuration_NonComposite_UsesLoadShape(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: "http",
+		LoadShape: LoadShapeRequest{
+			DurationSeconds:   60,
+			WarmupDurationSec: 10,
+		},
+	}
+	assert.Equal(t, 70, calcTotalDuration(req))
+}
+
+func TestCalcTotalDuration_Composite_MaxEndTime(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{
+			{StartAfterSeconds: 0, LoadShape: LoadShapeRequest{DurationSeconds: 180}},
+			{StartAfterSeconds: 25, LoadShape: LoadShapeRequest{DurationSeconds: 155}},
+		},
+	}
+	// sub-run 1: 0+180=180; sub-run 2: 25+155=180 → max=180
+	assert.Equal(t, 180, calcTotalDuration(req))
+}
+
+func TestCalcTotalDuration_Composite_StaggeredLongest(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{
+			{StartAfterSeconds: 0, LoadShape: LoadShapeRequest{DurationSeconds: 60}},
+			{StartAfterSeconds: 30, LoadShape: LoadShapeRequest{DurationSeconds: 120}}, // ends at 150
+		},
+	}
+	assert.Equal(t, 150, calcTotalDuration(req))
+}
+
+func TestCalcTotalDuration_Composite_EmptySubRuns_Fallback(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind:    domexec.KindComposite,
+		SubRuns: nil,
+	}
+	assert.Equal(t, 60, calcTotalDuration(req))
+}
+
+// ── buildGlobalHook ──────────────────────────────────────────────────────────
+
+func TestBuildGlobalHook_ValidHook(t *testing.T) {
+	t.Parallel()
+	req := GlobalHookRequest{
+		TargetURL:      "http://seed.example.com",
+		TimeoutSeconds: 300,
+		RetryCount:     1,
+		AbortOnFailure: true,
+		Routes: []RouteDefinitionRequest{
+			{
+				Method: "POST",
+				Path:   "/api/seed",
+				Weight: 1,
+				SuccessCriteria: RouteSuccessCriteriaRequest{
+					ExpectedStatusCode: 200,
+					P99LatencyMS:       5000,
+				},
+				Extractors: []ExtractorRequest{
+					{Source: "body", Rule: "$.chat_ids", VarName: "chat_ids"},
+				},
+			},
+		},
+	}
+
+	hook, err := buildGlobalHook(req)
+	require.NoError(t, err)
+	assert.Equal(t, "http://seed.example.com", hook.TargetURL)
+	assert.Equal(t, 300, hook.TimeoutSeconds)
+	assert.Equal(t, 1, hook.RetryCount)
+	assert.True(t, hook.AbortOnFailure)
+	require.Len(t, hook.Routes, 1)
+	assert.Equal(t, "POST", hook.Routes[0].Method)
+	assert.Equal(t, "/api/seed", hook.Routes[0].Path)
+}
+
+func TestBuildGlobalHook_EmptyRoutes(t *testing.T) {
+	t.Parallel()
+	req := GlobalHookRequest{
+		TargetURL: "http://example.com",
+		Routes:    nil,
+	}
+	hook, err := buildGlobalHook(req)
+	require.NoError(t, err)
+	assert.Empty(t, hook.Routes)
+}
+
+// ── validateCreateRunRequest — composite ─────────────────────────────────────
+
+func TestValidateCreateRunRequest_CompositeKind_Accepted(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{
+			{
+				Name:      "ws-run",
+				Kind:      "websocket",
+				TargetURL: "ws://example.com",
+				LoadShape: LoadShapeRequest{LoadValue: 10, DurationSeconds: 60},
+				Routes:    []RouteDefinitionRequest{{Method: "WS", Path: "/ws", Weight: 1}},
+			},
+		},
+	}
+	err := validateCreateRunRequest(req)
+	assert.NoError(t, err)
+}
+
+func TestValidateCreateRunRequest_Composite_NoSubRuns_Error(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind:    domexec.KindComposite,
+		SubRuns: nil,
+	}
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sub_runs is required")
+}
+
+func TestValidateCreateRunRequest_Composite_InvalidSubRunKind(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{
+			{Name: "bad", Kind: "ftp", TargetURL: "ftp://x", LoadShape: LoadShapeRequest{LoadValue: 1, DurationSeconds: 1}, Routes: []RouteDefinitionRequest{{Method: "GET", Path: "/", Weight: 1}}},
+		},
+	}
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sub_runs[0].kind")
+}
+
+func TestValidateCreateRunRequest_Composite_SubRunMissingTargetURL(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{
+			{Name: "no-url", Kind: "http", TargetURL: "", LoadShape: LoadShapeRequest{LoadValue: 1, DurationSeconds: 1}, Routes: []RouteDefinitionRequest{{Method: "GET", Path: "/", Weight: 1}}},
+		},
+	}
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "target_url is required")
+}
+
+// ── validateCreateRunRequest — global hooks ──────────────────────────────────
+
+func TestValidateCreateRunRequest_GlobalPreHook_MissingTargetURL(t *testing.T) {
+	t.Parallel()
+	req := buildValidRequest()
+	req.GlobalPreHook = &GlobalHookRequest{
+		TargetURL: "",
+		Routes:    []RouteDefinitionRequest{{Method: "GET", Path: "/", Weight: 1, SuccessCriteria: RouteSuccessCriteriaRequest{ExpectedStatusCode: 200, P99LatencyMS: 100}}},
+	}
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "global_pre_hook.target_url is required")
+}
+
+func TestValidateCreateRunRequest_GlobalPreHook_NoRoutes(t *testing.T) {
+	t.Parallel()
+	req := buildValidRequest()
+	req.GlobalPreHook = &GlobalHookRequest{
+		TargetURL: "http://seed.example.com",
+		Routes:    nil,
+	}
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "global_pre_hook: at least one route is required")
+}
+
+func TestValidateCreateRunRequest_GlobalPostHook_NoRoutes(t *testing.T) {
+	t.Parallel()
+	req := buildValidRequest()
+	req.GlobalPostHook = &GlobalHookRequest{
+		TargetURL: "http://cleanup.example.com",
+		Routes:    nil,
+	}
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "global_post_hook: at least one route is required")
+}
+
+func TestValidateCreateRunRequest_ValidGlobalHooks(t *testing.T) {
+	t.Parallel()
+	req := buildValidRequest()
+	req.GlobalPreHook = &GlobalHookRequest{
+		TargetURL: "http://seed.example.com",
+		Routes:    []RouteDefinitionRequest{{Method: "POST", Path: "/api/seed", Weight: 1, SuccessCriteria: RouteSuccessCriteriaRequest{ExpectedStatusCode: 200, P99LatencyMS: 5000}}},
+	}
+	req.GlobalPostHook = &GlobalHookRequest{
+		TargetURL: "http://cleanup.example.com",
+		Routes:    []RouteDefinitionRequest{{Method: "DELETE", Path: "/api/cleanup", Weight: 1, SuccessCriteria: RouteSuccessCriteriaRequest{ExpectedStatusCode: 204, P99LatencyMS: 5000}}},
+	}
+	err := validateCreateRunRequest(req)
+	assert.NoError(t, err)
+}
+
+func TestValidateCreateRunRequest_InvalidKind_Rejected(t *testing.T) {
+	t.Parallel()
+	req := buildValidRequest()
+	req.Kind = "graphql"
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "kind must be one of")
 }

@@ -418,3 +418,215 @@ func TestExtractMessageText_ParameterisedTextBody_ExternalIndex(t *testing.T) {
 	assert.Equal(t, "alpha", ExtractMessageText(payload, "k", 0))
 	assert.Equal(t, "beta", ExtractMessageText(payload, "k", 1))
 }
+
+// ── ResolvePreHookPathParams ─────────────────────────────────────────────────
+
+func TestResolvePreHookPathParams_NoPreHookVars_ReturnsSameRoutes(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/users/{id}", PathParams: map[string]any{
+			"{id}": map[string]any{"values": []any{"1", "2"}, "strategy": "round-robin"},
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, nil)
+	assert.Equal(t, routes, result)
+}
+
+func TestResolvePreHookPathParams_EmptyPreHookVars_ReturnsSameRoutes(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/users/{id}", PathParams: map[string]any{
+			"{id}": map[string]any{"values": []any{"1", "2"}, "strategy": "round-robin"},
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{})
+	assert.Equal(t, routes, result)
+}
+
+func TestResolvePreHookPathParams_FromPreHook_StringToValues(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "POST", Path: "/chats/{chat_id}/messages", PathParams: map[string]any{
+			"{chat_id}": map[string]any{
+				"from":     "pre_hook",
+				"var_name": "chat_ids",
+				"strategy": "round-robin",
+			},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"chat_ids": "single-id",
+	}
+	result := ResolvePreHookPathParams(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	resolvedParam, ok := result[0].PathParams["{chat_id}"].(map[string]any)
+	require.True(t, ok, "expected map[string]any at path param")
+	values, ok := resolvedParam["values"].([]string)
+	require.True(t, ok, "expected []string values")
+	assert.Equal(t, []string{"single-id"}, values)
+	assert.Equal(t, "round-robin", resolvedParam["strategy"])
+}
+
+func TestResolvePreHookPathParams_FromPreHook_ArrayOfStrings(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "POST", Path: "/chats/{chat_id}/messages", PathParams: map[string]any{
+			"{chat_id}": map[string]any{
+				"from":     "pre_hook",
+				"var_name": "chat_ids",
+				"strategy": "round-robin",
+			},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"chat_ids": []interface{}{"uuid-1", "uuid-2", "uuid-3"},
+	}
+	result := ResolvePreHookPathParams(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	resolvedParam, ok := result[0].PathParams["{chat_id}"].(map[string]any)
+	require.True(t, ok)
+	values, ok := resolvedParam["values"].([]string)
+	require.True(t, ok)
+	assert.Equal(t, []string{"uuid-1", "uuid-2", "uuid-3"}, values)
+	assert.Equal(t, "round-robin", resolvedParam["strategy"])
+}
+
+func TestResolvePreHookPathParams_FromPreHook_ArrayOfFloats(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/items/{item_id}", PathParams: map[string]any{
+			"{item_id}": map[string]any{
+				"from":     "pre_hook",
+				"var_name": "item_ids",
+				"strategy": "random",
+			},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"item_ids": []interface{}{float64(1), float64(2), float64(3)},
+	}
+	result := ResolvePreHookPathParams(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	resolvedParam, ok := result[0].PathParams["{item_id}"].(map[string]any)
+	require.True(t, ok)
+	values, ok := resolvedParam["values"].([]string)
+	require.True(t, ok)
+	assert.Equal(t, []string{"1", "2", "3"}, values)
+	assert.Equal(t, "random", resolvedParam["strategy"])
+}
+
+func TestResolvePreHookPathParams_FromPreHook_VarNotFound_KeepsOriginal(t *testing.T) {
+	t.Parallel()
+	original := map[string]any{
+		"from":     "pre_hook",
+		"var_name": "missing_var",
+		"strategy": "round-robin",
+	}
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/items/{id}", PathParams: map[string]any{
+			"{id}": original,
+		}},
+	}
+	preHookVars := domexec.PreHookResult{"other_var": "value"}
+	result := ResolvePreHookPathParams(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	// Should keep the original since var_name was not found.
+	assert.Equal(t, original, result[0].PathParams["{id}"])
+}
+
+func TestResolvePreHookPathParams_FromPreHook_NoVarName_KeepsOriginal(t *testing.T) {
+	t.Parallel()
+	original := map[string]any{
+		"from":     "pre_hook",
+		"strategy": "round-robin",
+	}
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/items/{id}", PathParams: map[string]any{
+			"{id}": original,
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{"x": "y"})
+	require.Len(t, result, 1)
+	assert.Equal(t, original, result[0].PathParams["{id}"])
+}
+
+func TestResolvePreHookPathParams_Mixed_ScalarAndPreHook(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/{org}/{chat_id}", PathParams: map[string]any{
+			"{org}":     "my-org",
+			"{chat_id}": map[string]any{"from": "pre_hook", "var_name": "ids", "strategy": "round-robin"},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{"ids": []interface{}{"a", "b"}}
+	result := ResolvePreHookPathParams(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	// Scalar param unchanged.
+	assert.Equal(t, "my-org", result[0].PathParams["{org}"])
+	// Pre-hook param resolved.
+	resolved, ok := result[0].PathParams["{chat_id}"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, []string{"a", "b"}, resolved["values"])
+}
+
+func TestResolvePreHookPathParams_DefaultStrategyRoundRobin(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/items/{id}", PathParams: map[string]any{
+			"{id}": map[string]any{
+				"from":     "pre_hook",
+				"var_name": "ids",
+			},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{"ids": []interface{}{"x", "y"}}
+	result := ResolvePreHookPathParams(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	resolved, ok := result[0].PathParams["{id}"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "round-robin", resolved["strategy"])
+}
+
+func TestResolvePreHookPathParams_MultipleRoutes(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/chats/{chat_id}", PathParams: map[string]any{
+			"{chat_id}": map[string]any{"from": "pre_hook", "var_name": "ids", "strategy": "round-robin"},
+		}},
+		{Method: "POST", Path: "/users/{user_id}", PathParams: map[string]any{
+			"{user_id}": map[string]any{"from": "pre_hook", "var_name": "uids", "strategy": "random"},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"ids":  []interface{}{"c1", "c2"},
+		"uids": []interface{}{"u1", "u2", "u3"},
+	}
+	result := ResolvePreHookPathParams(routes, preHookVars)
+
+	require.Len(t, result, 2)
+	r1, _ := result[0].PathParams["{chat_id}"].(map[string]any)
+	assert.Equal(t, []string{"c1", "c2"}, r1["values"])
+	assert.Equal(t, "round-robin", r1["strategy"])
+
+	r2, _ := result[1].PathParams["{user_id}"].(map[string]any)
+	assert.Equal(t, []string{"u1", "u2", "u3"}, r2["values"])
+	assert.Equal(t, "random", r2["strategy"])
+}
+
+func TestResolvePreHookPathParams_NonMapParam_KeptAsIs(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/fixed", PathParams: map[string]any{
+			"{fixed}": "static-value",
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{"x": "y"})
+	require.Len(t, result, 1)
+	assert.Equal(t, "static-value", result[0].PathParams["{fixed}"])
+}

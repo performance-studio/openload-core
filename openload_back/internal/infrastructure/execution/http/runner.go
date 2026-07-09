@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"math/rand"
 	"net/http"
@@ -699,6 +700,30 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 	slices.SortFunc(preScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
 	slices.SortFunc(postScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
 
+	// ── Global Pre-Hook (one-shot, before any VU) ──────────────────────
+	preHookVars := domexec.PreHookResult{}
+	if plan.GlobalPreHook != nil {
+		hookClient := &http.Client{Timeout: time.Duration(plan.GlobalPreHook.TimeoutSeconds) * time.Second}
+		if hookClient.Timeout == 0 {
+			hookClient.Timeout = 30 * time.Second
+		}
+		var err error
+		preHookVars, err = executeGlobalHook(ctx, hookClient, *plan.GlobalPreHook)
+		if err != nil && plan.GlobalPreHook.AbortOnFailure {
+			return domexec.Result{}, fmt.Errorf("global pre-hook failed: %w", err)
+		}
+	}
+	plan.PreHookVars = preHookVars
+	// Resolve path_params that reference pre-hook variables into inline values.
+	if len(preHookVars) > 0 {
+		plan.Routes = injector.ResolvePreHookPathParams(plan.Routes, preHookVars)
+		// Also resolve in per-VU scenarios.
+		for i, sc := range plan.Scenarios {
+			plan.Scenarios[i].Routes = injector.ResolvePreHookPathParams(sc.Routes, preHookVars)
+		}
+	}
+	// ── End Global Pre-Hook ────────────────────────────────────────────
+
 	for workerIndex := 0; workerIndex < numWorkers; workerIndex++ {
 		workersGroup.Add(1)
 		go func(index int) {
@@ -850,6 +875,20 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 	}
 
 	workersGroup.Wait()
+
+	// ── Global Post-Hook (one-shot, after all VUs) ─────────────────────
+	if plan.GlobalPostHook != nil {
+		hookClient := &http.Client{Timeout: time.Duration(plan.GlobalPostHook.TimeoutSeconds) * time.Second}
+		if hookClient.Timeout == 0 {
+			hookClient.Timeout = 30 * time.Second
+		}
+		// Post-hook failure is non-fatal — log but don't abort.
+		if _, err := executeGlobalHook(ctx, hookClient, *plan.GlobalPostHook); err != nil {
+			log.Printf("global post-hook warning: %v", err)
+		}
+	}
+	// ── End Global Post-Hook ───────────────────────────────────────────
+
 	return accumulator.finalize(), nil
 }
 
@@ -1162,4 +1201,122 @@ func renderBodyStr(route domexec.RouteDefinition, rawTemplateBody []byte) string
 
 func elapsedMilliseconds(startedAt time.Time) float64 {
 	return float64(time.Since(startedAt).Microseconds()) / 1000.0
+}
+
+// executeGlobalHook runs all routes in a GlobalHook once, serially.
+// It extracts variables from responses using the route's extractors and returns
+// a PreHookResult (map[string]any). Scalar extractor values are stored as strings;
+// JSONPath results that are arrays are stored as []any for path-params round-robin.
+func executeGlobalHook(ctx context.Context, client *http.Client, hook domexec.GlobalHook) (domexec.PreHookResult, error) {
+	result := domexec.PreHookResult{}
+	vars := make(map[string]string) // used for {{var}} template resolution between hook routes
+
+	for _, route := range hook.Routes {
+		route = domexec.ResolveRouteTemplates(route, vars)
+		route = domexec.ApplyInjections(route, vars)
+
+		targetURL := hook.TargetURL
+		requestURL, err := injector.BuildRouteURL(targetURL, route, injector.NoRotateIdx)
+		if err != nil {
+			return result, fmt.Errorf("global hook route %s %s: %w", route.Method, route.Path, err)
+		}
+
+		var rawTemplateBody []byte
+		if len(route.BodyPayload) == 0 && route.BodyTemplate != "" {
+			var parsed map[string]any
+			if jsonErr := json.Unmarshal([]byte(route.BodyTemplate), &parsed); jsonErr == nil {
+				route.BodyPayload = parsed
+			} else {
+				rawTemplateBody = []byte(route.BodyTemplate)
+			}
+		}
+
+		bodyBytes, contentType, err := injector.BuildRequestBody(route)
+		if err != nil {
+			return result, fmt.Errorf("global hook route %s %s: %w", route.Method, route.Path, err)
+		}
+		if len(bodyBytes) == 0 && len(rawTemplateBody) > 0 {
+			bodyBytes = rawTemplateBody
+		}
+
+		req, err := http.NewRequestWithContext(ctx, route.Method, requestURL, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return result, fmt.Errorf("global hook route %s %s: %w", route.Method, route.Path, err)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		} else if len(bodyBytes) > 0 {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range route.Headers {
+			resolved := domexec.ResolveTemplates(fmt.Sprint(v), vars)
+			req.Header.Set(k, resolved)
+		}
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return result, fmt.Errorf("global hook route %s %s: %w", route.Method, route.Path, err)
+		}
+
+		bodyBytes, _ = io.ReadAll(&io.LimitedReader{R: resp.Body, N: 1 << 20}) // 1 MB max
+		resp.Body.Close()
+
+		// Run extractors against the response.
+		for _, ext := range route.Extractors {
+			val := extractHookVar(ext, resp.StatusCode, resp.Header, bodyBytes)
+			if val != nil {
+				result[ext.VarName] = val
+				// Also store as string for {{var}} template resolution.
+				switch v := val.(type) {
+				case string:
+					vars[ext.VarName] = v
+				case float64:
+					vars[ext.VarName] = fmt.Sprintf("%v", v)
+				case bool:
+					vars[ext.VarName] = fmt.Sprintf("%v", v)
+				case []interface{}:
+					if len(v) > 0 {
+						if s, ok := v[0].(string); ok {
+							vars[ext.VarName] = s
+						} else {
+							vars[ext.VarName] = fmt.Sprintf("%v", v[0])
+						}
+					}
+				default:
+					vars[ext.VarName] = fmt.Sprintf("%v", v)
+				}
+			}
+		}
+
+		// Check expected status code.
+		if route.SLA.ExpectedStatusCode > 0 && resp.StatusCode != route.SLA.ExpectedStatusCode {
+			return result, fmt.Errorf("global hook route %s %s: expected %d, got %d", route.Method, route.Path, route.SLA.ExpectedStatusCode, resp.StatusCode)
+		}
+	}
+
+	return result, nil
+}
+
+// extractHookVar runs a single extractor against a global hook response.
+// Unlike extractVars (which stringifies everything), this preserves JSONPath arrays
+// as []interface{} so they can be used for round-robin path_params.
+func extractHookVar(ext domexec.Extractor, statusCode int, headers http.Header, body []byte) any {
+	switch ext.Source {
+	case domexec.ExtractorSourceStatus:
+		return statusCode
+	case domexec.ExtractorSourceHeader:
+		return headers.Get(ext.Rule)
+	case domexec.ExtractorSourceBody:
+		// Use the sequence package's JSONPath extraction (falls back to regex).
+		seqExt := seqpkg.Extractor{Source: ext.Source, Rule: ext.Rule, VarName: ext.VarName}
+		// For JSONPath sources the ValidateRule call is optional — body extraction
+		// tries JSONPath first (no compiled regex needed), then falls back to regex.
+		_ = seqExt.ValidateRule() // best-effort; non-regex rules are fine
+		val, err := seqExt.Extract(statusCode, headers, body)
+		if err == nil && val != "" {
+			return val
+		}
+		return nil
+	}
+	return nil
 }
