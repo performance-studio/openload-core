@@ -522,6 +522,121 @@ func TestExecuteBatchMode_NoRoutes(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestExecuteBatchMode_StringArray(t *testing.T) {
+	chatIDs := []string{"uuid1", "uuid2", "uuid3"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"chat_ids": chatIDs})
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+	routes := []map[string]interface{}{{"method": "GET", "path": "/"}}
+	extractors := []DatasetExtractorRequest{
+		{Column: "chat_id", ExtractorType: "jsonpath", Path: "$"},
+	}
+
+	rows, err := uc.executeBatchMode(context.Background(), srv.URL, nil, routes, nil, extractors, "$.chat_ids")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, "uuid1", rows[0]["chat_id"])
+	assert.Equal(t, "uuid2", rows[1]["chat_id"])
+	assert.Equal(t, "uuid3", rows[2]["chat_id"])
+}
+
+func TestExecuteBatchMode_NumberArray(t *testing.T) {
+	nums := []int{10, 20, 30}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"scores": nums})
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+	routes := []map[string]interface{}{{"method": "GET", "path": "/"}}
+	extractors := []DatasetExtractorRequest{
+		{Column: "score", ExtractorType: "jsonpath", Path: "$"},
+	}
+
+	rows, err := uc.executeBatchMode(context.Background(), srv.URL, nil, routes, nil, extractors, "$.scores")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, float64(10), rows[0]["score"])
+	assert.Equal(t, float64(20), rows[1]["score"])
+	assert.Equal(t, float64(30), rows[2]["score"])
+}
+
+func TestExecuteBatchMode_BoolArray(t *testing.T) {
+	bools := []bool{true, false, true}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"flags": bools})
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+	routes := []map[string]interface{}{{"method": "GET", "path": "/"}}
+	extractors := []DatasetExtractorRequest{
+		{Column: "flag", ExtractorType: "jsonpath", Path: "$"},
+	}
+
+	rows, err := uc.executeBatchMode(context.Background(), srv.URL, nil, routes, nil, extractors, "$.flags")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, true, rows[0]["flag"])
+	assert.Equal(t, false, rows[1]["flag"])
+	assert.Equal(t, true, rows[2]["flag"])
+}
+
+func TestExecuteBatchMode_StringArrayWithRegexExtractor(t *testing.T) {
+	// json.Marshal on a string produces JSON-quoted body (e.g. "alice@example.com"),
+	// so the regex sees the trailing quote. The pattern must account for it.
+	emails := []string{"alice@example.com", "bob@test.org"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"emails": emails})
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+	routes := []map[string]interface{}{{"method": "GET", "path": "/"}}
+	extractors := []DatasetExtractorRequest{
+		{Column: "domain", ExtractorType: "regex", Path: `@([a-z.]+)`},
+	}
+
+	rows, err := uc.executeBatchMode(context.Background(), srv.URL, nil, routes, nil, extractors, "$.emails")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "example.com", rows[0]["domain"])
+	assert.Equal(t, "test.org", rows[1]["domain"])
+}
+
+func TestExecuteBatchMode_PrimitiveArrayDoesNotAffectObjectArray(t *testing.T) {
+	// Object array still works correctly alongside primitive array fix.
+	items := []map[string]any{
+		{"user": "alice", "score": 10},
+		{"user": "bob", "score": 20},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"results": items})
+	}))
+	defer srv.Close()
+
+	uc := newTestUC(srv)
+	routes := []map[string]interface{}{{"method": "GET", "path": "/"}}
+	extractors := []DatasetExtractorRequest{
+		{Column: "user", ExtractorType: "jsonpath", Path: "$.user"},
+		{Column: "score", ExtractorType: "jsonpath", Path: "$.score"},
+	}
+
+	rows, err := uc.executeBatchMode(context.Background(), srv.URL, nil, routes, nil, extractors, "$.results")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "alice", rows[0]["user"])
+	assert.Equal(t, "bob", rows[1]["user"])
+}
+
 func TestStatusConstants(t *testing.T) {
 	assert.Equal(t, "draft", domdataset.StatusDraft)
 	assert.Equal(t, "running", domdataset.StatusRunning)

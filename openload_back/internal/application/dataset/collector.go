@@ -183,17 +183,15 @@ func (uc *UseCase) executeBatchMode(ctx context.Context, targetURL string, preRo
 	rows := make([]map[string]any, 0, len(arrayData))
 
 	for _, item := range arrayData {
-		if itemMap, ok := item.(map[string]interface{}); ok {
-			row := map[string]any{}
-			itemBody, err := json.Marshal(itemMap)
-			if err != nil {
-				continue
-			}
-			for _, ext := range extractors {
-				row[ext.Column] = uc.extract(string(itemBody), ext)
-			}
-			rows = append(rows, row)
+		row := map[string]any{}
+		itemBody, err := json.Marshal(item)
+		if err != nil {
+			continue
 		}
+		for _, ext := range extractors {
+			row[ext.Column] = uc.extract(string(itemBody), ext)
+		}
+		rows = append(rows, row)
 	}
 
 	return rows, nil
