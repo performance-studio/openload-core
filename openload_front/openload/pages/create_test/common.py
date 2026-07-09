@@ -623,29 +623,26 @@ def import_dialog(route_index: int) -> rx.Component:
 # ── Global Hook Editor ────────────────────────────────────────────────────────
 
 def global_hook_editor(is_pre: bool) -> rx.Component:
-    """Editor card for a global pre-hook or post-hook. Rendered when the toggle is on."""
-    hook_target_url = rx.cond(
-        is_pre,
-        LoadTestState.global_pre_hook.target_url,
-        LoadTestState.global_post_hook.target_url,
+    """Editor card for a global pre-hook or post-hook.
+    Only visible when Main scenario is active AND the hook toggle is on.
+    Global hooks execute exactly once per entire test run (not per-VU).
+    """
+    label = "Global Pre-Hook (setup)" if is_pre else "Global Post-Hook (cleanup)"
+    color = "orange" if is_pre else "blue"
+    description = (
+        "Runs ONCE before any virtual users start. Use this to seed data, "
+        "publish to Kafka, or prepare topology. If it fails, the whole test is aborted."
+        if is_pre
+        else "Runs ONCE after all virtual users finish. Use this to clean up seeded data. "
+        "Failure is non-fatal — a warning is logged but the test result is unaffected."
     )
-    hook_timeout = rx.cond(
-        is_pre,
-        LoadTestState.global_pre_hook.timeout_seconds,
-        LoadTestState.global_post_hook.timeout_seconds,
-    )
-    hook_abort = rx.cond(
-        is_pre,
-        LoadTestState.global_pre_hook.abort_on_failure,
-        LoadTestState.global_post_hook.abort_on_failure,
-    )
+
+    # Visible only when Main is active AND the toggle is enabled.
     is_visible = rx.cond(
         is_pre,
-        LoadTestState.global_pre_hook_enabled,
-        LoadTestState.global_post_hook_enabled,
+        LoadTestState.global_pre_hook_enabled & LoadTestState.active_is_main,
+        LoadTestState.global_post_hook_enabled & LoadTestState.active_is_main,
     )
-    label = rx.cond(is_pre, "Global Pre-Hook", "Global Post-Hook")
-    color = rx.cond(is_pre, "orange", "blue")
 
     return rx.cond(
         is_visible,
@@ -655,60 +652,100 @@ def global_hook_editor(is_pre: bool) -> rx.Component:
                     rx.icon("zap", size=16, color=rx.color(color, 10)),
                     rx.text(label, size="3", weight="bold", color=rx.color(color, 10)),
                     rx.spacer(),
-                    rx.text(
-                        "Runs once per test, not per-VU",
-                        size="2",
-                        color=rx.color("gray", 10),
-                    ),
+                    rx.badge("one-shot", variant="soft", color_scheme=color),
                     spacing="2",
                     align="center",
                     width="100%",
                 ),
+                rx.text(description, size="2", color=rx.color("gray", 10)),
                 rx.divider(),
                 # Target URL
                 rx.vstack(
                     rx.text("Target URL", size="2", weight="bold"),
+                    rx.text(
+                        "The HTTP service to call (may differ from the main test target).",
+                        size="1",
+                        color=rx.color("gray", 10),
+                    ),
                     rx.input(
-                        value=hook_target_url,
-                        placeholder="http://cassandra-crud-perf",
-                        on_change=LoadTestState.set_global_hook_target_url(is_pre),  # type: ignore[reportCallIssue]
+                        value=rx.cond(
+                            is_pre,
+                            LoadTestState.global_pre_hook.target_url,
+                            LoadTestState.global_post_hook.target_url,
+                        ),
+                        placeholder="http://example.com/seed",
+                        on_change=LoadTestState.set_pre_hook_target_url if is_pre else LoadTestState.set_post_hook_target_url,
                         width="100%",
                     ),
                     spacing="1",
                     width="100%",
                 ),
-                # Timeout + abort toggle
+                # Timeout + abort
                 rx.hstack(
                     rx.vstack(
                         rx.text("Timeout (seconds)", size="2", weight="bold"),
+                        rx.text("Max wait per route; 0 = default 30s.", size="1", color=rx.color("gray", 10)),
                         rx.input(
-                            value=hook_timeout.to_string(),
+                            value=rx.cond(
+                                is_pre,
+                                LoadTestState.global_pre_hook.timeout_seconds.to_string(),
+                                LoadTestState.global_post_hook.timeout_seconds.to_string(),
+                            ),
                             placeholder="30",
                             type="number",
-                            on_change=LoadTestState.set_global_hook_timeout(is_pre),  # type: ignore[reportCallIssue]
+                            on_change=LoadTestState.set_pre_hook_timeout if is_pre else LoadTestState.set_post_hook_timeout,
                             width="100px",
                         ),
                         spacing="1",
                     ),
-                    rx.vstack(
-                        rx.text("Abort on failure", size="2", weight="bold"),
-                        rx.switch(
-                            checked=hook_abort,
-                            on_change=LoadTestState.set_global_hook_abort(is_pre),  # type: ignore[reportCallIssue]
+                    rx.cond(
+                        is_pre,
+                        rx.vstack(
+                            rx.text("Abort on failure", size="2", weight="bold"),
+                            rx.text("If ON: pre-hook failure stops the test.", size="1", color=rx.color("gray", 10)),
+                            rx.switch(
+                                checked=LoadTestState.global_pre_hook.abort_on_failure,
+                                on_change=LoadTestState.set_pre_hook_abort,
+                            ),
+                            spacing="1",
+                            align="center",
                         ),
-                        spacing="1",
-                        align="center",
                     ),
                     rx.spacer(),
                     spacing="4",
                     align="end",
                 ),
-                # Routes (reuse the routes_card pattern — simplified for hooks)
+                rx.divider(),
+                # Routes
+                rx.hstack(
+                    rx.text("Routes", size="3", weight="bold"),
+                    rx.spacer(),
+                    rx.button(
+                        rx.icon("plus", size=14),
+                        "+ Route",
+                        size="2",
+                        variant="soft",
+                        color_scheme="green",
+                        on_click=LoadTestState.add_pre_hook_route if is_pre else LoadTestState.add_post_hook_route,
+                    ),
+                    align="center",
+                    width="100%",
+                ),
                 rx.text(
-                    "Hook Routes (HTTP only)",
-                    size="2",
-                    weight="bold",
-                    color=rx.color("gray", 11),
+                    "HTTP routes executed in order. Extractors capture variables for use in main routes via {{var}} or from:pre_hook.",
+                    size="1",
+                    color=rx.color("gray", 10),
+                ),
+                rx.cond(
+                    is_pre,
+                    rx.foreach(
+                        LoadTestState.global_pre_hook.http_routes,
+                        lambda route, idx: hook_route_editor(is_pre=True, route=route, idx=idx),
+                    ),
+                    rx.foreach(
+                        LoadTestState.global_post_hook.http_routes,
+                        lambda route, idx: hook_route_editor(is_pre=False, route=route, idx=idx),
+                    ),
                 ),
                 spacing="3",
                 width="100%",
@@ -717,3 +754,84 @@ def global_hook_editor(is_pre: bool) -> rx.Component:
             padding="1rem",
         ),
     )
+
+
+def hook_route_editor(is_pre: bool, route: Any, idx: Any) -> rx.Component:
+    """Single route row inside a global hook editor."""
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.badge(f"#{idx.to_string()}", variant="soft", color_scheme="gray"),
+                rx.select(
+                    ["GET", "POST", "PUT", "PATCH", "DELETE"],
+                    value=route.method,
+                    on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "method", v) if is_pre else LoadTestState.update_post_hook_route(idx, "method", v),
+                    width="100px",
+                ),
+                rx.input(
+                    value=route.path,
+                    placeholder="/api/seed",
+                    on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "path", v) if is_pre else LoadTestState.update_post_hook_route(idx, "path", v),
+                    flex="2",
+                ),
+                rx.icon_button(
+                    rx.icon("trash-2"),
+                    size="2",
+                    variant="soft",
+                    color_scheme="red",
+                    on_click=lambda: LoadTestState.remove_pre_hook_route(idx) if is_pre else LoadTestState.remove_post_hook_route(idx),
+                ),
+                spacing="2",
+                align="center",
+                width="100%",
+            ),
+            # Expected status + body placeholder
+            rx.hstack(
+                rx.vstack(
+                    rx.text("Expected status", size="1", weight="bold"),
+                    rx.input(
+                        value=route.expected_status_code,
+                        placeholder="200",
+                        on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "expected_status_code", v) if is_pre else LoadTestState.update_post_hook_route(idx, "expected_status_code", v),
+                        width="80px",
+                    ),
+                    spacing="1",
+                ),
+                rx.vstack(
+                    rx.text("Body (JSON)", size="1", weight="bold"),
+                    rx.input(
+                        value=route.body_payload.text_body,
+                        placeholder='{"num_chats": 10}',
+                        on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "body_payload.text_body", v) if is_pre else LoadTestState.update_post_hook_route(idx, "body_payload.text_body", v),
+                        flex="2",
+                        width="300px",
+                    ),
+                    spacing="1",
+                ),
+                rx.spacer(),
+                spacing="3",
+                align="end",
+                width="100%",
+            ),
+            spacing="2",
+            width="100%",
+        ),
+        width="100%",
+        padding="0.75rem",
+    )
+
+
+# ── Hook route helper factories (plain functions, NOT state methods) ──────────
+
+def _hook_change(is_pre: bool, idx: Any, field: str):
+    """Return a lambda that updates a hook route field."""
+    if is_pre:
+        return lambda v: LoadTestState.update_pre_hook_route(idx, field, v)  # type: ignore[reportCallIssue]
+    return lambda v: LoadTestState.update_post_hook_route(idx, field, v)  # type: ignore[reportCallIssue]
+
+
+def _hook_remove(is_pre: bool, idx: Any):
+    """Return a lambda that removes a hook route."""
+    if is_pre:
+        return lambda: LoadTestState.remove_pre_hook_route(idx)  # type: ignore[reportCallIssue]
+    return lambda: LoadTestState.remove_post_hook_route(idx)  # type: ignore[reportCallIssue]

@@ -1,5 +1,4 @@
 package composite
-package composite
 
 import (
 	"context"

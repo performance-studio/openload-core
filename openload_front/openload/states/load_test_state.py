@@ -102,7 +102,8 @@ class LoadTestState(GrpcRouteState):
     editing_scenario_label: str = ""
 
     # --- Global hooks ---
-    # One-shot setup/teardown executed once per entire run (not per-VU).
+    # One-shot setup/teardown executed once per entire test (not per-VU).
+    # Only configurable when Main scenario is active; hidden for pre/post scenarios.
     global_pre_hook_enabled: bool = False
     global_pre_hook: GlobalHookConfig = GlobalHookConfig()
     global_post_hook_enabled: bool = False
@@ -114,42 +115,69 @@ class LoadTestState(GrpcRouteState):
     def set_global_post_hook_enabled(self, val: bool) -> None:
         self.global_post_hook_enabled = val
 
-    def set_global_hook_target_url(self, is_pre: bool):
-        def handler(val: str):
-            if is_pre:
-                hook = self.global_pre_hook.model_copy()
-                hook.target_url = val
-                self.global_pre_hook = hook
-            else:
-                hook = self.global_post_hook.model_copy()
-                hook.target_url = val
-                self.global_post_hook = hook
-        return handler
+    def set_pre_hook_target_url(self, val: str) -> None:
+        hook = self.global_pre_hook.model_copy()
+        hook.target_url = val
+        self.global_pre_hook = hook
 
-    def set_global_hook_timeout(self, is_pre: bool):
-        def handler(val: str):
-            seconds = int(val or "0")
-            if is_pre:
-                hook = self.global_pre_hook.model_copy()
-                hook.timeout_seconds = seconds
-                self.global_pre_hook = hook
-            else:
-                hook = self.global_post_hook.model_copy()
-                hook.timeout_seconds = seconds
-                self.global_post_hook = hook
-        return handler
+    def set_pre_hook_timeout(self, val: str) -> None:
+        hook = self.global_pre_hook.model_copy()
+        hook.timeout_seconds = int(val or "0")
+        self.global_pre_hook = hook
 
-    def set_global_hook_abort(self, is_pre: bool):
-        def handler(val: bool):
-            if is_pre:
-                hook = self.global_pre_hook.model_copy()
-                hook.abort_on_failure = val
-                self.global_pre_hook = hook
-            else:
-                hook = self.global_post_hook.model_copy()
-                hook.abort_on_failure = val
-                self.global_post_hook = hook
-        return handler
+    def set_pre_hook_abort(self, val: bool) -> None:
+        hook = self.global_pre_hook.model_copy()
+        hook.abort_on_failure = val
+        self.global_pre_hook = hook
+
+    def set_post_hook_target_url(self, val: str) -> None:
+        hook = self.global_post_hook.model_copy()
+        hook.target_url = val
+        self.global_post_hook = hook
+
+    def set_post_hook_timeout(self, val: str) -> None:
+        hook = self.global_post_hook.model_copy()
+        hook.timeout_seconds = int(val or "0")
+        self.global_post_hook = hook
+
+    def set_post_hook_abort(self, val: bool) -> None:
+        hook = self.global_post_hook.model_copy()
+        hook.abort_on_failure = val
+        self.global_post_hook = hook
+
+    # Pre-hook route CRUD
+    def add_pre_hook_route(self) -> None:
+        hook = self.global_pre_hook.model_copy()
+        hook.http_routes.append(default_route())
+        self.global_pre_hook = hook
+
+    def remove_pre_hook_route(self, idx: int) -> None:
+        hook = self.global_pre_hook.model_copy()
+        if len(hook.http_routes) > 1:
+            hook.http_routes.pop(idx)
+        self.global_pre_hook = hook
+
+    def update_pre_hook_route(self, idx: int, field: str, value: str) -> None:
+        hook = self.global_pre_hook.model_copy()
+        setattr(hook.http_routes[idx], field, value)
+        self.global_pre_hook = hook
+
+    # Post-hook route CRUD
+    def add_post_hook_route(self) -> None:
+        hook = self.global_post_hook.model_copy()
+        hook.http_routes.append(default_route())
+        self.global_post_hook = hook
+
+    def remove_post_hook_route(self, idx: int) -> None:
+        hook = self.global_post_hook.model_copy()
+        if len(hook.http_routes) > 1:
+            hook.http_routes.pop(idx)
+        self.global_post_hook = hook
+
+    def update_post_hook_route(self, idx: int, field: str, value: str) -> None:
+        hook = self.global_post_hook.model_copy()
+        setattr(hook.http_routes[idx], field, value)
+        self.global_post_hook = hook
 
     # --- Composite runs ---
     is_composite: bool = False
