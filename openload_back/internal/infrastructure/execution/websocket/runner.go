@@ -22,6 +22,7 @@ import (
 	"openload-backend/internal/infrastructure/execution/helpers/injector"
 	execstatus "openload-backend/internal/infrastructure/execution/helpers/status"
 	httprunner "openload-backend/internal/infrastructure/execution/http"
+	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 
 	"github.com/coder/websocket"
 )
