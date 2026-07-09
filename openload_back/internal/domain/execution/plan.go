@@ -67,6 +67,10 @@ type SubRun struct {
 	LoadValue         int
 	RampUpSeconds     int
 	DurationSeconds   int
+	WarmupDurationSec int
+	WarmupRPS         int
+	WarmupWorkers     int
+	WebSocketFailurePercentage int
 	StartAfterSeconds int // delay from composite-run start
 	Routes            []RouteDefinition
 	Scenarios         []Scenario // per-VU pre/post within this sub-run

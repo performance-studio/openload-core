@@ -1018,6 +1018,15 @@ func (u *Usecase) buildExecutionPlan(req CreateRunRequest) (domexec.Plan, error)
 			LoadValue:         sr.LoadShape.LoadValue,
 			RampUpSeconds:     sr.LoadShape.RampUpSeconds,
 			DurationSeconds:   sr.LoadShape.DurationSeconds,
+			WarmupDurationSec: sr.LoadShape.WarmupDurationSec,
+			WarmupRPS:         sr.LoadShape.WarmupRPS,
+			WarmupWorkers:     sr.LoadShape.WarmupWorkers,
+			WebSocketFailurePercentage: func() int {
+				if sr.WebSocketFailurePercentage <= 0 {
+					return 5
+				}
+				return sr.WebSocketFailurePercentage
+			}(),
 			StartAfterSeconds: sr.StartAfterSeconds,
 			Routes:            subRoutes,
 			Scenarios:         subScenarios,

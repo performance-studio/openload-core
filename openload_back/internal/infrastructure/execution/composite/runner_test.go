@@ -16,9 +16,13 @@ import (
 type stubRunner struct {
 	result domexec.Result
 	err    error
+	onExecute func(domexec.Plan)
 }
 
-func (s *stubRunner) Execute(_ context.Context, _ domexec.Plan) (domexec.Result, error) {
+func (s *stubRunner) Execute(_ context.Context, plan domexec.Plan) (domexec.Result, error) {
+	if s.onExecute != nil {
+		s.onExecute(plan)
+	}
 	return s.result, s.err
 }
 
@@ -175,7 +179,26 @@ func TestMergeResults_HistoryAggregated(t *testing.T) {
 		},
 	}
 	merged := mergeResults(results)
-	require.Len(t, merged.History, 3)
+	require.Len(t, merged.History, 2)
+	assert.Equal(t, 1, merged.History[0].Timestamp)
+	assert.Equal(t, 15, merged.History[0].Requests)
+	assert.Equal(t, 2, merged.History[1].Timestamp)
+	assert.Equal(t, 15, merged.History[1].Requests)
+}
+
+func TestMergeResults_HistoryAggregated_UserCountMax(t *testing.T) {
+	t.Parallel()
+	results := []subRunResult{{
+		Name: "run-a",
+		Result: domexec.Result{Status: domanalytics.RunStatusCompleted, History: []domexec.HistoryPoint{{Timestamp: 1, UserCount: 3, Requests: 1}}},
+	}, {
+		Name: "run-b",
+		Result: domexec.Result{Status: domanalytics.RunStatusCompleted, History: []domexec.HistoryPoint{{Timestamp: 1, UserCount: 7, Requests: 2}}},
+	}}
+	merged := mergeResults(results)
+	require.Len(t, merged.History, 1)
+	assert.Equal(t, 7, merged.History[0].UserCount)
+	assert.Equal(t, 3, merged.History[0].Requests)
 }
 
 // ── Execute with stub runners ─────────────────────────────────────────────────
@@ -328,4 +351,41 @@ func TestExecute_SubRunWithStartDelay_ContextCanceled(t *testing.T) {
 	require.NoError(t, err)
 	// The sub-run was cancelled before it started; mergeResults sees an error → failed.
 	assert.Equal(t, domanalytics.RunStatusFailed, result.Status)
+}
+
+func TestExecute_SubRunPlanCarriesWarmupDatasetAndWSFields(t *testing.T) {
+	t.Parallel()
+	registry := infraexec.NewRegistry()
+	var received domexec.Plan
+	registry.Register("websocket", &stubRunner{
+		result: domexec.Result{Status: domanalytics.RunStatusCompleted},
+		onExecute: func(plan domexec.Plan) { received = plan },
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		DatasetRows: []map[string]string{{"user_id": "1"}},
+		SubRuns: []domexec.SubRun{{
+			Name:                       "ws-run",
+			Kind:                       domexec.KindWebSocket,
+			TargetURL:                  "ws://example.com",
+			LoadMode:                   domexec.LoadModeWorkers,
+			LoadValue:                  3,
+			RampUpSeconds:              4,
+			DurationSeconds:            20,
+			WarmupDurationSec:          5,
+			WarmupWorkers:              1,
+			WebSocketFailurePercentage: 8,
+			Routes:                     []domexec.RouteDefinition{{Method: "WS", Path: "/ws"}},
+		}},
+	}
+
+	_, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, 5, received.WarmupDurationSec)
+	assert.Equal(t, 1, received.WarmupWorkers)
+	assert.Equal(t, 8, received.WebSocketFailurePercentage)
+	require.Len(t, received.DatasetRows, 1)
+	assert.Equal(t, "1", received.DatasetRows[0]["user_id"])
 }

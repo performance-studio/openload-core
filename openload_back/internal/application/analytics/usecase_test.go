@@ -228,6 +228,37 @@ func TestBuildGlobalHook_EmptyRoutes(t *testing.T) {
 	assert.Empty(t, hook.Routes)
 }
 
+func TestBuildExecutionPlan_CompositeSubRunCarriesWarmupAndWSFields(t *testing.T) {
+	t.Parallel()
+	uc := &Usecase{}
+	plan, err := uc.buildExecutionPlan(CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{{
+			Name:      "ws-run",
+			Kind:      domexec.KindWebSocket,
+			TargetURL: "ws://example.com",
+			LoadMode:  domexec.LoadModeWorkers,
+			LoadShape: LoadShapeRequest{
+				LoadValue:         10,
+				RampUpSeconds:     5,
+				DurationSeconds:   60,
+				WarmupDurationSec: 15,
+				WarmupWorkers:     2,
+			},
+			WebSocketFailurePercentage: 9,
+			Routes: []RouteDefinitionRequest{{
+				Method: "WS", Path: "/ws", Weight: 1,
+				SuccessCriteria: RouteSuccessCriteriaRequest{ExpectedStatusCode: 200, P99LatencyMS: 5000},
+			}},
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, plan.SubRuns, 1)
+	assert.Equal(t, 15, plan.SubRuns[0].WarmupDurationSec)
+	assert.Equal(t, 2, plan.SubRuns[0].WarmupWorkers)
+	assert.Equal(t, 9, plan.SubRuns[0].WebSocketFailurePercentage)
+}
+
 // ── validateCreateRunRequest — composite ─────────────────────────────────────
 
 func TestValidateCreateRunRequest_CompositeKind_Accepted(t *testing.T) {

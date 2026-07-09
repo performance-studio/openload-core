@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -102,15 +103,20 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 
 			// Build a Plan for the sub-run (no global hooks — already handled above).
 			subPlan := domexec.Plan{
-				RunID:      plan.RunID,
-				Kind:       sub.Kind,
-				TargetURL:  sub.TargetURL,
-				LoadMode:   sub.LoadMode,
-				LoadValue:  sub.LoadValue,
-				RampUpSeconds:     sub.RampUpSeconds,
-				DurationSeconds:   sub.DurationSeconds,
-				Routes:     sub.Routes,
-				Scenarios:  sub.Scenarios,
+				RunID:                      plan.RunID,
+				Kind:                       sub.Kind,
+				TargetURL:                  sub.TargetURL,
+				LoadMode:                   sub.LoadMode,
+				LoadValue:                  sub.LoadValue,
+				RampUpSeconds:              sub.RampUpSeconds,
+				DurationSeconds:            sub.DurationSeconds,
+				WarmupDurationSec:          sub.WarmupDurationSec,
+				WarmupRPS:                  sub.WarmupRPS,
+				WarmupWorkers:              sub.WarmupWorkers,
+				WebSocketFailurePercentage: sub.WebSocketFailurePercentage,
+				Routes:                     sub.Routes,
+				Scenarios:                  sub.Scenarios,
+				DatasetRows:                plan.DatasetRows,
 				// No GlobalPreHook/GlobalPostHook — composite handles those.
 				PreHookVars: preHookVars,
 			}
@@ -177,8 +183,8 @@ func mergeResults(results []subRunResult) domexec.Result {
 			})
 		}
 
-		// Merge history.
-		merged.History = append(merged.History, r.Result.History...)
+		// Merge history by timestamp across sub-runs.
+		merged.History = mergeHistory(merged.History, r.Result.History)
 
 		// Merge error events.
 		merged.ErrorEvents = append(merged.ErrorEvents, r.Result.ErrorEvents...)
@@ -187,5 +193,55 @@ func mergeResults(results []subRunResult) domexec.Result {
 		merged.SLAFailed += r.Result.SLAFailed
 	}
 
+	return merged
+}
+
+func mergeHistory(existing, incoming []domexec.HistoryPoint) []domexec.HistoryPoint {
+	if len(existing) == 0 {
+		return append([]domexec.HistoryPoint(nil), incoming...)
+	}
+	if len(incoming) == 0 {
+		return existing
+	}
+
+	byTimestamp := make(map[int]*domexec.HistoryPoint, len(existing)+len(incoming))
+	add := func(points []domexec.HistoryPoint) {
+		for _, point := range points {
+			merged, ok := byTimestamp[point.Timestamp]
+			if !ok {
+				copyPoint := point
+				byTimestamp[point.Timestamp] = &copyPoint
+				continue
+			}
+			if point.UserCount > merged.UserCount {
+				merged.UserCount = point.UserCount
+			}
+			merged.Requests += point.Requests
+			merged.Failures += point.Failures
+			merged.ResponseTimesMS = append(merged.ResponseTimesMS, point.ResponseTimesMS...)
+			merged.PassResponseTimesMS = append(merged.PassResponseTimesMS, point.PassResponseTimesMS...)
+			merged.FailResponseTimesMS = append(merged.FailResponseTimesMS, point.FailResponseTimesMS...)
+			merged.HandshakeTimesMS = append(merged.HandshakeTimesMS, point.HandshakeTimesMS...)
+			merged.PassHandshakeTimesMS = append(merged.PassHandshakeTimesMS, point.PassHandshakeTimesMS...)
+			merged.FailHandshakeTimesMS = append(merged.FailHandshakeTimesMS, point.FailHandshakeTimesMS...)
+			merged.MessageTimesMS = append(merged.MessageTimesMS, point.MessageTimesMS...)
+			merged.PassMessageTimesMS = append(merged.PassMessageTimesMS, point.PassMessageTimesMS...)
+			merged.FailMessageTimesMS = append(merged.FailMessageTimesMS, point.FailMessageTimesMS...)
+		}
+	}
+
+	add(existing)
+	add(incoming)
+
+	keys := make([]int, 0, len(byTimestamp))
+	for ts := range byTimestamp {
+		keys = append(keys, ts)
+	}
+	slices.Sort(keys)
+
+	merged := make([]domexec.HistoryPoint, 0, len(keys))
+	for _, ts := range keys {
+		merged = append(merged, *byTimestamp[ts])
+	}
 	return merged
 }

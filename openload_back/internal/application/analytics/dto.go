@@ -119,6 +119,7 @@ type SubRunRequest struct {
 	TargetURL         string                   `json:"target_url"`
 	LoadMode          string                   `json:"load_mode"`
 	LoadShape         LoadShapeRequest         `json:"load_shape"`
+	WebSocketFailurePercentage int             `json:"ws_failure_percentage,omitempty"`
 	StartAfterSeconds int                      `json:"start_after_seconds,omitempty"`
 	Routes            []RouteDefinitionRequest `json:"routes"`
 	Scenarios         []ScenarioRequest        `json:"scenarios,omitempty"`
