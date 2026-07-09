@@ -136,3 +136,121 @@ Two distinct needs:
    or in a dataset column injected into the `Authorization` header.
 2. **Re-authenticating on every (re)connection for WebSockets** — use
    `rotate_on_reconnect`. See [websocket.md](websocket.md#token-rotation-on-reconnect).
+
+---
+
+## Global Pre/Post Hooks (one-shot setup/teardown)
+
+Per-VU pre/post scenarios run **for each virtual user**. Sometimes you need a
+**single** setup step before *any* VU starts — seed a database, publish to Kafka,
+prepare topology. **Global hooks** solve this.
+
+```
+Global Pre-Hook (1 call)
+    ↓
+Main Run (N VUs, looped)
+    ↓
+Global Post-Hook (1 call)
+```
+
+### How to enable
+
+On the **Create Test** page, when the **Main** scenario is selected, you'll see two
+toggles in the scenario bar:
+
+| Toggle | Purpose |
+|---|---|
+| **Pre-Hook** | One HTTP call before all VUs. If it fails, the entire test is **aborted**. |
+| **Post-Hook** | One HTTP call after all VUs finish. Failure is **non-fatal** (warning only). |
+
+Toggle either one **on** to reveal its editor card with:
+
+- **Target URL** — the HTTP host to call (may differ from the main test target).
+- **Timeout (seconds)** — max wait per route; 0 = default 30 s.
+- **Abort on failure** — pre-hook only: whether a failed hook stops the test.
+
+Each hook can have **multiple HTTP routes** executed in order. Add routes with the
+**+ Route** button; each route has method, path, expected status, and a JSON body.
+
+> **Note:** hooks only appear when the **Main** scenario is active. They are hidden
+> while editing pre/post per-VU scenarios — hooks are global, not per-scenario.
+
+### Extractors in hooks — bridge to main routes
+
+Extractors on hook routes capture values just like per-VU extractors. The difference:
+hook-extracted variables are available to **all** VUs (not just one). This enables
+powerful patterns like seeding a set of chat IDs once, then distributing them across
+VUs via path params.
+
+---
+
+## Dynamic Path Params from Pre-Hook
+
+When a global pre-hook extracts an **array** (e.g. a list of seeded chat IDs), you
+can reference it directly in your main route's `path_params` without writing any
+configuration file.
+
+### How it works
+
+1. **Pre-hook** extracts an array into a variable:
+   ```json
+   {
+     "extractors": [
+       {"source": "body", "rule": "$.chat_ids", "var_name": "chat_ids"}
+     ]
+   }
+   ```
+
+2. **Main route** references it as a path param source:
+   ```json
+   {
+     "path_params": {
+       "{chat_id}": {
+         "from": "pre_hook",
+         "var_name": "chat_ids",
+         "strategy": "round-robin"
+       }
+     }
+   }
+   ```
+
+The backend resolves `from: "pre_hook"` at test start — the extracted array is
+converted to an inline value list with the chosen strategy (round-robin or random).
+
+### Supported value types
+
+| Pre-hook value | Behaviour |
+|---|---|
+| Array of strings | Each element becomes a path param value |
+| Array of numbers | Each number is stringified |
+| Single string/number | Used as the sole value (equivalent to `values: ["x"]`) |
+| Missing variable | Configuration error — test fails to start |
+
+### Comparison: pre-hook vs datasets vs inline values
+
+| Source | Setup cost | Dynamic? | Use case |
+|---|---|---|---|
+| Inline `values: [...]` | None | Static list | Small, known sets |
+| Dataset column | Prepare Data page | Pre-loaded, per-VU row | 10k+ real rows |
+| Pre-hook `from: "pre_hook"` | Write a hook route | Generated at test start | Seed → use pattern (chat IDs, tokens) |
+
+---
+
+## Composite Runs (orchestrated multi-protocol tests)
+
+A **composite run** bundles multiple sub-runs (HTTP + WebSocket, staggered start)
+under one test configuration, replacing external shell scripts like `run.sh`.
+
+```
+Composite Run
+  ├─ Sub-Run "ws-receivers"  (kind: websocket, start: 0s,  duration: 180s)
+  ├─ Sub-Run "http-sender"   (kind: http,      start: 25s, duration: 155s)
+  └─ Global Post-Hook        (cleanup, 1 call)
+```
+
+Each sub-run has its own `kind`, `target_url`, `load_shape`, `routes`, and
+`start_after_seconds` delay. Global pre/post hooks are shared across all sub-runs.
+
+> **Status:** composite runs are supported at the API/backend level (`kind: "composite"`).
+> Full UI editor (sub-run tabs + timeline) is planned for a future release. To use
+> composite runs today, send a JSON payload directly to `POST /api/v1/runs`.

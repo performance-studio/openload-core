@@ -22,6 +22,23 @@ Each **scenario** (main, and any pre/post) has its own URL, so a `pre` login ste
 target a different host than the main load. See
 [scenarios-and-variables.md](scenarios-and-variables.md).
 
+### Global Pre/Post Hooks (one-shot)
+
+In addition to per-VU pre/post scenarios, you can enable **global hooks** — HTTP
+calls that run exactly **once** for the entire test (not per-VU). Toggle them in
+the scenario bar when the **Main** scenario is selected.
+
+| Hook | When | Failure behaviour |
+|---|---|---|
+| **Global Pre-Hook** | Before any VU starts | Aborts the entire test |
+| **Global Post-Hook** | After all VUs finish | Non-fatal (warning only) |
+
+Each hook has its own **target URL**, **timeout**, and one or more **HTTP routes**
+with extractors. Variables extracted in the pre-hook are available to all VUs — use
+them in main routes as `{{var}}` or with `from: "pre_hook"` in path params.
+
+See the full guide: [scenarios-and-variables.md#global-prepost-hooks-one-shot-setupteardown](scenarios-and-variables.md#global-prepost-hooks-one-shot-setupteardown).
+
 ## 3. Dataset source (optional)
 
 Attach a completed **dataset** so each VU starts with a unique data row; reference
