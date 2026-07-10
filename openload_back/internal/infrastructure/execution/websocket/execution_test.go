@@ -355,6 +355,35 @@ func TestExecuteWebSocketRun_MultipleWorkers_AllComplete(t *testing.T) {
 	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
 }
 
+func TestExecuteWebSocketRun_GETMainRoute_ExecutesAsWebSocket(t *testing.T) {
+	t.Parallel()
+	srv := newEchoWSServer(t)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "ws-run-get-main-route",
+		TargetURL:       srv.URL,
+		DurationSeconds: 1,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{{
+			Method:            "GET",
+			Path:              "/",
+			ReadTimeoutMS:     500,
+			MessageIntervalMS: 10,
+			BodyPayload:       map[string]any{"text_body": "ping"},
+		}},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, "WS", result.Routes[0].Method)
+	assert.Greater(t, result.Routes[0].Requests, 0)
+	assert.Greater(t, result.Routes[0].HandshakeCount, 0)
+	assert.Greater(t, result.Routes[0].MessageCount, 0)
+}
+
 // -- Execute (top-level) ------------------------------------------------------
 
 func TestExecute_WrongKind_ReturnsError(t *testing.T) {

@@ -2,14 +2,18 @@ package composite
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	websocketrunner "openload-backend/internal/infrastructure/execution/websocket"
 )
 
 // stubRunner is a Runner that returns a pre-configured Result.
@@ -24,6 +28,22 @@ func (s *stubRunner) Execute(_ context.Context, plan domexec.Plan) (domexec.Resu
 		s.onExecute(plan)
 	}
 	return s.result, s.err
+}
+
+func newCompositeEchoWSServer(t *testing.T) *httptest.Server {
+	t.Helper()
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		require.NoError(t, err)
+		defer conn.Close(websocket.StatusNormalClosure, "")
+
+		msgType, data, err := conn.Read(r.Context())
+		if err != nil {
+			return
+		}
+		require.NoError(t, conn.Write(r.Context(), msgType, data))
+	}))
 }
 
 // ── mergeResults ─────────────────────────────────────────────────────────────
@@ -228,6 +248,47 @@ func TestExecute_WrongKind_ReturnsError(t *testing.T) {
 	_, err := runner.Execute(context.Background(), plan)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported kind")
+}
+
+func TestExecute_WebSocketSubRun_GETMainRoute_ExecutesAsWebSocket(t *testing.T) {
+	t.Parallel()
+	srv := newCompositeEchoWSServer(t)
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	registry.Register(domexec.KindWebSocket, websocketrunner.New(infraexec.NewProgressRegistry()))
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		RunID: "composite-ws-get-route",
+		Kind:  domexec.KindComposite,
+		SubRuns: []domexec.SubRun{{
+			Name:                        "ws-receivers",
+			Kind:                        domexec.KindWebSocket,
+			TargetURL:                   srv.URL,
+			LoadMode:                    domexec.LoadModeWorkers,
+			LoadValue:                   1,
+			DurationSeconds:             1,
+			WebSocketFailurePercentage:  100,
+			Routes: []domexec.RouteDefinition{{
+				Method:            "GET",
+				Path:              "/",
+				ReadTimeoutMS:     500,
+				MessageIntervalMS: 10,
+				BodyPayload:       map[string]any{"text_body": "ping"},
+			}},
+		}},
+	}
+
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+	assert.Equal(t, "WS", result.Routes[0].Method)
+	assert.Equal(t, "ws-receivers::/", result.Routes[0].Path)
+	assert.Greater(t, result.Routes[0].Requests, 0)
+	assert.Greater(t, result.Routes[0].HandshakeCount, 0)
+	assert.Greater(t, result.Routes[0].MessageCount, 0)
 }
 
 func TestExecute_UnknownSubRunKind_ReturnsError(t *testing.T) {

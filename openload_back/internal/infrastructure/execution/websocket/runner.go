@@ -626,10 +626,28 @@ func (a *runAccumulator) toResult() domexec.Result {
 	}
 }
 
+// normalizeMainRoutes marks all main routes in a websocket plan as WS.
+//
+// The plan kind already chooses the transport for main routes, but historical
+// and manual API payloads can still send method GET to describe the upgrade
+// request. The websocket runner uses Method == "WS" internally for dispatch
+// and metric classification, so normalize only main routes here and leave
+// pre/post scenarios untouched because they may contain real HTTP requests.
+func normalizeMainRoutes(routes []domexec.RouteDefinition) []domexec.RouteDefinition {
+	normalized := make([]domexec.RouteDefinition, len(routes))
+	copy(normalized, routes)
+	for i := range normalized {
+		normalized[i].Method = "WS"
+	}
+	return normalized
+}
+
 func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
 	durationSec := infraexec.MaxInt(plan.DurationSeconds, 1)
 	rampUpSec := infraexec.MaxInt(plan.RampUpSeconds, 0)
 	loadValue := infraexec.MaxInt(plan.LoadValue, 1)
+
+	plan.Routes = normalizeMainRoutes(plan.Routes)
 
 	// WebSocket only supports workers mode
 	numWorkers := loadValue
