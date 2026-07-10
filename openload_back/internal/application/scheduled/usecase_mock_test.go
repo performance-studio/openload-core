@@ -2,6 +2,7 @@ package scheduled
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -382,6 +383,10 @@ func TestCreateScheduledRun_InvalidCronExpression_ReturnsError(t *testing.T) {
 	req := &CreateScheduledRunRequest{
 		CronExpression: "not a cron",
 		Name:           "Test",
+		TargetURL:      "http://example.com",
+		LoadMode:       "workers",
+		LoadShape:      LoadShapeRequest{LoadValue: 1, DurationSeconds: 10},
+		Routes:         json.RawMessage(`[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]`),
 	}
 	_, err := uc.CreateScheduledRun(ctx, req)
 	assert.Error(t, err)
@@ -396,7 +401,10 @@ func TestCreateScheduledRun_DuplicateCronExpression_ReturnsError(t *testing.T) {
 
 	req := &CreateScheduledRunRequest{
 		CronExpression: "0 * * * *",
-		LoadShape:      LoadShapeRequest{DurationSeconds: 10},
+		TargetURL:      "http://example.com",
+		LoadMode:       "workers",
+		LoadShape:      LoadShapeRequest{LoadValue: 1, DurationSeconds: 10},
+		Routes:         json.RawMessage(`[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]`),
 	}
 	_, err := uc.CreateScheduledRun(ctx, req)
 	assert.Error(t, err)
@@ -412,8 +420,11 @@ func TestCreateScheduledRun_Success(t *testing.T) {
 
 	req := &CreateScheduledRunRequest{
 		Name:           "My Schedule",
+		TargetURL:      "http://example.com",
+		LoadMode:       "workers",
 		CronExpression: "0 * * * *",
-		LoadShape:      LoadShapeRequest{DurationSeconds: 60},
+		LoadShape:      LoadShapeRequest{LoadValue: 1, DurationSeconds: 60},
+		Routes:         json.RawMessage(`[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]`),
 	}
 	resp, err := uc.CreateScheduledRun(ctx, req)
 	require.NoError(t, err)
@@ -455,7 +466,8 @@ func TestListScheduledRuns_WithProjectIID_FiltersToProject(t *testing.T) {
 	t.Parallel()
 	projRepo := &mockProjectRepo{}
 	projID := uint(1)
-	proj := &domproject.Project{ID: projID, IID: "proj_1"}
+	serviceID := uint(2)
+	proj := &domproject.Project{ID: projID, IID: "proj_1", Services: []domproject.Service{{ID: serviceID, IID: "svc_1"}}}
 	projRepo.On("GetProject", "proj_1").Return(proj, nil)
 
 	schedRepo := &mockScheduledRepo{}
@@ -468,6 +480,20 @@ func TestListScheduledRuns_WithProjectIID_FiltersToProject(t *testing.T) {
 	resp, err := uc.ListScheduledRuns(ctx, req)
 	require.NoError(t, err)
 	assert.Len(t, resp, 1)
+}
+
+func TestListScheduledRuns_ServiceIIDOutsideProject_ReturnsError(t *testing.T) {
+	t.Parallel()
+	projRepo := &mockProjectRepo{}
+	projID := uint(1)
+	proj := &domproject.Project{ID: projID, IID: "proj_1", Services: []domproject.Service{{ID: 2, IID: "svc_1"}}}
+	projRepo.On("GetProject", "proj_1").Return(proj, nil)
+
+	uc := newUseCase(&mockScheduledRepo{}, projRepo)
+	req := &ListScheduledRunsRequest{ProjectIID: "proj_1", ServiceIID: "svc_missing"}
+	_, err := uc.ListScheduledRuns(ctx, req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "service not found in project")
 }
 
 func TestListScheduledRuns_WithInvalidProjectIID_ReturnsError(t *testing.T) {
@@ -500,7 +526,10 @@ func TestUpdateScheduledRun_NotFound_ReturnsError(t *testing.T) {
 
 	req := &UpdateScheduledRunRequest{
 		CronExpression: "0 * * * *",
-		LoadShape:      LoadShapeRequest{DurationSeconds: 10},
+		TargetURL:      "http://example.com",
+		LoadMode:       "workers",
+		LoadShape:      LoadShapeRequest{LoadValue: 1, DurationSeconds: 10},
+		Routes:         json.RawMessage(`[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]`),
 	}
 	_, err := uc.UpdateScheduledRun(ctx, "sched_miss", req)
 	assert.ErrorIs(t, err, ErrNotFound)
@@ -514,15 +543,23 @@ func TestUpdateScheduledRun_Success_SameCron(t *testing.T) {
 		ScheduledRunID: "sched_5",
 		CronExpression: "0 * * * *",
 		Kind:           "http",
+		TargetURL:      "http://example.com",
+		IsActive:       true,
 	}
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_5").Return(existing, nil)
-	schedRepo.On("Update", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(nil)
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{*existing}, nil)
+	schedRepo.On("Update", mock.Anything, mock.MatchedBy(func(sr *domscheduled.ScheduledRun) bool {
+		return sr.IsActive && sr.NextRunAt == nil
+	})).Return(nil)
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
 	req := &UpdateScheduledRunRequest{
 		Name:           "Updated",
+		TargetURL:      "http://example.com",
+		LoadMode:       "workers",
 		CronExpression: "0 * * * *", // same → no recalculation
-		LoadShape:      LoadShapeRequest{DurationSeconds: 60},
+		LoadShape:      LoadShapeRequest{LoadValue: 1, DurationSeconds: 60},
+		Routes:         json.RawMessage(`[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]`),
 	}
 	resp, err := uc.UpdateScheduledRun(ctx, "sched_5", req)
 	require.NoError(t, err)
@@ -538,19 +575,54 @@ func TestUpdateScheduledRun_NewCron_RecalculatesNextRun(t *testing.T) {
 		ScheduledRunID: "sched_6",
 		CronExpression: "0 * * * *",
 		Kind:           "http",
+		TargetURL:      "http://example.com",
 	}
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_6").Return(existing, nil)
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{*existing}, nil)
 	schedRepo.On("Update", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(nil)
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
 	req := &UpdateScheduledRunRequest{
 		Name:           "Updated",
+		TargetURL:      "http://example.com",
+		LoadMode:       "workers",
 		CronExpression: "30 * * * *", // different
-		LoadShape:      LoadShapeRequest{DurationSeconds: 60},
+		LoadShape:      LoadShapeRequest{LoadValue: 1, DurationSeconds: 60},
+		Routes:         json.RawMessage(`[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]`),
 	}
 	resp, err := uc.UpdateScheduledRun(ctx, "sched_6", req)
 	require.NoError(t, err)
 	assert.Equal(t, "sched_6", resp.ScheduledRunID)
+}
+
+func TestUpdateScheduledRun_InactiveRun_KeepsNextRunNil(t *testing.T) {
+	t.Parallel()
+	schedRepo := &mockScheduledRepo{}
+	existing := &domscheduled.ScheduledRun{
+		ID:             41,
+		ScheduledRunID: "sched_inactive",
+		CronExpression: "0 * * * *",
+		Kind:           "http",
+		TargetURL:      "http://example.com",
+		IsActive:       false,
+	}
+	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_inactive").Return(existing, nil)
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{*existing}, nil)
+	schedRepo.On("Update", mock.Anything, mock.MatchedBy(func(sr *domscheduled.ScheduledRun) bool {
+		return !sr.IsActive && sr.NextRunAt == nil
+	})).Return(nil)
+	uc := newUseCase(schedRepo, &mockProjectRepo{})
+
+	_, err := uc.UpdateScheduledRun(ctx, "sched_inactive", &UpdateScheduledRunRequest{
+		Name:           "Updated",
+		TargetURL:      "http://example.com",
+		LoadMode:       "workers",
+		CronExpression: "30 * * * *",
+		LoadShape:      LoadShapeRequest{LoadValue: 1, DurationSeconds: 60},
+		Routes:         json.RawMessage(`[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]`),
+	})
+	require.NoError(t, err)
+	schedRepo.AssertExpectations(t)
 }
 
 func TestUpdateScheduledRun_InvalidNewCron_ReturnsError(t *testing.T) {
@@ -559,13 +631,23 @@ func TestUpdateScheduledRun_InvalidNewCron_ReturnsError(t *testing.T) {
 	existing := &domscheduled.ScheduledRun{
 		ID:             5,
 		ScheduledRunID: "sched_7",
-		CronExpression: "0 * * * *",
+		CronExpression: "5 * * * *",
 		Kind:           "http",
+		TargetURL:      "http://example.com",
+		IsActive:       true,
 	}
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_7").Return(existing, nil)
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{*existing}, nil)
 	uc := newUseCase(schedRepo, &mockProjectRepo{})
 
-	req := &UpdateScheduledRunRequest{CronExpression: "not valid"}
+	req := &UpdateScheduledRunRequest{
+		Name:           "Updated",
+		TargetURL:      "http://example.com",
+		LoadMode:       "workers",
+		CronExpression: "not valid cron",
+		LoadShape:      LoadShapeRequest{LoadValue: 1, DurationSeconds: 60},
+		Routes:         json.RawMessage(`[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]`),
+	}
 	_, err := uc.UpdateScheduledRun(ctx, "sched_7", req)
 	assert.Error(t, err)
 }

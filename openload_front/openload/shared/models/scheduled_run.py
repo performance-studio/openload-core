@@ -53,6 +53,7 @@ class ScheduledRunData(BaseModel):
     load_profile: str = ""
     load_mode: str = "workers"
     load_value: int = 0
+    load_shape: dict = {}
     ramp_up_seconds: int = 0
     duration_seconds: int = 0
     cron_expression: str = ""
@@ -65,6 +66,7 @@ class ScheduledRunData(BaseModel):
     global_post_hook: dict = {}
     sub_runs: list[dict] = []
     ws_failure_percentage: int = 0
+    dataset_id: str = ""
     last_run_at: str = ""
     next_run_at: str = ""
     created_at: str = ""

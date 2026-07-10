@@ -275,7 +275,7 @@ def grpc_tab() -> rx.Component:
         warmup_settings_card(),
         run_type_card(),
         grpc_payload_card(),
-        submission_card(),
+        submission_card(can_submit=LoadTestState.can_submit_grpc),
         spacing="4",
         width="100%",
         align="start",

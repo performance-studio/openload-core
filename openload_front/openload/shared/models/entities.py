@@ -213,6 +213,7 @@ class ScheduledRunEntity(BaseModel):
     global_post_hook: dict = {}
     sub_runs: list[dict] = []
     ws_failure_percentage: int = 0
+    dataset_id: str = ""
     project_iid: str = ""
     service_iid: str = ""
     is_active: bool = True

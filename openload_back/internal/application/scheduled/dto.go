@@ -24,6 +24,7 @@ type CreateScheduledRunRequest struct {
 	CronExpression             string          `json:"cron_expression"`
 	ProjectIID                 string          `json:"project_iid,omitempty"`
 	ServiceIID                 string          `json:"service_iid,omitempty"`
+	DatasetID                  string          `json:"dataset_id,omitempty"`
 	ProjectID                  *uint           `json:"-"`
 	ServiceID                  *uint           `json:"-"`
 }
@@ -47,12 +48,14 @@ type ScheduledRunResponse struct {
 	LoadProfile                string                   `json:"load_profile"`
 	LoadMode                   string                   `json:"load_mode"`
 	LoadValue                  int                      `json:"load_value"`
+	LoadShape                  map[string]interface{}   `json:"load_shape,omitempty"`
 	RampUpSeconds              int                      `json:"ramp_up_seconds"`
 	DurationSeconds            int                      `json:"duration_seconds"`
 	CronExpression             string                   `json:"cron_expression"`
 	IsActive                   bool                     `json:"is_active"`
 	ProjectIID                 string                   `json:"project_iid,omitempty"`
 	ServiceIID                 string                   `json:"service_iid,omitempty"`
+	DatasetID                  string                   `json:"dataset_id,omitempty"`
 	Routes                     []map[string]interface{} `json:"routes,omitempty"`
 	Scenarios                  []map[string]interface{} `json:"scenarios,omitempty"`
 	GlobalPreHook              map[string]interface{}   `json:"global_pre_hook,omitempty"`
@@ -95,6 +98,7 @@ type UpdateScheduledRunRequest struct {
 	WebSocketFailurePercentage int             `json:"ws_failure_percentage,omitempty"`
 	ProjectIID                 string          `json:"project_iid,omitempty"`
 	ServiceIID                 string          `json:"service_iid,omitempty"`
+	DatasetID                  string          `json:"dataset_id,omitempty"`
 	ProjectID                  *uint           `json:"-"`
 	ServiceID                  *uint           `json:"-"`
 }

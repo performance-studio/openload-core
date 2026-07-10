@@ -1092,6 +1092,13 @@ func runValidationErrorf(format string, args ...any) RunValidationError {
 	return RunValidationError{msg: fmt.Sprintf(format, args...)}
 }
 
+// ValidateCreateRunRequest exposes the shared create-run validation for
+// scheduled-run orchestration and other call sites that need parity with the
+// immediate run endpoint.
+func ValidateCreateRunRequest(request CreateRunRequest) error {
+	return validateCreateRunRequest(request)
+}
+
 func validateCreateRunRequest(request CreateRunRequest) error {
 	kind := strings.TrimSpace(request.Kind)
 	if kind == "" {
@@ -1128,11 +1135,15 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 				fmt.Sprintf("sub_runs[%d].routes", i),
 				sr.Routes,
 				subKind == domexec.KindWebSocket,
-				false,
+				subKind == domexec.KindWebSocket,
 			); err != nil {
 				return err
 			}
-			if err := validateScenarioDefinitions(fmt.Sprintf("sub_runs[%d].scenarios", i), sr.Scenarios); err != nil {
+			if err := validateScenarioDefinitions(
+				fmt.Sprintf("sub_runs[%d].scenarios", i),
+				sr.Scenarios,
+				subKind == domexec.KindWebSocket,
+			); err != nil {
 				return err
 			}
 		}
@@ -1148,7 +1159,7 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 	if err := validateRouteDefinitions("routes", request.Routes, kind == domexec.KindWebSocket, false); err != nil {
 		return err
 	}
-	if err := validateScenarioDefinitions("scenarios", request.Scenarios); err != nil {
+	if err := validateScenarioDefinitions("scenarios", request.Scenarios, kind == domexec.KindWebSocket); err != nil {
 		return err
 	}
 
@@ -1161,7 +1172,7 @@ func validateGlobalHooks(request CreateRunRequest) error {
 		if err := validateAbsoluteTargetURL("global_pre_hook.target_url", hook.TargetURL); err != nil {
 			return err
 		}
-		if err := validateRouteDefinitions("global_pre_hook.routes", hook.Routes, false, true); err != nil {
+		if err := validateRouteDefinitions("global_pre_hook.routes", hook.Routes, false, false); err != nil {
 			return err
 		}
 	}
@@ -1169,7 +1180,7 @@ func validateGlobalHooks(request CreateRunRequest) error {
 		if err := validateAbsoluteTargetURL("global_post_hook.target_url", hook.TargetURL); err != nil {
 			return err
 		}
-		if err := validateRouteDefinitions("global_post_hook.routes", hook.Routes, false, true); err != nil {
+		if err := validateRouteDefinitions("global_post_hook.routes", hook.Routes, false, false); err != nil {
 			return err
 		}
 	}
@@ -1210,7 +1221,7 @@ func validateLoadSettings(loadModeField, loadShapeField, loadMode string, loadSh
 	return nil
 }
 
-func validateRouteDefinitions(prefix string, routes []RouteDefinitionRequest, websocketMain, forbidWebSocket bool) error {
+func validateRouteDefinitions(prefix string, routes []RouteDefinitionRequest, websocketMain, allowWSMethods bool) error {
 	if len(routes) == 0 {
 		if prefix == "routes" {
 			return runValidationErrorf("at least one route is required")
@@ -1233,11 +1244,16 @@ func validateRouteDefinitions(prefix string, routes []RouteDefinitionRequest, we
 			return runValidationErrorf("%s.weight must be greater than 0", routePrefix)
 		}
 
-		if forbidWebSocket && strings.EqualFold(method, "WS") {
+		isExplicitWebSocketRoute := strings.EqualFold(method, "WS")
+		if isExplicitWebSocketRoute && !websocketMain && !allowWSMethods {
 			return runValidationErrorf("%s.method must not be WS", routePrefix)
 		}
 
-		isWebSocketRoute := websocketMain || strings.EqualFold(method, "WS")
+		if websocketMain && !isExplicitWebSocketRoute && !strings.EqualFold(method, "GET") {
+			return runValidationErrorf("%s.method must be GET or WS for websocket runs", routePrefix)
+		}
+
+		isWebSocketRoute := websocketMain || (allowWSMethods && isExplicitWebSocketRoute)
 		if isWebSocketRoute {
 			continue
 		}
@@ -1254,14 +1270,19 @@ func validateRouteDefinitions(prefix string, routes []RouteDefinitionRequest, we
 	return nil
 }
 
-func validateScenarioDefinitions(prefix string, scenarios []ScenarioRequest) error {
+func validateScenarioDefinitions(prefix string, scenarios []ScenarioRequest, allowWSMethods bool) error {
 	for index, scenario := range scenarios {
 		if strings.TrimSpace(scenario.TargetURL) != "" {
 			if err := validateAbsoluteTargetURL(fmt.Sprintf("%s[%d].target_url", prefix, index), scenario.TargetURL); err != nil {
 				return err
 			}
 		}
-		if err := validateRouteDefinitions(fmt.Sprintf("%s[%d].routes", prefix, index), scenario.Routes, false, false); err != nil {
+		if err := validateRouteDefinitions(
+			fmt.Sprintf("%s[%d].routes", prefix, index),
+			scenario.Routes,
+			false,
+			allowWSMethods,
+		); err != nil {
 			return err
 		}
 	}

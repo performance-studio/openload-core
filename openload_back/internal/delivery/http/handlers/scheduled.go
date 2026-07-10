@@ -33,7 +33,10 @@ func (h *ScheduledHandler) CreateScheduledRun(c fiber.Ctx) error {
 
 	resp, err := h.uc.CreateScheduledRun(c.Context(), &req)
 	if err != nil {
-		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+		if errors.Is(err, appscheduled.ErrValidation) {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+		}
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
 	return c.Status(http.StatusCreated).JSON(resp)

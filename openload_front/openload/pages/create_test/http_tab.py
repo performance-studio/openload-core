@@ -1153,7 +1153,7 @@ def run_type_card() -> rx.Component:
     )
 
 
-def submission_card() -> rx.Component:
+def submission_card(can_submit: rx.Var[bool] = LoadTestState.can_submit_http) -> rx.Component:
     return rx.card(
         rx.vstack(
             rx.hstack(
@@ -1167,12 +1167,12 @@ def submission_card() -> rx.Component:
                     rx.button(
                         "Save Changes",
                         on_click=LoadTestState.submit_scheduled_run_edit,  # type: ignore[reportArgumentType]
-                        disabled=~LoadTestState.can_submit_http,
+                        disabled=~can_submit,
                     ),
                     rx.button(
                         "Create Run Draft",
                         on_click=LoadTestState.submit_http_test,  # type: ignore[reportArgumentType]
-                        disabled=~LoadTestState.can_submit_http,
+                        disabled=~can_submit,
                     ),
                 ),
                 spacing="3",

@@ -4,6 +4,7 @@ import json
 import logging
 import uuid
 
+from collections.abc import Generator
 from copy import deepcopy
 
 import reflex as rx
@@ -43,62 +44,12 @@ from ..shared.models.load_test_config import (
     default_ws_route,
 )
 from ..shared.models.response import MutationResponse
+from ..shared.utils import normalize_editor_config_kind
 from ..shared.utils.url import parse_query_params
 from ..shared.utils.validation import parse_positive_int
 from .grpc_route_state import GrpcRouteState
 
 logger = logging.getLogger(__name__)
-
-SUPPORTED_EDITOR_KINDS = ("http", "grpc", "websocket")
-
-
-def _normalize_editor_config_kind(config: dict) -> tuple[dict, str]:
-    """Map imported payloads to a supported create-test tab.
-
-    The create-test page currently renders only the HTTP, gRPC, and WebSocket
-    editors. Repeated/imported payloads can still carry newer kinds such as
-    composite; when that happens, pick the first supported sub-run so the form
-    stays usable instead of rendering with no active content panel.
-    """
-    raw_kind = str(config.get("kind", "http") or "http").strip().lower()
-    if raw_kind in SUPPORTED_EDITOR_KINDS:
-        normalized = dict(config)
-        normalized["kind"] = raw_kind
-        return normalized, ""
-
-    if raw_kind == "composite":
-        sub_runs = config.get("sub_runs", [])
-        if isinstance(sub_runs, list):
-            for sub_run in sub_runs:
-                if not isinstance(sub_run, dict):
-                    continue
-                sub_kind = str(sub_run.get("kind", "") or "").strip().lower()
-                if sub_kind not in SUPPORTED_EDITOR_KINDS:
-                    continue
-                normalized = dict(config)
-                normalized.update(
-                    {
-                        "kind": sub_kind,
-                        "target_url": sub_run.get("target_url", config.get("target_url", "")),
-                        "load_profile": sub_run.get("load_profile", config.get("load_profile", "smoke")),
-                        "load_mode": sub_run.get("load_mode", config.get("load_mode", "workers")),
-                        "load_shape": sub_run.get("load_shape", config.get("load_shape", {})),
-                        "routes": sub_run.get("routes", []),
-                        "scenarios": sub_run.get("scenarios", []),
-                        "ws_failure_percentage": sub_run.get(
-                            "ws_failure_percentage",
-                            config.get("ws_failure_percentage", 5),
-                        ),
-                    }
-                )
-                return (
-                    normalized,
-                    "Composite payload loaded into the editor as its first supported sub-run.",
-                )
-
-    normalized = dict(config)
-    normalized["kind"] = "http"
-    return normalized, f"Unsupported payload kind '{raw_kind or 'unknown'}' opened in the HTTP editor."
 
 
 class LoadTestState(GrpcRouteState):
@@ -1742,8 +1693,15 @@ class LoadTestState(GrpcRouteState):
 
     def _validate_routes(self, errors: list[str]) -> None:
         """Validate per-route numeric fields. Routes can be HTTP or WebSocket depending on active tab."""
-        routes = self.ws_routes if self.active_tab == "websocket" else self.http_routes
-        route_type = "WS Route" if self.active_tab == "websocket" else "Route"
+        if self.active_tab == "websocket":
+            routes = self.ws_routes
+            route_type = "WS Route"
+        elif self.active_tab == "grpc":
+            routes = self.grpc_routes
+            route_type = "gRPC Route"
+        else:
+            routes = self.http_routes
+            route_type = "Route"
 
         for i, route in enumerate(routes):
             label = f"{route_type} {i + 1}"
@@ -1762,7 +1720,7 @@ class LoadTestState(GrpcRouteState):
                 if err:
                     errors.append(err)
 
-    def submit_http_test(self) -> None:
+    def submit_http_test(self) -> Generator:
         self.is_submitting = True
         self.submission_error = False
         self.submission_message = ""
@@ -1841,10 +1799,26 @@ class LoadTestState(GrpcRouteState):
         except Exception as e:
             return MutationResponse(ok=False, error=str(e))
 
-    def submit_scheduled_run_edit(self) -> None:
+    def submit_scheduled_run_edit(self) -> Generator:
         if not self.editing_sched_id:
             self.submission_error = True
             self.submission_message = "No scheduled run ID — cannot save."
+            return
+
+        field_errors = self._validate_numeric_fields()
+        if field_errors:
+            self.submission_error = True
+            for msg in field_errors:
+                yield rx.toast.error(msg, duration=5000)
+            return
+
+        if not self.cron_expression.strip():
+            self.submission_error = True
+            self.submission_message = "Cron expression is required for scheduled runs."
+            return
+        if not self.cron_valid:
+            self.submission_error = True
+            self.submission_message = "Cron expression is invalid. Use 5 space-separated fields."
             return
 
         # Use the full payload builder (includes scenarios, routes, all fields)
@@ -1945,13 +1919,15 @@ class LoadTestState(GrpcRouteState):
                 )
             )
         for inj_config in route_config.get("injections", []):
-            route.injections.append(
-                InjectionConfig(
-                    into=inj_config.get("into", "path"),
-                    key=inj_config.get("key", ""),
-                    var_name=inj_config.get("var_name", ""),
-                )
+            injection = InjectionConfig(
+                into=inj_config.get("into", "path"),
+                key=inj_config.get("key", ""),
+                var_name=inj_config.get("var_name", ""),
             )
+            if injection.var_name in self.selected_dataset_columns:
+                route.dataset_injections.append(injection)
+            else:
+                route.injections.append(injection)
         for val_config in route_config.get("validators", []):
             route.validators.append(
                 ValidatorConfig(
@@ -1982,13 +1958,15 @@ class LoadTestState(GrpcRouteState):
                 )
             )
         for inj_config in route_config.get("injections", []):
-            route.injections.append(
-                InjectionConfig(
-                    into=inj_config.get("into", "path"),
-                    key=inj_config.get("key", ""),
-                    var_name=inj_config.get("var_name", ""),
-                )
+            injection = InjectionConfig(
+                into=inj_config.get("into", "path"),
+                key=inj_config.get("key", ""),
+                var_name=inj_config.get("var_name", ""),
             )
+            if injection.var_name in self.selected_dataset_columns:
+                route.dataset_injections.append(injection)
+            else:
+                route.injections.append(injection)
         return route
 
     def _load_global_hook_config(self, hook_config: dict | None) -> GlobalHookConfig:
@@ -2095,7 +2073,7 @@ class LoadTestState(GrpcRouteState):
 
     def _apply_config_dict(self, config: dict) -> None:
         """Apply a parsed config dict to form state. Shared by repeat-run and paste-import."""
-        config, import_warning = _normalize_editor_config_kind(config)
+        config, import_warning = normalize_editor_config_kind(config)
 
         self.test_name = config.get("name", "")
         self.target_url = config.get("target_url", "")
@@ -2213,6 +2191,42 @@ class LoadTestState(GrpcRouteState):
                 self.grpc_routes = (
                     [self._load_grpc_route_config(r) for r in routes] if routes else [default_grpc_route()]
                 )
+                self.scenarios = []
+                scenarios_data = config.get("scenarios", [])
+                if scenarios_data:
+                    loaded_scenarios = []
+                    for sc in scenarios_data:
+                        scenario_routes = sc.get("routes", [])
+                        is_grpc_scenario = any(str(r.get("encoding", "") or "").strip() for r in scenario_routes)
+                        if is_grpc_scenario:
+                            loaded_scenarios.append(
+                                ScenarioConfig(
+                                    scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                    label=sc.get("label", ""),
+                                    role=sc.get("role", "pre"),
+                                    order=sc.get("order", 0),
+                                    kind="grpc",
+                                    target_url=sc.get("target_url", ""),
+                                    test_name="",
+                                    grpc_routes=[self._load_grpc_route_config(r) for r in scenario_routes],
+                                    http_routes=[],
+                                )
+                            )
+                        else:
+                            loaded_scenarios.append(
+                                ScenarioConfig(
+                                    scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                    label=sc.get("label", ""),
+                                    role=sc.get("role", "pre"),
+                                    order=sc.get("order", 0),
+                                    kind="http",
+                                    target_url=sc.get("target_url", ""),
+                                    test_name="",
+                                    http_routes=[self._load_route_config(r) for r in scenario_routes],
+                                    grpc_routes=[],
+                                )
+                            )
+                    self.scenarios = loaded_scenarios
 
         dataset_id = config.get("dataset_id", "")
         if dataset_id:
@@ -2261,9 +2275,17 @@ class LoadTestState(GrpcRouteState):
         try:
             self.is_editing_scheduled_run = True
             self.editing_sched_id = run_data.get("scheduled_run_id", "")
-            self.run_type = "scheduled"
-            self.cron_expression = run_data.get("cron_expression", "")
             self._load_projects()
+
+            dataset_id = run_data.get("dataset_id", "")
+            if dataset_id:
+                self.on_select_dataset(dataset_id)
+
+            load_shape = run_data.get("load_shape") or {
+                "load_value": run_data.get("load_value", 10),
+                "ramp_up_seconds": run_data.get("ramp_up_seconds", 10),
+                "duration_seconds": run_data.get("duration_seconds", 60),
+            }
 
             # Build a config dict in _apply_config_dict format so routes,
             # scenarios, warmup and all other fields are loaded correctly.
@@ -2273,17 +2295,16 @@ class LoadTestState(GrpcRouteState):
                 "target_url": run_data.get("target_url", ""),
                 "load_profile": run_data.get("load_profile", "smoke"),
                 "load_mode": run_data.get("load_mode", "workers"),
-                "load_shape": {
-                    "load_value": run_data.get("load_value", 10),
-                    "ramp_up_seconds": run_data.get("ramp_up_seconds", 10),
-                    "duration_seconds": run_data.get("duration_seconds", 60),
-                },
+                "run_type": "scheduled",
+                "cron_expression": run_data.get("cron_expression", ""),
+                "load_shape": load_shape,
                 "routes": run_data.get("routes", []),
                 "scenarios": run_data.get("scenarios", []),
                 "global_pre_hook": run_data.get("global_pre_hook", {}),
                 "global_post_hook": run_data.get("global_post_hook", {}),
                 "ws_failure_percentage": run_data.get("ws_failure_percentage", 5),
                 "sub_runs": run_data.get("sub_runs", []),
+                "dataset_id": dataset_id,
             }
             self._apply_config_dict(config)
 

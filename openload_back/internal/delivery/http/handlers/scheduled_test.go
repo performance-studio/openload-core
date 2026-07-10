@@ -402,13 +402,14 @@ func TestDeleteScheduledRun_RepoError_Returns500(t *testing.T) {
 func TestUpdateScheduledRun_Success_Returns200(t *testing.T) {
 	schedRepo := &mockSchedRepoH{}
 	sr := &domscheduled.ScheduledRun{
-		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60,
+		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60, Kind: "http",
 	}
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return(sr, nil)
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{*sr}, nil)
 	schedRepo.On("Update", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(nil)
 	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
 
-	body := `{"cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	body := `{"target_url":"http://example.com","load_mode":"workers","cron_expression":"0 * * * *","load_shape":{"load_value":1,"duration_seconds":60},"routes":[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]}`
 	req := httptest.NewRequest("PUT", "/scheduled-runs/sched_1", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
@@ -461,14 +462,15 @@ func TestUpdateScheduledRun_MissingCron_Returns400(t *testing.T) {
 func TestUpdateScheduledRun_RepoError_Returns500(t *testing.T) {
 	schedRepo := &mockSchedRepoH{}
 	sr := &domscheduled.ScheduledRun{
-		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60,
+		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60, Kind: "http",
 	}
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return(sr, nil)
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{*sr}, nil)
 	schedRepo.On("Update", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).
 		Return(errors.New("db error"))
 	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
 
-	body := `{"cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	body := `{"target_url":"http://example.com","load_mode":"workers","cron_expression":"0 * * * *","load_shape":{"load_value":1,"duration_seconds":60},"routes":[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]}`
 	req := httptest.NewRequest("PUT", "/scheduled-runs/sched_1", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
@@ -546,7 +548,7 @@ func TestCreateScheduledRun_Success_Returns201(t *testing.T) {
 	schedRepo.On("Create", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(nil)
 	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
 
-	body := `{"name":"Test","cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	body := `{"name":"Test","target_url":"http://example.com","load_mode":"workers","cron_expression":"0 * * * *","load_shape":{"load_value":1,"duration_seconds":60},"routes":[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]}`
 	req := httptest.NewRequest("POST", "/scheduled-runs", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
@@ -554,13 +556,24 @@ func TestCreateScheduledRun_Success_Returns201(t *testing.T) {
 	assert.Equal(t, fiber.StatusCreated, resp.StatusCode)
 }
 
-func TestCreateScheduledRun_UseCaseError_Returns400(t *testing.T) {
+func TestCreateScheduledRun_InternalError_Returns500(t *testing.T) {
 	schedRepo := &mockSchedRepoH{}
 	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{}, nil)
+	schedRepo.On("Create", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(errors.New("db error"))
 	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
 
-	// Missing cron_expression → use case validation error → 400
-	body := `{"name":"Test","load_shape":{"duration_seconds":60}}`
+	body := `{"name":"Test","target_url":"http://example.com","load_mode":"workers","cron_expression":"0 * * * *","load_shape":{"load_value":1,"duration_seconds":60},"routes":[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]}`
+	req := httptest.NewRequest("POST", "/scheduled-runs", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+}
+
+func TestCreateScheduledRun_ValidationError_Returns400(t *testing.T) {
+	app := newScheduledApp(&mockSchedRepoH{}, &mockAnalyticsRepoH{})
+
+	body := `{"name":"Test","cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
 	req := httptest.NewRequest("POST", "/scheduled-runs", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)

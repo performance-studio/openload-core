@@ -112,3 +112,20 @@ func TestScheduler_Tick_HasRunBefore_NotYetDue_Skips(t *testing.T) {
 	assert.NotPanics(t, func() { s.tick(context.Background()) })
 	repo.AssertNotCalled(t, "UpdateTimestamps")
 }
+
+func TestScheduler_Tick_NeverRunBefore_ExecutesWhenNextRunEqualsNow(t *testing.T) {
+	repo := &mockScheduledRepo{}
+	now := time.Now()
+	sr := domscheduled.ScheduledRun{
+		ID:             3,
+		ScheduledRunID: "sched_now",
+		CronExpression: "* * * * *",
+		LastRunAt:      nil,
+		NextRunAt:      &now,
+	}
+	repo.On("ListActive", mock.Anything).Return([]domscheduled.ScheduledRun{sr}, nil)
+
+	s := newTestScheduler(repo)
+	assert.NotPanics(t, func() { s.tick(context.Background()) })
+	repo.AssertNotCalled(t, "UpdateTimestamps")
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	appanalytics "openload-backend/internal/application/analytics"
@@ -43,10 +44,15 @@ func NewUseCase(
 // CreateScheduledRun creates a new scheduled run.
 func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledRunRequest) (*ScheduledRunResponse, error) {
 	if req.CronExpression == "" {
-		return nil, fmt.Errorf("cron_expression is required")
+		return nil, fmt.Errorf("%w: cron_expression is required", ErrValidation)
 	}
-	if req.LoadShape.DurationSeconds <= 0 {
-		return nil, fmt.Errorf("load_shape.duration_seconds must be greater than 0")
+
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = "http"
+	}
+	if err := validateScheduledConfig(kind, req); err != nil {
+		return nil, err
 	}
 
 	projectIID, serviceIID, err := uc.resolveProjectService(req.ProjectIID, req.ServiceIID, &req.ProjectID, &req.ServiceID)
@@ -54,22 +60,8 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 		return nil, err
 	}
 
-	// Check uniqueness constraint: (project_id, service_id, cron_expression)
-	existing, err := uc.scheduledRepo.List(ctx, &domscheduled.ListFilter{
-		ProjectID: req.ProjectID,
-		ServiceID: req.ServiceID,
-	})
-	if err == nil {
-		for _, e := range existing {
-			if e.CronExpression == req.CronExpression {
-				return nil, fmt.Errorf("scheduled run already exists for this project/service with this cron expression")
-			}
-		}
-	}
-
-	kind := req.Kind
-	if kind == "" {
-		kind = "http"
+	if err := uc.ensureUniqueSchedule(ctx, nil, req.ProjectID, req.ServiceID, req.CronExpression); err != nil {
+		return nil, err
 	}
 
 	configJSON, err := buildConfigJSON(
@@ -87,6 +79,7 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 		req.GlobalPreHook,
 		req.GlobalPostHook,
 		req.SubRuns,
+		req.DatasetID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal config: %w", err)
@@ -118,6 +111,9 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 	}
 
 	if err := uc.scheduledRepo.Create(ctx, sr); err != nil {
+		if isDuplicateScheduleError(err) {
+			return nil, duplicateScheduleError()
+		}
 		return nil, fmt.Errorf("failed to create scheduled run: %w", err)
 	}
 
@@ -151,11 +147,16 @@ func (uc *UseCase) ListScheduledRuns(ctx context.Context, req *ListScheduledRuns
 		filter.ProjectID = &project.ID
 
 		if req.ServiceIID != "" && req.ServiceIID != "all" {
+			matchedService := false
 			for _, svc := range project.Services {
 				if svc.IID == req.ServiceIID {
 					filter.ServiceID = &svc.ID
+					matchedService = true
 					break
 				}
+			}
+			if !matchedService {
+				return nil, fmt.Errorf("service not found in project: %s", req.ServiceIID)
 			}
 		}
 	}
@@ -250,9 +251,15 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 	if req.LoadShape.DurationSeconds <= 0 {
 		return nil, fmt.Errorf("%w: load_shape.duration_seconds must be greater than 0", ErrValidation)
 	}
+	if err := validateScheduledConfig(sr.Kind, req); err != nil {
+		return nil, err
+	}
 
 	projectIID, serviceIID, err := uc.resolveProjectService(req.ProjectIID, req.ServiceIID, &req.ProjectID, &req.ServiceID)
 	if err != nil {
+		return nil, err
+	}
+	if err := uc.ensureUniqueSchedule(ctx, &sr.ID, req.ProjectID, req.ServiceID, req.CronExpression); err != nil {
 		return nil, err
 	}
 
@@ -272,13 +279,16 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 		req.GlobalPreHook,
 		req.GlobalPostHook,
 		req.SubRuns,
+		req.DatasetID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal config: %w", err)
 	}
 
 	var nextRunAt *time.Time
-	if req.CronExpression != sr.CronExpression {
+	if !sr.IsActive {
+		nextRunAt = nil
+	} else if req.CronExpression != sr.CronExpression {
 		newNextRun, err := calculateNextRunTime(req.CronExpression)
 		if err != nil {
 			return nil, fmt.Errorf("%w: invalid cron expression: %v", ErrValidation, err)
@@ -304,6 +314,9 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 	sr.NextRunAt = nextRunAt
 
 	if err := uc.scheduledRepo.Update(ctx, sr); err != nil {
+		if isDuplicateScheduleError(err) {
+			return nil, duplicateScheduleError()
+		}
 		return nil, fmt.Errorf("failed to update scheduled run: %w", err)
 	}
 
@@ -332,11 +345,66 @@ func (uc *UseCase) resolveProjectService(projectIID, serviceIID string, projectI
 	return "", "", fmt.Errorf("service not found: %s", serviceIID)
 }
 
+func duplicateScheduleError() error {
+	return fmt.Errorf("%w: scheduled run already exists for this project/service with this cron expression", ErrValidation)
+}
+
+func isDuplicateScheduleError(err error) bool {
+	errText := strings.ToLower(err.Error())
+	return strings.Contains(errText, "idx_scheduled_runs_project_service_cron") || strings.Contains(errText, "duplicate key value")
+}
+
+func (uc *UseCase) ensureUniqueSchedule(
+	ctx context.Context,
+	currentID *uint,
+	projectID, serviceID *uint,
+	cronExpression string,
+) error {
+	existing, err := uc.scheduledRepo.List(ctx, &domscheduled.ListFilter{ProjectID: projectID, ServiceID: serviceID})
+	if err != nil {
+		return err
+	}
+	for _, scheduledRun := range existing {
+		if currentID != nil && scheduledRun.ID == *currentID {
+			continue
+		}
+		if equalOptionalUint(scheduledRun.ProjectID, projectID) &&
+			equalOptionalUint(scheduledRun.ServiceID, serviceID) &&
+			scheduledRun.CronExpression == cronExpression {
+			return duplicateScheduleError()
+		}
+	}
+	return nil
+}
+
+func equalOptionalUint(left, right *uint) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+
+func validateScheduledConfig(kind string, payload interface{}) error {
+	requestBytes, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("%w: failed to encode request: %v", ErrValidation, err)
+	}
+	var analyticsRequest appanalytics.CreateRunRequest
+	if err := json.Unmarshal(requestBytes, &analyticsRequest); err != nil {
+		return fmt.Errorf("%w: invalid request payload: %v", ErrValidation, err)
+	}
+	analyticsRequest.Kind = kind
+	if err := appanalytics.ValidateCreateRunRequest(analyticsRequest); err != nil {
+		return fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	return nil
+}
+
 // buildConfigJSON builds the config JSON stored in the scheduled run record.
 // Routes and Scenarios are accepted as raw JSON to preserve all fields without loss.
 func buildConfigJSON(kind, name, targetURL, loadProfile, loadMode string,
 	loadShape LoadShapeRequest, projectIID, serviceIID string,
-	wsFail int, routes, scenarios, globalPreHook, globalPostHook, subRuns json.RawMessage) ([]byte, error) {
+	wsFail int, routes, scenarios, globalPreHook, globalPostHook, subRuns json.RawMessage, datasetID string) ([]byte, error) {
 
 	configMap := map[string]interface{}{
 		"name":         name,
@@ -350,6 +418,9 @@ func buildConfigJSON(kind, name, targetURL, loadProfile, loadMode string,
 	}
 	if wsFail > 0 {
 		configMap["ws_failure_percentage"] = wsFail
+	}
+	if strings.TrimSpace(datasetID) != "" {
+		configMap["dataset_id"] = strings.TrimSpace(datasetID)
 	}
 	if len(routes) > 0 && string(routes) != "null" {
 		var r interface{}
@@ -416,6 +487,12 @@ func entityToResponse(sr *domscheduled.ScheduledRun) *ScheduledRunResponse {
 	if sr.ConfigJSON != "" {
 		var rawConfig map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(sr.ConfigJSON), &rawConfig); err == nil {
+			if loadShapeRaw, ok := rawConfig["load_shape"]; ok {
+				var loadShape map[string]interface{}
+				if err := json.Unmarshal(loadShapeRaw, &loadShape); err == nil {
+					resp.LoadShape = loadShape
+				}
+			}
 			if routesRaw, ok := rawConfig["routes"]; ok {
 				var routes []map[string]interface{}
 				if err := json.Unmarshal(routesRaw, &routes); err == nil {
@@ -452,6 +529,19 @@ func entityToResponse(sr *domscheduled.ScheduledRun) *ScheduledRunResponse {
 					resp.SubRuns = subRuns
 				}
 			}
+			if datasetIDRaw, ok := rawConfig["dataset_id"]; ok {
+				var datasetID string
+				if err := json.Unmarshal(datasetIDRaw, &datasetID); err == nil {
+					resp.DatasetID = datasetID
+				}
+			}
+		}
+	}
+	if resp.LoadShape == nil {
+		resp.LoadShape = map[string]interface{}{
+			"load_value":       sr.LoadValue,
+			"ramp_up_seconds":  sr.RampUpSeconds,
+			"duration_seconds": sr.DurationSeconds,
 		}
 	}
 

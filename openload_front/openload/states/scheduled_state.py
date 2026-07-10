@@ -20,6 +20,8 @@ from .compare_selection_state import CompareSelectionState
 
 logger = logging.getLogger(__name__)
 
+FORM_EDITABLE_SCHEDULED_KINDS = {"http", "grpc", "websocket"}
+
 _SORT_COMBINED_MAP: dict[str, tuple[str, str]] = {
     "Date ↓": ("created_at", "desc"),
     "Date ↑": ("created_at", "asc"),
@@ -69,6 +71,18 @@ class ScheduledRunsState(rx.State):
     deletion_in_progress: bool = False
     is_deleted: bool = False
     show_delete_confirm: bool = False
+
+    @rx.var
+    def current_scheduled_run_form_editable(self) -> bool:
+        return self.current_scheduled_run.kind in FORM_EDITABLE_SCHEDULED_KINDS
+
+    @rx.var
+    def current_scheduled_run_edit_message(self) -> str:
+        kind = self.current_scheduled_run.kind or "unknown"
+        return (
+            f"Form editing is currently available only for HTTP, gRPC, and WebSocket jobs. "
+            f"This {kind} scheduled run must be edited via payload or API."
+        )
 
     def set_search_query(self, value: str) -> None:
         """Set search query."""
@@ -453,6 +467,10 @@ class ScheduledRunsState(rx.State):
                 self.is_loading = False
                 return
             self.current_scheduled_run = ScheduledRunData(**run_data.model_dump())
+            if not self.current_scheduled_run_form_editable:
+                self.error_message = self.current_scheduled_run_edit_message
+                self.is_loading = False
+                return
         except Exception as e:
             self.error_message = f"Error loading scheduled run: {e!s}"
             self.is_loading = False

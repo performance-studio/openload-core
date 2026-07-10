@@ -346,6 +346,25 @@ func TestValidateCreateRunRequest_WebSocketKind_GETMainRoute_NoStatusCodeRequire
 	assert.NoError(t, validateCreateRunRequest(req), "WebSocket main routes may still arrive with method GET")
 }
 
+func TestValidateCreateRunRequest_WebSocketKind_RejectsArbitraryMainMethod(t *testing.T) {
+	t.Parallel()
+	req := validRequest()
+	req.Kind = domexec.KindWebSocket
+	req.Routes[0].Method = "DELETE"
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "GET or WS")
+}
+
+func TestValidateCreateRunRequest_HTTPKind_WSMainRouteRejected(t *testing.T) {
+	t.Parallel()
+	req := validRequest()
+	req.Routes[0].Method = "WS"
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "routes[0].method")
+}
+
 func TestValidateCreateRunRequest_InvalidLoadMode(t *testing.T) {
 	t.Parallel()
 	req := validRequest()

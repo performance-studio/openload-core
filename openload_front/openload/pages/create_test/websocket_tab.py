@@ -295,10 +295,18 @@ def ws_submission_card() -> rx.Component:
                     variant="soft",
                     on_click=LoadTestState.reset_ws_form,  # type: ignore[reportArgumentType]
                 ),
-                rx.button(
-                    "Create WebSocket Run",
-                    on_click=LoadTestState.submit_http_test,  # type: ignore[reportArgumentType]
-                    disabled=~LoadTestState.can_submit_ws,
+                rx.cond(
+                    LoadTestState.is_editing_scheduled_run,
+                    rx.button(
+                        "Save Changes",
+                        on_click=LoadTestState.submit_scheduled_run_edit,  # type: ignore[reportArgumentType]
+                        disabled=~LoadTestState.can_submit_ws,
+                    ),
+                    rx.button(
+                        "Create WebSocket Run",
+                        on_click=LoadTestState.submit_http_test,  # type: ignore[reportArgumentType]
+                        disabled=~LoadTestState.can_submit_ws,
+                    ),
                 ),
                 spacing="3",
             ),

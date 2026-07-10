@@ -316,13 +316,13 @@ func TestScheduler_ExecuteRun_RehydratesHooksAndSubRunsFromConfig(t *testing.T) 
 	s := NewScheduler(repo, scheduledUC, analyticsUC, 0, 0)
 
 	now := time.Now()
-	sr := domscheduled.ScheduledRun{
+		sr := domscheduled.ScheduledRun{
 		ID:             1,
 		ScheduledRunID: "sched_1",
 		Name:           "scheduled composite",
 		Kind:           domexec.KindComposite,
 		CronExpression: "0 * * * *",
-		ConfigJSON:     `{"name":"scheduled composite","kind":"composite","target_url":"http://example.com","load_profile":"smoke","load_mode":"workers","load_shape":{"load_value":1,"duration_seconds":10},"global_pre_hook":{"target_url":"http://seed.example.com","routes":[{"method":"POST","path":"/seed","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]},"sub_runs":[{"name":"ws","kind":"websocket","target_url":"ws://example.com","load_mode":"workers","load_shape":{"load_value":1,"duration_seconds":10},"routes":[{"method":"GET","path":"/ws","weight":1}]}]}`,
+			ConfigJSON:     `{"name":"scheduled composite","kind":"composite","target_url":"http://example.com","load_profile":"smoke","load_mode":"workers","load_shape":{"load_value":1,"duration_seconds":10},"dataset_id":"dataset-1","global_pre_hook":{"target_url":"http://seed.example.com","routes":[{"method":"POST","path":"/seed","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]},"sub_runs":[{"name":"ws","kind":"websocket","target_url":"ws://example.com","load_mode":"workers","load_shape":{"load_value":1,"duration_seconds":10},"routes":[{"method":"GET","path":"/ws","weight":1}]}]}`,
 	}
 	schedule, err := s.cronParser.Parse(sr.CronExpression)
 	require.NoError(t, err)
@@ -332,6 +332,7 @@ func TestScheduler_ExecuteRun_RehydratesHooksAndSubRunsFromConfig(t *testing.T) 
 
 	assert.Contains(t, analyticsRepo.createdConfigJSON, `"global_pre_hook"`)
 	assert.Contains(t, analyticsRepo.createdConfigJSON, `"sub_runs"`)
+	assert.Contains(t, analyticsRepo.createdConfigJSON, `"dataset_id":"dataset-1"`)
 	repo.AssertExpectations(t)
 }
 

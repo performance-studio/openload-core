@@ -622,6 +622,7 @@ def import_dialog(route_index: int) -> rx.Component:
 
 # ── Global Hook Editor ────────────────────────────────────────────────────────
 
+
 def global_hook_editor(is_pre: bool) -> rx.Component:
     """Editor card for a global pre-hook or post-hook.
     Only visible when Main scenario is active AND the hook toggle is on.
@@ -674,7 +675,9 @@ def global_hook_editor(is_pre: bool) -> rx.Component:
                             LoadTestState.global_post_hook.target_url,
                         ),
                         placeholder="http://example.com/seed",
-                        on_change=LoadTestState.set_pre_hook_target_url if is_pre else LoadTestState.set_post_hook_target_url,
+                        on_change=LoadTestState.set_pre_hook_target_url
+                        if is_pre
+                        else LoadTestState.set_post_hook_target_url,
                         width="100%",
                     ),
                     spacing="1",
@@ -693,7 +696,9 @@ def global_hook_editor(is_pre: bool) -> rx.Component:
                             ),
                             placeholder="30",
                             type="number",
-                            on_change=LoadTestState.set_pre_hook_timeout if is_pre else LoadTestState.set_post_hook_timeout,
+                            on_change=LoadTestState.set_pre_hook_timeout
+                            if is_pre
+                            else LoadTestState.set_post_hook_timeout,
                             width="100px",
                         ),
                         spacing="1",
@@ -765,13 +770,17 @@ def hook_route_editor(is_pre: bool, route: Any, idx: Any) -> rx.Component:
                 rx.select(
                     ["GET", "POST", "PUT", "PATCH", "DELETE"],
                     value=route.method,
-                    on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "method", v) if is_pre else LoadTestState.update_post_hook_route(idx, "method", v),
+                    on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "method", v)
+                    if is_pre
+                    else LoadTestState.update_post_hook_route(idx, "method", v),
                     width="100px",
                 ),
                 rx.input(
                     value=route.path,
                     placeholder="/api/seed",
-                    on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "path", v) if is_pre else LoadTestState.update_post_hook_route(idx, "path", v),
+                    on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "path", v)
+                    if is_pre
+                    else LoadTestState.update_post_hook_route(idx, "path", v),
                     flex="2",
                 ),
                 rx.icon_button(
@@ -779,7 +788,9 @@ def hook_route_editor(is_pre: bool, route: Any, idx: Any) -> rx.Component:
                     size="2",
                     variant="soft",
                     color_scheme="red",
-                    on_click=lambda: LoadTestState.remove_pre_hook_route(idx) if is_pre else LoadTestState.remove_post_hook_route(idx),
+                    on_click=lambda: LoadTestState.remove_pre_hook_route(idx)
+                    if is_pre
+                    else LoadTestState.remove_post_hook_route(idx),
                 ),
                 spacing="2",
                 align="center",
@@ -792,7 +803,9 @@ def hook_route_editor(is_pre: bool, route: Any, idx: Any) -> rx.Component:
                     rx.input(
                         value=route.expected_status_code,
                         placeholder="200",
-                        on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "expected_status_code", v) if is_pre else LoadTestState.update_post_hook_route(idx, "expected_status_code", v),
+                        on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "expected_status_code", v)
+                        if is_pre
+                        else LoadTestState.update_post_hook_route(idx, "expected_status_code", v),
                         width="80px",
                     ),
                     spacing="1",
@@ -802,7 +815,9 @@ def hook_route_editor(is_pre: bool, route: Any, idx: Any) -> rx.Component:
                     rx.input(
                         value=route.body_payload.text_body,
                         placeholder='{"num_chats": 10}',
-                        on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "body_payload.text_body", v) if is_pre else LoadTestState.update_post_hook_route(idx, "body_payload.text_body", v),
+                        on_change=lambda v: LoadTestState.update_pre_hook_route(idx, "body_payload.text_body", v)
+                        if is_pre
+                        else LoadTestState.update_post_hook_route(idx, "body_payload.text_body", v),
                         flex="2",
                         width="300px",
                     ),
@@ -822,6 +837,7 @@ def hook_route_editor(is_pre: bool, route: Any, idx: Any) -> rx.Component:
 
 
 # ── Hook route helper factories (plain functions, NOT state methods) ──────────
+
 
 def _hook_change(is_pre: bool, idx: Any, field: str):
     """Return a lambda that updates a hook route field."""
