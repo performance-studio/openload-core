@@ -5,9 +5,10 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/gofiber/fiber/v3"
 	appanalytics "openload-backend/internal/application/analytics"
 	appscheduled "openload-backend/internal/application/scheduled"
+
+	"github.com/gofiber/fiber/v3"
 )
 
 // ScheduledHandler handles scheduled run endpoints.
