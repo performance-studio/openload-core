@@ -457,6 +457,36 @@ func TestValidateCreateRunRequest_GlobalHookRejectsWSMethod(t *testing.T) {
 	assert.Contains(t, err.Error(), "global_pre_hook.routes[0].method")
 }
 
+func TestValidateCreateRunRequest_GlobalHook_AllowsLegacyWeightAndZeroP99(t *testing.T) {
+	t.Parallel()
+	req := validRequest()
+	req.Kind = domexec.KindComposite
+	req.Routes = nil
+	req.TargetURL = ""
+	req.GlobalPreHook = &GlobalHookRequest{
+		TargetURL: "http://seed.example.com",
+		Routes: []RouteDefinitionRequest{{
+			Method: "POST",
+			Path:   "/api/seed/group-chats",
+			Weight: 0,
+			SuccessCriteria: RouteSuccessCriteriaRequest{ExpectedStatusCode: 201, P99LatencyMS: 0},
+		}},
+	}
+	req.SubRuns = []SubRunRequest{{
+		Name:      "ws-sub-run",
+		Kind:      domexec.KindWebSocket,
+		TargetURL: "ws://example.com",
+		LoadMode:  domexec.LoadModeWorkers,
+		LoadShape: LoadShapeRequest{LoadValue: 1, DurationSeconds: 10},
+		Routes: []RouteDefinitionRequest{{
+			Method: "GET", Path: "/ws", Weight: 100,
+			SuccessCriteria: RouteSuccessCriteriaRequest{},
+		}},
+	}}
+
+	assert.NoError(t, validateCreateRunRequest(req))
+}
+
 // -- RunValidationError -------------------------------------------------------
 
 func TestRunValidationError_ImplementsError(t *testing.T) {

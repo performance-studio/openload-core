@@ -1172,7 +1172,7 @@ func validateGlobalHooks(request CreateRunRequest) error {
 		if err := validateAbsoluteTargetURL("global_pre_hook.target_url", hook.TargetURL); err != nil {
 			return err
 		}
-		if err := validateRouteDefinitions("global_pre_hook.routes", hook.Routes, false, false); err != nil {
+		if err := validateHookRouteDefinitions("global_pre_hook.routes", hook.Routes); err != nil {
 			return err
 		}
 	}
@@ -1180,10 +1180,35 @@ func validateGlobalHooks(request CreateRunRequest) error {
 		if err := validateAbsoluteTargetURL("global_post_hook.target_url", hook.TargetURL); err != nil {
 			return err
 		}
-		if err := validateRouteDefinitions("global_post_hook.routes", hook.Routes, false, false); err != nil {
+		if err := validateHookRouteDefinitions("global_post_hook.routes", hook.Routes); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+func validateHookRouteDefinitions(prefix string, routes []RouteDefinitionRequest) error {
+	if len(routes) == 0 {
+		return runValidationErrorf("%s: at least one route is required", prefix)
+	}
+
+	for index, route := range routes {
+		routePrefix := fmt.Sprintf("%s[%d]", prefix, index)
+		method := strings.TrimSpace(route.Method)
+		if method == "" {
+			return runValidationErrorf("%s.method is required", routePrefix)
+		}
+		if strings.EqualFold(method, "WS") {
+			return runValidationErrorf("%s.method must not be WS", routePrefix)
+		}
+		if strings.TrimSpace(route.Path) == "" {
+			return runValidationErrorf("%s.path is required", routePrefix)
+		}
+		if route.SuccessCriteria.ExpectedStatusCode < 100 || route.SuccessCriteria.ExpectedStatusCode > 599 {
+			return runValidationErrorf("%s.success_criteria.expected_status_code must be a valid HTTP status", routePrefix)
+		}
+	}
+
 	return nil
 }
 
