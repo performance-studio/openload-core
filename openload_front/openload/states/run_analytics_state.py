@@ -455,7 +455,7 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def is_websocket_run(self) -> bool:
-        if self.run_data is not None and self.run_data.kind.lower() == "ws":
+        if self.run_data is not None and self.run_data.kind.lower() == "websocket":
             return True
         return any((s.type or "").upper() == "WS" for s in (self.request_stats or []))
 

@@ -157,9 +157,23 @@ class LoadTestState(GrpcRouteState):
             hook.http_routes.pop(idx)
         self.global_pre_hook = hook
 
+    def _update_hook_route(self, hook: GlobalHookConfig, idx: int, field: str, value: str) -> GlobalHookConfig:
+        if not (0 <= idx < len(hook.http_routes)):
+            return hook
+
+        route = hook.http_routes[idx]
+        if field == "body_payload.text_body":
+            route.body_payload.text_body = value
+            route.body_payload.content_type = "json" if value.strip() else "none"
+            route.body_payload.fields = []
+            return hook
+
+        setattr(route, field, value)
+        return hook
+
     def update_pre_hook_route(self, idx: int, field: str, value: str) -> None:
         hook = self.global_pre_hook.model_copy()
-        setattr(hook.http_routes[idx], field, value)
+        hook = self._update_hook_route(hook, idx, field, value)
         self.global_pre_hook = hook
 
     # Post-hook route CRUD
@@ -176,7 +190,7 @@ class LoadTestState(GrpcRouteState):
 
     def update_post_hook_route(self, idx: int, field: str, value: str) -> None:
         hook = self.global_post_hook.model_copy()
-        setattr(hook.http_routes[idx], field, value)
+        hook = self._update_hook_route(hook, idx, field, value)
         self.global_post_hook = hook
 
     # --- Composite runs ---
@@ -1047,6 +1061,10 @@ class LoadTestState(GrpcRouteState):
         self.cron_valid = True
         self.is_editing_scheduled_run = False
         self.editing_sched_id = ""
+        self.global_pre_hook_enabled = False
+        self.global_pre_hook = GlobalHookConfig()
+        self.global_post_hook_enabled = False
+        self.global_post_hook = GlobalHookConfig()
         self.selected_project_iid = ""
         self.selected_service_iid = ""
         self.submission_error = False
@@ -1922,6 +1940,22 @@ class LoadTestState(GrpcRouteState):
             )
         return route
 
+    def _load_global_hook_config(self, hook_config: dict | None) -> GlobalHookConfig:
+        """Deserialize a stored global hook config into form state."""
+        if not isinstance(hook_config, dict):
+            return GlobalHookConfig()
+
+        routes = hook_config.get("routes", [])
+        loaded_routes = [self._load_route_config(route) for route in routes] if routes else [default_route()]
+        return GlobalHookConfig(
+            target_url=hook_config.get("target_url", ""),
+            timeout_seconds=int(hook_config.get("timeout_seconds", 30) or 30),
+            retry_count=int(hook_config.get("retry_count", 0) or 0),
+            abort_on_failure=bool(hook_config.get("abort_on_failure", True)),
+            kind="http",
+            http_routes=loaded_routes,
+        )
+
     def _load_route_config(self, route_config: dict) -> HTTPRouteConfig:
         """Helper to deserialize a route config dict into HTTPRouteConfig."""
         route = HTTPRouteConfig(
@@ -2019,6 +2053,18 @@ class LoadTestState(GrpcRouteState):
         self.cron_expression = config.get("cron_expression", "")
         cron_fields = self.cron_expression.strip().split()
         self.cron_valid = len(cron_fields) == 5 or self.cron_expression.strip() == ""
+
+        self.global_pre_hook_enabled = False
+        self.global_pre_hook = GlobalHookConfig()
+        if config.get("global_pre_hook"):
+            self.global_pre_hook_enabled = True
+            self.global_pre_hook = self._load_global_hook_config(config.get("global_pre_hook"))
+
+        self.global_post_hook_enabled = False
+        self.global_post_hook = GlobalHookConfig()
+        if config.get("global_post_hook"):
+            self.global_post_hook_enabled = True
+            self.global_post_hook = self._load_global_hook_config(config.get("global_post_hook"))
 
         load_shape = config.get("load_shape", {})
         self.load_value = str(load_shape.get("load_value", "10"))
@@ -2177,6 +2223,10 @@ class LoadTestState(GrpcRouteState):
                 },
                 "routes": run_data.get("routes", []),
                 "scenarios": run_data.get("scenarios", []),
+                "global_pre_hook": run_data.get("global_pre_hook", {}),
+                "global_post_hook": run_data.get("global_post_hook", {}),
+                "ws_failure_percentage": run_data.get("ws_failure_percentage", 5),
+                "sub_runs": run_data.get("sub_runs", []),
             }
             self._apply_config_dict(config)
 

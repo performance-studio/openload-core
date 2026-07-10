@@ -535,6 +535,11 @@ func (u *Usecase) CreateRunDraft(request CreateRunRequest, scheduledRunID *strin
 		return nil, err
 	}
 
+	storedDurationSeconds := request.LoadShape.DurationSeconds
+	if request.Kind == domexec.KindComposite {
+		storedDurationSeconds = calcTotalDuration(request)
+	}
+
 	run := &domanalytics.Run{
 		RunID:           buildRunID(),
 		Name:            buildRunName(request),
@@ -545,7 +550,7 @@ func (u *Usecase) CreateRunDraft(request CreateRunRequest, scheduledRunID *strin
 		LoadMode:        strings.TrimSpace(request.LoadMode),
 		LoadValue:       request.LoadShape.LoadValue,
 		RampUpSeconds:   request.LoadShape.RampUpSeconds,
-		DurationSeconds: request.LoadShape.DurationSeconds,
+		DurationSeconds: storedDurationSeconds,
 		ConfigJSON:      string(configBytes),
 		ProjectID:       request.ProjectID,
 		ServiceID:       request.ServiceID,
@@ -1108,77 +1113,43 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 			if !slices.Contains([]string{domexec.KindHTTP, domexec.KindGRPC, domexec.KindWebSocket}, subKind) {
 				return runValidationErrorf("sub_runs[%d].kind must be one of: http, grpc, websocket", i)
 			}
-			if strings.TrimSpace(sr.TargetURL) == "" {
-				return runValidationErrorf("sub_runs[%d].target_url is required", i)
+			if err := validateAbsoluteTargetURL(fmt.Sprintf("sub_runs[%d].target_url", i), sr.TargetURL); err != nil {
+				return err
 			}
-			if sr.LoadShape.LoadValue <= 0 {
-				return runValidationErrorf("sub_runs[%d].load_shape.load_value must be greater than 0", i)
+			if err := validateLoadSettings(
+				fmt.Sprintf("sub_runs[%d].load_mode", i),
+				fmt.Sprintf("sub_runs[%d].load_shape", i),
+				sr.LoadMode,
+				sr.LoadShape,
+			); err != nil {
+				return err
 			}
-			if sr.LoadShape.DurationSeconds <= 0 {
-				return runValidationErrorf("sub_runs[%d].load_shape.duration_seconds must be greater than 0", i)
+			if err := validateRouteDefinitions(
+				fmt.Sprintf("sub_runs[%d].routes", i),
+				sr.Routes,
+				subKind == domexec.KindWebSocket,
+				false,
+			); err != nil {
+				return err
 			}
-			if len(sr.Routes) == 0 {
-				return runValidationErrorf("sub_runs[%d]: at least one route is required", i)
+			if err := validateScenarioDefinitions(fmt.Sprintf("sub_runs[%d].scenarios", i), sr.Scenarios); err != nil {
+				return err
 			}
 		}
-		// For composite, validate global hooks (if present) but skip top-level routes/target_url checks.
 		return validateGlobalHooks(request)
 	}
 
-	targetURL := strings.TrimSpace(request.TargetURL)
-	if targetURL == "" {
-		return runValidationErrorf("target_url is required")
+	if err := validateAbsoluteTargetURL("target_url", request.TargetURL); err != nil {
+		return err
 	}
-
-	parsedURL, err := url.ParseRequestURI(targetURL)
-	if err != nil || parsedURL.Scheme == "" || parsedURL.Host == "" {
-		return runValidationErrorf("target_url must be an absolute URL")
+	if err := validateLoadSettings("load_mode", "load_shape", request.LoadMode, request.LoadShape); err != nil {
+		return err
 	}
-
-	if request.LoadShape.LoadValue <= 0 {
-		return runValidationErrorf("load_shape.load_value must be greater than 0")
+	if err := validateRouteDefinitions("routes", request.Routes, kind == domexec.KindWebSocket, false); err != nil {
+		return err
 	}
-
-	loadMode := strings.TrimSpace(request.LoadMode)
-	if loadMode != domexec.LoadModeWorkers && loadMode != domexec.LoadModeRPS {
-		return runValidationErrorf("load_mode must be '%s' or '%s'", domexec.LoadModeWorkers, domexec.LoadModeRPS)
-	}
-
-	if request.LoadShape.RampUpSeconds < 0 {
-		return runValidationErrorf("load_shape.ramp_up_seconds must be 0 or greater")
-	}
-
-	if request.LoadShape.DurationSeconds <= 0 {
-		return runValidationErrorf("load_shape.duration_seconds must be greater than 0")
-	}
-
-	if len(request.Routes) == 0 {
-		return runValidationErrorf("at least one route is required")
-	}
-
-	for index, route := range request.Routes {
-		if strings.TrimSpace(route.Method) == "" {
-			return runValidationErrorf("routes[%d].method is required", index)
-		}
-
-		if strings.TrimSpace(route.Path) == "" {
-			return runValidationErrorf("routes[%d].path is required", index)
-		}
-
-		if route.Weight <= 0 {
-			return runValidationErrorf("routes[%d].weight must be greater than 0", index)
-		}
-
-		// WebSocket routes don't require HTTP status codes
-		if strings.ToUpper(strings.TrimSpace(route.Method)) != "WS" {
-			if route.SuccessCriteria.ExpectedStatusCode < 100 || route.SuccessCriteria.ExpectedStatusCode > 599 {
-				return runValidationErrorf("routes[%d].success_criteria.expected_status_code must be a valid HTTP status", index)
-			}
-
-			if route.SuccessCriteria.P99LatencyMS <= 0 {
-				return runValidationErrorf("routes[%d].success_criteria.p99_latency_ms must be greater than 0", index)
-			}
-		}
+	if err := validateScenarioDefinitions("scenarios", request.Scenarios); err != nil {
+		return err
 	}
 
 	return validateGlobalHooks(request)
@@ -1187,19 +1158,111 @@ func validateCreateRunRequest(request CreateRunRequest) error {
 // validateGlobalHooks checks global_pre_hook and global_post_hook fields.
 func validateGlobalHooks(request CreateRunRequest) error {
 	if hook := request.GlobalPreHook; hook != nil {
-		if strings.TrimSpace(hook.TargetURL) == "" {
-			return runValidationErrorf("global_pre_hook.target_url is required")
+		if err := validateAbsoluteTargetURL("global_pre_hook.target_url", hook.TargetURL); err != nil {
+			return err
 		}
-		if len(hook.Routes) == 0 {
-			return runValidationErrorf("global_pre_hook: at least one route is required")
+		if err := validateRouteDefinitions("global_pre_hook.routes", hook.Routes, false, true); err != nil {
+			return err
 		}
 	}
 	if hook := request.GlobalPostHook; hook != nil {
-		if strings.TrimSpace(hook.TargetURL) == "" {
-			return runValidationErrorf("global_post_hook.target_url is required")
+		if err := validateAbsoluteTargetURL("global_post_hook.target_url", hook.TargetURL); err != nil {
+			return err
 		}
-		if len(hook.Routes) == 0 {
-			return runValidationErrorf("global_post_hook: at least one route is required")
+		if err := validateRouteDefinitions("global_post_hook.routes", hook.Routes, false, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAbsoluteTargetURL(fieldName, targetURL string) error {
+	trimmedTargetURL := strings.TrimSpace(targetURL)
+	if trimmedTargetURL == "" {
+		return runValidationErrorf("%s is required", fieldName)
+	}
+
+	parsedURL, err := url.ParseRequestURI(trimmedTargetURL)
+	if err != nil || parsedURL.Scheme == "" || parsedURL.Host == "" {
+		return runValidationErrorf("%s must be an absolute URL", fieldName)
+	}
+	return nil
+}
+
+func validateLoadSettings(loadModeField, loadShapeField, loadMode string, loadShape LoadShapeRequest) error {
+	if loadShape.LoadValue <= 0 {
+		return runValidationErrorf("%s.load_value must be greater than 0", loadShapeField)
+	}
+
+	trimmedLoadMode := strings.TrimSpace(loadMode)
+	if trimmedLoadMode != domexec.LoadModeWorkers && trimmedLoadMode != domexec.LoadModeRPS {
+		return runValidationErrorf("%s must be '%s' or '%s'", loadModeField, domexec.LoadModeWorkers, domexec.LoadModeRPS)
+	}
+
+	if loadShape.RampUpSeconds < 0 {
+		return runValidationErrorf("%s.ramp_up_seconds must be 0 or greater", loadShapeField)
+	}
+
+	if loadShape.DurationSeconds <= 0 {
+		return runValidationErrorf("%s.duration_seconds must be greater than 0", loadShapeField)
+	}
+
+	return nil
+}
+
+func validateRouteDefinitions(prefix string, routes []RouteDefinitionRequest, websocketMain, forbidWebSocket bool) error {
+	if len(routes) == 0 {
+		if prefix == "routes" {
+			return runValidationErrorf("at least one route is required")
+		}
+		return runValidationErrorf("%s: at least one route is required", prefix)
+	}
+
+	for index, route := range routes {
+		routePrefix := fmt.Sprintf("%s[%d]", prefix, index)
+		method := strings.TrimSpace(route.Method)
+		if method == "" {
+			return runValidationErrorf("%s.method is required", routePrefix)
+		}
+
+		if strings.TrimSpace(route.Path) == "" {
+			return runValidationErrorf("%s.path is required", routePrefix)
+		}
+
+		if route.Weight <= 0 {
+			return runValidationErrorf("%s.weight must be greater than 0", routePrefix)
+		}
+
+		if forbidWebSocket && strings.EqualFold(method, "WS") {
+			return runValidationErrorf("%s.method must not be WS", routePrefix)
+		}
+
+		isWebSocketRoute := websocketMain || strings.EqualFold(method, "WS")
+		if isWebSocketRoute {
+			continue
+		}
+
+		if route.SuccessCriteria.ExpectedStatusCode < 100 || route.SuccessCriteria.ExpectedStatusCode > 599 {
+			return runValidationErrorf("%s.success_criteria.expected_status_code must be a valid HTTP status", routePrefix)
+		}
+
+		if route.SuccessCriteria.P99LatencyMS <= 0 {
+			return runValidationErrorf("%s.success_criteria.p99_latency_ms must be greater than 0", routePrefix)
+		}
+	}
+
+	return nil
+}
+
+func validateScenarioDefinitions(prefix string, scenarios []ScenarioRequest) error {
+	for index, scenario := range scenarios {
+		if strings.TrimSpace(scenario.TargetURL) != "" {
+			if err := validateAbsoluteTargetURL(fmt.Sprintf("%s[%d].target_url", prefix, index), scenario.TargetURL); err != nil {
+				return err
+			}
+		}
+		if err := validateRouteDefinitions(fmt.Sprintf("%s[%d].routes", prefix, index), scenario.Routes, false, false); err != nil {
+			return err
 		}
 	}
 	return nil

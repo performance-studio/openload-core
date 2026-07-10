@@ -172,7 +172,7 @@ def run_card(
                 run_card_header(
                     name=run["name"],
                     has_report=run["has_report"],
-                    kind=run.get("kind", "http"),
+                    kind=run["kind"],
                 ),
                 run_card_metadata(
                     project_iid=run["project_iid"],

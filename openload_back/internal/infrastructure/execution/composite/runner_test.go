@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
@@ -44,6 +45,33 @@ func newCompositeEchoWSServer(t *testing.T) *httptest.Server {
 		}
 		require.NoError(t, conn.Write(r.Context(), msgType, data))
 	}))
+}
+
+type snapshotProviderStub struct {
+	snapshot domexec.RunSnapshot
+}
+
+func (s snapshotProviderStub) Snapshot() domexec.RunSnapshot {
+	return s.snapshot
+}
+
+type liveProgressRunner struct {
+	progressRegistry *infraexec.ProgressRegistry
+	snapshot         domexec.RunSnapshot
+	result           domexec.Result
+	started          chan string
+	release          <-chan struct{}
+}
+
+func (r *liveProgressRunner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
+	r.progressRegistry.Register(plan.RunID, snapshotProviderStub{snapshot: r.snapshot})
+	defer r.progressRegistry.Deregister(plan.RunID)
+	r.started <- plan.RunID
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+	}
+	return r.result, nil
 }
 
 // ── mergeResults ─────────────────────────────────────────────────────────────
@@ -217,8 +245,133 @@ func TestMergeResults_HistoryAggregated_UserCountMax(t *testing.T) {
 	}}
 	merged := mergeResults(results)
 	require.Len(t, merged.History, 1)
-	assert.Equal(t, 7, merged.History[0].UserCount)
+	assert.Equal(t, 10, merged.History[0].UserCount)
 	assert.Equal(t, 3, merged.History[0].Requests)
+}
+
+func TestMergeResults_ErrorEventsPrefixed(t *testing.T) {
+	t.Parallel()
+	results := []subRunResult{{
+		Name: "ws-receivers",
+		Result: domexec.Result{
+			Status: domanalytics.RunStatusCompleted,
+			ErrorEvents: []domexec.ErrorEvent{{Method: "WS", Path: "/ws", StatusCode: 502}},
+		},
+	}}
+
+	merged := mergeResults(results)
+	require.Len(t, merged.ErrorEvents, 1)
+	assert.Equal(t, "ws-receivers::/ws", merged.ErrorEvents[0].Path)
+}
+
+func TestCompositeProgressProvider_MergesSubRunSnapshots(t *testing.T) {
+	t.Parallel()
+	progressRegistry := infraexec.NewProgressRegistry()
+	progressRegistry.Register("child-a", snapshotProviderStub{snapshot: domexec.RunSnapshot{
+		ElapsedSec:    3,
+		DurationSec:   10,
+		TotalRequests: 4,
+		TotalFailures: 1,
+		Routes: []domexec.RouteSnapshotStat{{Method: "WS", Path: "/ws", Requests: 4, Failures: 1, HandshakeCount: 2, MessageCount: 4}},
+		History: []domexec.HistorySnapshotPoint{{Timestamp: 1, UserCount: 2, ReqPerSec: 4, FailuresPerSec: 1, P99: 50}},
+		RecentErrors: []domexec.ErrorEvent{{Method: "WS", Path: "/ws", StatusCode: 502}},
+	}})
+	progressRegistry.Register("child-b", snapshotProviderStub{snapshot: domexec.RunSnapshot{
+		ElapsedSec:    5,
+		DurationSec:   10,
+		TotalRequests: 6,
+		TotalFailures: 0,
+		Routes: []domexec.RouteSnapshotStat{{Method: "GET", Path: "/send", Requests: 6, Failures: 0}},
+		History: []domexec.HistorySnapshotPoint{{Timestamp: 1, UserCount: 3, ReqPerSec: 6, FailuresPerSec: 0, P99: 20}},
+	}})
+
+	provider := &compositeProgressProvider{
+		progressRegistry: progressRegistry,
+		startedAt:        time.Now().Add(-5 * time.Second),
+		durationSec:      15,
+		subRuns: []progressSubRun{
+			{name: "ws-receivers", runID: "child-a"},
+			{name: "http-sender", runID: "child-b"},
+		},
+	}
+
+	snapshot := provider.Snapshot()
+	assert.Equal(t, 10, snapshot.TotalRequests)
+	assert.Equal(t, 1, snapshot.TotalFailures)
+	require.Len(t, snapshot.Routes, 2)
+	assert.Equal(t, "http-sender::/send", snapshot.Routes[0].Path)
+	assert.Equal(t, "ws-receivers::/ws", snapshot.Routes[1].Path)
+	require.Len(t, snapshot.History, 1)
+	assert.Equal(t, 5, snapshot.History[0].UserCount)
+	assert.Equal(t, float64(10), snapshot.History[0].ReqPerSec)
+	require.Len(t, snapshot.RecentErrors, 1)
+	assert.Equal(t, "ws-receivers::/ws", snapshot.RecentErrors[0].Path)
+}
+
+func TestExecute_RegistersAggregateProgressAndUniqueSubRunIDs(t *testing.T) {
+	t.Parallel()
+	progressRegistry := infraexec.NewProgressRegistry()
+	registry := infraexec.NewRegistry()
+	release := make(chan struct{})
+	started := make(chan string, 2)
+	registry.Register("http", &liveProgressRunner{
+		progressRegistry: progressRegistry,
+		snapshot: domexec.RunSnapshot{
+			ElapsedSec:    2,
+			DurationSec:   10,
+			TotalRequests: 3,
+			Routes:        []domexec.RouteSnapshotStat{{Method: "GET", Path: "/send", Requests: 3}},
+			History:       []domexec.HistorySnapshotPoint{{Timestamp: 1, UserCount: 1, ReqPerSec: 3}},
+		},
+		result:  domexec.Result{Status: domanalytics.RunStatusCompleted},
+		started: started,
+		release: release,
+	})
+	registry.Register("websocket", &liveProgressRunner{
+		progressRegistry: progressRegistry,
+		snapshot: domexec.RunSnapshot{
+			ElapsedSec:    2,
+			DurationSec:   10,
+			TotalRequests: 5,
+			Routes:        []domexec.RouteSnapshotStat{{Method: "WS", Path: "/ws", Requests: 5, HandshakeCount: 2, MessageCount: 5}},
+			History:       []domexec.HistorySnapshotPoint{{Timestamp: 1, UserCount: 2, ReqPerSec: 5}},
+		},
+		result:  domexec.Result{Status: domanalytics.RunStatusCompleted},
+		started: started,
+		release: release,
+	})
+	runner := New(registry, progressRegistry)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = runner.Execute(context.Background(), domexec.Plan{
+			RunID: "composite-run-id",
+			Kind:  domexec.KindComposite,
+			SubRuns: []domexec.SubRun{
+				{Name: "ws-receivers", Kind: "websocket", TargetURL: "ws://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "WS", Path: "/ws"}}},
+				{Name: "http-sender", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GET", Path: "/send"}}},
+			},
+		})
+	}()
+
+	firstRunID := <-started
+	secondRunID := <-started
+	assert.NotEqual(t, "composite-run-id", firstRunID)
+	assert.NotEqual(t, "composite-run-id", secondRunID)
+	assert.NotEqual(t, firstRunID, secondRunID)
+
+	snapshot, ok := progressRegistry.GetSnapshot("composite-run-id")
+	require.True(t, ok)
+	assert.Equal(t, 8, snapshot.TotalRequests)
+	require.Len(t, snapshot.Routes, 2)
+	require.Len(t, snapshot.History, 1)
+	assert.Equal(t, 3, snapshot.History[0].UserCount)
+
+	close(release)
+	<-done
+	_, ok = progressRegistry.GetSnapshot("composite-run-id")
+	assert.False(t, ok)
 }
 
 // ── Execute with stub runners ─────────────────────────────────────────────────

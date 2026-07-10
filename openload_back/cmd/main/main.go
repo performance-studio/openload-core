@@ -62,7 +62,7 @@ func main() {
 	runners.Register("grpc", grpcrunner.New(progressRegistry))
 	runners.Register("websocket", websocketrunner.New(progressRegistry))
 	runners.Register("sequence", seqrunner.New(""))
-	runners.Register(domexec.KindComposite, compositerunner.New(runners))
+	runners.Register(domexec.KindComposite, compositerunner.New(runners, progressRegistry))
 
 	// Create context manager for handling run cancellations
 	contextManager := infraexec.NewRunContextManager()

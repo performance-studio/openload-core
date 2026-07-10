@@ -61,6 +61,10 @@ class ScheduledRunData(BaseModel):
     service_iid: str = ""
     routes: list[dict] = []
     scenarios: list[dict] = []
+    global_pre_hook: dict = {}
+    global_post_hook: dict = {}
+    sub_runs: list[dict] = []
+    ws_failure_percentage: int = 0
     last_run_at: str = ""
     next_run_at: str = ""
     created_at: str = ""

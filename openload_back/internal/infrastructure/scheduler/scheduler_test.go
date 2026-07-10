@@ -7,10 +7,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	appanalytics "openload-backend/internal/application/analytics"
 	appscheduled "openload-backend/internal/application/scheduled"
 	domanalytics "openload-backend/internal/domain/analytics"
+	domexec "openload-backend/internal/domain/execution"
 	domproj "openload-backend/internal/domain/project"
 	domscheduled "openload-backend/internal/domain/scheduled"
 	infraexec "openload-backend/internal/infrastructure/execution"
@@ -95,6 +97,26 @@ func (s *analyticsRepoStub) ListRunIDsForRetention(cutoff time.Time) ([]string, 
 }
 func (s *analyticsRepoStub) ListRunIDsForPurge(cutoff time.Time) ([]string, error) {
 	return nil, nil
+}
+
+type capturingAnalyticsRepo struct {
+	analyticsRepoStub
+	createdConfigJSON string
+}
+
+func (s *capturingAnalyticsRepo) CreateRun(run *domanalytics.Run) error {
+	s.createdConfigJSON = run.ConfigJSON
+	return nil
+}
+
+func (s *capturingAnalyticsRepo) UpdateRun(run *domanalytics.Run) error {
+	return nil
+}
+
+type noopRunner struct{}
+
+func (noopRunner) Execute(context.Context, domexec.Plan) (domexec.Result, error) {
+	return domexec.Result{Status: domanalytics.RunStatusCompleted}, nil
 }
 
 type analyticsTSRepoStub struct{}
@@ -279,6 +301,38 @@ func TestScheduler_Tick_NeverRunBefore_ExecutesIfTimeHasPassed(t *testing.T) {
 	// CreateRunDraft returns an error (empty request fields fail validation),
 	// so executeRun returns early and Update is never called.
 	repo.AssertNotCalled(t, "UpdateTimestamps")
+}
+
+func TestScheduler_ExecuteRun_RehydratesHooksAndSubRunsFromConfig(t *testing.T) {
+	t.Parallel()
+	repo := &mockScheduledRepo{}
+	analyticsRepo := &capturingAnalyticsRepo{}
+	runners := infraexec.NewRegistry()
+	runners.Register(domexec.KindComposite, noopRunner{})
+	cm := infraexec.NewRunContextManager()
+	pr := infraexec.NewProgressRegistry()
+	analyticsUC := appanalytics.New(analyticsRepo, &analyticsTSRepoStub{}, runners, cm, pr, nil, domanalytics.NoopArchiver{})
+	scheduledUC := appscheduled.NewUseCase(repo, &projRepoStub{}, analyticsUC)
+	s := NewScheduler(repo, scheduledUC, analyticsUC, 0, 0)
+
+	now := time.Now()
+	sr := domscheduled.ScheduledRun{
+		ID:             1,
+		ScheduledRunID: "sched_1",
+		Name:           "scheduled composite",
+		Kind:           domexec.KindComposite,
+		CronExpression: "0 * * * *",
+		ConfigJSON:     `{"name":"scheduled composite","kind":"composite","target_url":"http://example.com","load_profile":"smoke","load_mode":"workers","load_shape":{"load_value":1,"duration_seconds":10},"global_pre_hook":{"target_url":"http://seed.example.com","routes":[{"method":"POST","path":"/seed","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]},"sub_runs":[{"name":"ws","kind":"websocket","target_url":"ws://example.com","load_mode":"workers","load_shape":{"load_value":1,"duration_seconds":10},"routes":[{"method":"GET","path":"/ws","weight":1}]}]}`,
+	}
+	schedule, err := s.cronParser.Parse(sr.CronExpression)
+	require.NoError(t, err)
+	repo.On("UpdateTimestamps", mock.Anything, sr.ID, mock.Anything, mock.Anything).Return(nil).Once()
+
+	s.executeRun(context.Background(), &sr, schedule, now)
+
+	assert.Contains(t, analyticsRepo.createdConfigJSON, `"global_pre_hook"`)
+	assert.Contains(t, analyticsRepo.createdConfigJSON, `"sub_runs"`)
+	repo.AssertExpectations(t)
 }
 
 func TestScheduler_CronParser_InitializedWithCorrectFields(t *testing.T) {

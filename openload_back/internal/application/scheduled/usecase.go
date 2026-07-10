@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/robfig/cron/v3"
 	appanalytics "openload-backend/internal/application/analytics"
 	domproject "openload-backend/internal/domain/project"
 	domscheduled "openload-backend/internal/domain/scheduled"
+
+	"github.com/robfig/cron/v3"
 )
 
 // ErrNotFound is returned when a scheduled run does not exist.
@@ -71,8 +72,22 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 		kind = "http"
 	}
 
-	configJSON, err := buildConfigJSON(kind, req.Name, req.TargetURL, req.LoadProfile, req.LoadMode,
-		req.LoadShape, projectIID, serviceIID, req.WebSocketFailurePercentage, req.Routes, req.Scenarios)
+	configJSON, err := buildConfigJSON(
+		kind,
+		req.Name,
+		req.TargetURL,
+		req.LoadProfile,
+		req.LoadMode,
+		req.LoadShape,
+		projectIID,
+		serviceIID,
+		req.WebSocketFailurePercentage,
+		req.Routes,
+		req.Scenarios,
+		req.GlobalPreHook,
+		req.GlobalPostHook,
+		req.SubRuns,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal config: %w", err)
 	}
@@ -242,8 +257,22 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 	}
 
 	// Keep the existing kind (protocol is not editable after creation)
-	configJSON, err := buildConfigJSON(sr.Kind, req.Name, req.TargetURL, req.LoadProfile, req.LoadMode,
-		req.LoadShape, projectIID, serviceIID, req.WebSocketFailurePercentage, req.Routes, req.Scenarios)
+	configJSON, err := buildConfigJSON(
+		sr.Kind,
+		req.Name,
+		req.TargetURL,
+		req.LoadProfile,
+		req.LoadMode,
+		req.LoadShape,
+		projectIID,
+		serviceIID,
+		req.WebSocketFailurePercentage,
+		req.Routes,
+		req.Scenarios,
+		req.GlobalPreHook,
+		req.GlobalPostHook,
+		req.SubRuns,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal config: %w", err)
 	}
@@ -307,7 +336,7 @@ func (uc *UseCase) resolveProjectService(projectIID, serviceIID string, projectI
 // Routes and Scenarios are accepted as raw JSON to preserve all fields without loss.
 func buildConfigJSON(kind, name, targetURL, loadProfile, loadMode string,
 	loadShape LoadShapeRequest, projectIID, serviceIID string,
-	wsFail int, routes, scenarios json.RawMessage) ([]byte, error) {
+	wsFail int, routes, scenarios, globalPreHook, globalPostHook, subRuns json.RawMessage) ([]byte, error) {
 
 	configMap := map[string]interface{}{
 		"name":         name,
@@ -335,6 +364,27 @@ func buildConfigJSON(kind, name, targetURL, loadProfile, loadMode string,
 			return nil, fmt.Errorf("invalid scenarios JSON: %w", err)
 		}
 		configMap["scenarios"] = s
+	}
+	if len(globalPreHook) > 0 && string(globalPreHook) != "null" {
+		var hook interface{}
+		if err := json.Unmarshal(globalPreHook, &hook); err != nil {
+			return nil, fmt.Errorf("invalid global_pre_hook JSON: %w", err)
+		}
+		configMap["global_pre_hook"] = hook
+	}
+	if len(globalPostHook) > 0 && string(globalPostHook) != "null" {
+		var hook interface{}
+		if err := json.Unmarshal(globalPostHook, &hook); err != nil {
+			return nil, fmt.Errorf("invalid global_post_hook JSON: %w", err)
+		}
+		configMap["global_post_hook"] = hook
+	}
+	if len(subRuns) > 0 && string(subRuns) != "null" {
+		var runs interface{}
+		if err := json.Unmarshal(subRuns, &runs); err != nil {
+			return nil, fmt.Errorf("invalid sub_runs JSON: %w", err)
+		}
+		configMap["sub_runs"] = runs
 	}
 	return json.Marshal(configMap)
 }
@@ -382,6 +432,24 @@ func entityToResponse(sr *domscheduled.ScheduledRun) *ScheduledRunResponse {
 				var pct int
 				if err := json.Unmarshal(wsFail, &pct); err == nil {
 					resp.WebSocketFailurePercentage = pct
+				}
+			}
+			if globalPreHookRaw, ok := rawConfig["global_pre_hook"]; ok {
+				var hook map[string]interface{}
+				if err := json.Unmarshal(globalPreHookRaw, &hook); err == nil {
+					resp.GlobalPreHook = hook
+				}
+			}
+			if globalPostHookRaw, ok := rawConfig["global_post_hook"]; ok {
+				var hook map[string]interface{}
+				if err := json.Unmarshal(globalPostHookRaw, &hook); err == nil {
+					resp.GlobalPostHook = hook
+				}
+			}
+			if subRunsRaw, ok := rawConfig["sub_runs"]; ok {
+				var subRuns []map[string]interface{}
+				if err := json.Unmarshal(subRunsRaw, &subRuns); err == nil && len(subRuns) > 0 {
+					resp.SubRuns = subRuns
 				}
 			}
 		}

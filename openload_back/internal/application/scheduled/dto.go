@@ -17,6 +17,9 @@ type CreateScheduledRunRequest struct {
 	LoadShape                  LoadShapeRequest `json:"load_shape"`
 	Routes                     json.RawMessage `json:"routes,omitempty"`
 	Scenarios                  json.RawMessage `json:"scenarios,omitempty"`
+	GlobalPreHook              json.RawMessage `json:"global_pre_hook,omitempty"`
+	GlobalPostHook             json.RawMessage `json:"global_post_hook,omitempty"`
+	SubRuns                    json.RawMessage `json:"sub_runs,omitempty"`
 	WebSocketFailurePercentage int             `json:"ws_failure_percentage,omitempty"`
 	CronExpression             string          `json:"cron_expression"`
 	ProjectIID                 string          `json:"project_iid,omitempty"`
@@ -52,6 +55,9 @@ type ScheduledRunResponse struct {
 	ServiceIID                 string                   `json:"service_iid,omitempty"`
 	Routes                     []map[string]interface{} `json:"routes,omitempty"`
 	Scenarios                  []map[string]interface{} `json:"scenarios,omitempty"`
+	GlobalPreHook              map[string]interface{}   `json:"global_pre_hook,omitempty"`
+	GlobalPostHook             map[string]interface{}   `json:"global_post_hook,omitempty"`
+	SubRuns                    []map[string]interface{} `json:"sub_runs,omitempty"`
 	WebSocketFailurePercentage int                      `json:"ws_failure_percentage,omitempty"`
 	LastRunAt                  *time.Time               `json:"last_run_at,omitempty"`
 	NextRunAt                  *time.Time               `json:"next_run_at,omitempty"`
@@ -83,6 +89,9 @@ type UpdateScheduledRunRequest struct {
 	LoadShape                  LoadShapeRequest `json:"load_shape"`
 	Routes                     json.RawMessage `json:"routes,omitempty"`
 	Scenarios                  json.RawMessage `json:"scenarios,omitempty"`
+	GlobalPreHook              json.RawMessage `json:"global_pre_hook,omitempty"`
+	GlobalPostHook             json.RawMessage `json:"global_post_hook,omitempty"`
+	SubRuns                    json.RawMessage `json:"sub_runs,omitempty"`
 	WebSocketFailurePercentage int             `json:"ws_failure_percentage,omitempty"`
 	ProjectIID                 string          `json:"project_iid,omitempty"`
 	ServiceIID                 string          `json:"service_iid,omitempty"`

@@ -17,6 +17,7 @@ def protocol_badge(kind: rx.Var[str] | str) -> rx.Component:
     return rx.match(
         kind,
         ("websocket", rx.badge("WebSocket", size="2", color_scheme="cyan", icon="wifi")),
+        ("ws", rx.badge("WebSocket", size="2", color_scheme="cyan", icon="wifi")),
         ("grpc", rx.badge("gRPC", size="2", color_scheme="purple", icon="network")),
         rx.badge("HTTP", size="2", color_scheme="blue", icon="globe"),
     )
@@ -27,6 +28,7 @@ def protocol_badge_small(kind: rx.Var[str] | str) -> rx.Component:
     return rx.match(
         kind,
         ("websocket", rx.badge("WebSocket", size="1", color_scheme="cyan", icon="wifi")),
+        ("ws", rx.badge("WebSocket", size="1", color_scheme="cyan", icon="wifi")),
         ("grpc", rx.badge("gRPC", size="1", color_scheme="purple", icon="network")),
         rx.badge("HTTP", size="1", color_scheme="blue", icon="globe"),
     )

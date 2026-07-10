@@ -337,6 +337,15 @@ func TestValidateCreateRunRequest_WSRoute_NoStatusCodeRequired(t *testing.T) {
 	assert.NoError(t, validateCreateRunRequest(req), "WS route: no status code required")
 }
 
+func TestValidateCreateRunRequest_WebSocketKind_GETMainRoute_NoStatusCodeRequired(t *testing.T) {
+	t.Parallel()
+	req := validRequest()
+	req.Kind = domexec.KindWebSocket
+	req.Routes[0].Method = "GET"
+	req.Routes[0].SuccessCriteria = RouteSuccessCriteriaRequest{}
+	assert.NoError(t, validateCreateRunRequest(req), "WebSocket main routes may still arrive with method GET")
+}
+
 func TestValidateCreateRunRequest_InvalidLoadMode(t *testing.T) {
 	t.Parallel()
 	req := validRequest()
@@ -369,6 +378,64 @@ func TestValidateCreateRunRequest_ZeroRouteWeight_Error(t *testing.T) {
 	err := validateCreateRunRequest(req)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "weight")
+}
+
+func TestValidateCreateRunRequest_CompositeSubRunInvalidLoadMode(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{{
+			Name:      "bad-sub-run",
+			Kind:      domexec.KindHTTP,
+			TargetURL: "http://example.com",
+			LoadMode:  "burst",
+			LoadShape: LoadShapeRequest{LoadValue: 1, DurationSeconds: 10},
+			Routes: []RouteDefinitionRequest{{
+				Method: "GET", Path: "/health", Weight: 1,
+				SuccessCriteria: RouteSuccessCriteriaRequest{ExpectedStatusCode: 200, P99LatencyMS: 100},
+			}},
+		}},
+	}
+
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sub_runs[0].load_mode")
+}
+
+func TestValidateCreateRunRequest_CompositeWebSocketSubRun_GETMainRoute_NoStatusCodeRequired(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{{
+			Name:      "ws-sub-run",
+			Kind:      domexec.KindWebSocket,
+			TargetURL: "ws://example.com",
+			LoadMode:  domexec.LoadModeWorkers,
+			LoadShape: LoadShapeRequest{LoadValue: 1, DurationSeconds: 10},
+			Routes: []RouteDefinitionRequest{{
+				Method: "GET", Path: "/ws", Weight: 1,
+				SuccessCriteria: RouteSuccessCriteriaRequest{},
+			}},
+		}},
+	}
+
+	assert.NoError(t, validateCreateRunRequest(req))
+}
+
+func TestValidateCreateRunRequest_GlobalHookRejectsWSMethod(t *testing.T) {
+	t.Parallel()
+	req := validRequest()
+	req.GlobalPreHook = &GlobalHookRequest{
+		TargetURL: "http://seed.example.com",
+		Routes: []RouteDefinitionRequest{{
+			Method: "WS", Path: "/seed", Weight: 1,
+			SuccessCriteria: RouteSuccessCriteriaRequest{},
+		}},
+	}
+
+	err := validateCreateRunRequest(req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "global_pre_hook.routes[0].method")
 }
 
 // -- RunValidationError -------------------------------------------------------

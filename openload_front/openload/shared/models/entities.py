@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class RunEntity(BaseModel):
     """Run entity representing a single load test execution."""
 
+    model_config = ConfigDict(extra="ignore")
+
     run_id: str
     name: str
     total_requests: int = 0
@@ -29,6 +31,14 @@ class RunEntity(BaseModel):
     @classmethod
     def normalise_status(cls, v: object) -> str:
         return (str(v) if v is not None else "").lower()
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def normalise_kind(cls, v: object) -> str:
+        kind = (str(v) if v is not None else "").lower().strip()
+        if kind == "ws":
+            return "websocket"
+        return kind or "http"
 
 
 class RequestStatEntity(BaseModel):
@@ -199,6 +209,10 @@ class ScheduledRunEntity(BaseModel):
     load_shape: dict = {}
     routes: list[dict] = []
     scenarios: list[dict] = []
+    global_pre_hook: dict = {}
+    global_post_hook: dict = {}
+    sub_runs: list[dict] = []
+    ws_failure_percentage: int = 0
     project_iid: str = ""
     service_iid: str = ""
     is_active: bool = True

@@ -94,6 +94,31 @@ func TestCreateRunDraftRejectsInvalidURL(t *testing.T) {
 	assert.Equal(t, "target_url must be an absolute URL", err.Error())
 }
 
+func TestCreateRunDraft_CompositeStoresTotalDuration(t *testing.T) {
+	t.Parallel()
+
+	repo := &analyticsRepoStub{}
+	tsRepo := &timeSeriesRepoStub{}
+	runners := infraexec.NewRegistry()
+	contextManager := infraexec.NewRunContextManager()
+	progressRegistry := infraexec.NewProgressRegistry()
+	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil, domanalytics.NoopArchiver{})
+
+	request := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{
+			{Name: "ws", Kind: domexec.KindWebSocket, TargetURL: "ws://example.com", LoadMode: domexec.LoadModeWorkers, LoadShape: LoadShapeRequest{LoadValue: 1, DurationSeconds: 30}, Routes: []RouteDefinitionRequest{{Method: "GET", Path: "/ws", Weight: 1}}},
+			{Name: "http", Kind: domexec.KindHTTP, TargetURL: "http://example.com", LoadMode: domexec.LoadModeWorkers, StartAfterSeconds: 15, LoadShape: LoadShapeRequest{LoadValue: 1, DurationSeconds: 40}, Routes: []RouteDefinitionRequest{{Method: "GET", Path: "/health", Weight: 1, SuccessCriteria: RouteSuccessCriteriaRequest{ExpectedStatusCode: 200, P99LatencyMS: 100}}}},
+		},
+	}
+
+	run, err := usecase.CreateRunDraft(request, nil)
+	require.NoError(t, err)
+	require.NotNil(t, run)
+	require.NotNil(t, repo.createdRun)
+	assert.Equal(t, 55, repo.createdRun.DurationSeconds)
+}
+
 func TestNormalizeRunStatus_CaseInsensitive(t *testing.T) {
 	t.Parallel()
 
@@ -270,6 +295,7 @@ func TestValidateCreateRunRequest_CompositeKind_Accepted(t *testing.T) {
 				Name:      "ws-run",
 				Kind:      "websocket",
 				TargetURL: "ws://example.com",
+				LoadMode:  domexec.LoadModeWorkers,
 				LoadShape: LoadShapeRequest{LoadValue: 10, DurationSeconds: 60},
 				Routes:    []RouteDefinitionRequest{{Method: "WS", Path: "/ws", Weight: 1}},
 			},
@@ -339,7 +365,7 @@ func TestValidateCreateRunRequest_GlobalPreHook_NoRoutes(t *testing.T) {
 	}
 	err := validateCreateRunRequest(req)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "global_pre_hook: at least one route is required")
+	assert.Contains(t, err.Error(), "global_pre_hook.routes: at least one route is required")
 }
 
 func TestValidateCreateRunRequest_GlobalPostHook_NoRoutes(t *testing.T) {
@@ -351,7 +377,7 @@ func TestValidateCreateRunRequest_GlobalPostHook_NoRoutes(t *testing.T) {
 	}
 	err := validateCreateRunRequest(req)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "global_post_hook: at least one route is required")
+	assert.Contains(t, err.Error(), "global_post_hook.routes: at least one route is required")
 }
 
 func TestValidateCreateRunRequest_ValidGlobalHooks(t *testing.T) {
