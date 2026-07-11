@@ -1052,6 +1052,7 @@ func buildGlobalHook(req GlobalHookRequest) (domexec.GlobalHook, error) {
 		routes[i] = route
 	}
 	return domexec.GlobalHook{
+		Kind:           req.Kind,
 		TargetURL:      strings.TrimSpace(req.TargetURL),
 		TimeoutSeconds: req.TimeoutSeconds,
 		RetryCount:     req.RetryCount,

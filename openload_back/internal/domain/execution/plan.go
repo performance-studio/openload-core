@@ -49,8 +49,9 @@ const (
 type PreHookResult map[string]any
 
 // GlobalHook describes a one-shot setup or teardown phase that runs once per
-// entire load test — not per-VU. Routes must be HTTP (no WebSocket).
+// entire load test — not per-VU. Routes may be HTTP, WebSocket, or gRPC.
 type GlobalHook struct {
+	Kind           string            // "http", "websocket", or "grpc"
 	TargetURL      string            // may differ from plan.TargetURL
 	TimeoutSeconds int               // per-route timeout; 0 = default (30s)
 	RetryCount     int               // retries on failure; 0 = no retry

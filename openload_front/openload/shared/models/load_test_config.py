@@ -156,8 +156,10 @@ class GlobalHookConfig(BaseModel):
     timeout_seconds: int = 30
     retry_count: int = 0
     abort_on_failure: bool = True
-    kind: str = "http"  # Global hooks only support HTTP routes
+    kind: str = "http"  # "http" | "websocket" | "grpc"
     http_routes: list[HTTPRouteConfig] = Field(default_factory=lambda: [HTTPRouteConfig()])
+    ws_routes: list[WebSocketRouteConfig] = Field(default_factory=list)
+    grpc_routes: list[GRPCRouteConfig] = Field(default_factory=list)
 
 
 class SubRunConfig(BaseModel):

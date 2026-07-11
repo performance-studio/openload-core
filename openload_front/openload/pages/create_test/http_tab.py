@@ -32,27 +32,42 @@ def route_change(index: int, field: str):
     return lambda value: LoadTestState.update_active_http_route(index, field, value)  # type: ignore[reportCallIssue]
 
 
-def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
-    """Extractor and Injection editor for a route — enables cross-scenario variable passing."""
+def extract_inject_editor(route_index: int, route: Any, hook_context: dict | None = None) -> rx.Component:
+    """Extractor and Injection editor for a route — enables cross-scenario variable passing.
+    When hook_context is provided, dispatches to hook state methods."""
+    is_hook = hook_context is not None
+    is_pre = hook_context["is_pre"] if is_hook else False
 
     def extractor_row(ext: Any, idx: int) -> rx.Component:
         return rx.hstack(
             rx.select(
                 EXTRACTOR_SOURCE_OPTIONS,
                 value=ext.source,
-                on_change=lambda v: LoadTestState.update_active_extractor(route_index, idx, "source", v),  # type: ignore[reportCallIssue]
+                on_change=lambda v: (
+                    LoadTestState.update_hook_extractor(is_pre, route_index, idx, "source", v)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_extractor(route_index, idx, "source", v)
+                ),  # type: ignore[reportCallIssue]
                 width="110px",
             ),
             rx.input(
                 value=ext.rule,
                 placeholder="$.id  or  token=([^&]+)",
-                on_change=lambda v: LoadTestState.update_active_extractor(route_index, idx, "rule", v),  # type: ignore[reportCallIssue]
+                on_change=lambda v: (
+                    LoadTestState.update_hook_extractor(is_pre, route_index, idx, "rule", v)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_extractor(route_index, idx, "rule", v)
+                ),  # type: ignore[reportCallIssue]
                 flex="2",
             ),
             rx.input(
                 value=ext.var_name,
                 placeholder="var name  e.g. pet_id",
-                on_change=lambda v: LoadTestState.update_active_extractor(route_index, idx, "var_name", v),  # type: ignore[reportCallIssue]
+                on_change=lambda v: (
+                    LoadTestState.update_hook_extractor(is_pre, route_index, idx, "var_name", v)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_extractor(route_index, idx, "var_name", v)
+                ),  # type: ignore[reportCallIssue]
                 flex="1",
             ),
             rx.icon_button(
@@ -60,7 +75,9 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 size="2",
                 variant="soft",
                 color_scheme="red",
-                on_click=LoadTestState.remove_active_extractor(route_index, idx),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.remove_hook_extractor(is_pre, route_index, idx)  # type: ignore[reportCallIssue]
+                if is_hook
+                else LoadTestState.remove_active_extractor(route_index, idx),  # type: ignore[reportCallIssue]
             ),
             width="100%",
             align="center",
@@ -72,19 +89,31 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
             rx.select(
                 INJECTION_INTO_OPTIONS,
                 value=inj.into,
-                on_change=lambda v: LoadTestState.update_active_injection(route_index, idx, "into", v),  # type: ignore[reportCallIssue]
+                on_change=lambda v: (
+                    LoadTestState.update_hook_injection(is_pre, route_index, idx, "into", v)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_injection(route_index, idx, "into", v)
+                ),  # type: ignore[reportCallIssue]
                 width="90px",
             ),
             rx.input(
                 value=inj.key,
                 placeholder="key / placeholder",
-                on_change=lambda v: LoadTestState.update_active_injection(route_index, idx, "key", v),  # type: ignore[reportCallIssue]
+                on_change=lambda v: (
+                    LoadTestState.update_hook_injection(is_pre, route_index, idx, "key", v)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_injection(route_index, idx, "key", v)
+                ),  # type: ignore[reportCallIssue]
                 flex="1",
             ),
             rx.input(
                 value=inj.var_name,
                 placeholder="var name  e.g. pet_id",
-                on_change=lambda v: LoadTestState.update_active_injection(route_index, idx, "var_name", v),  # type: ignore[reportCallIssue]
+                on_change=lambda v: (
+                    LoadTestState.update_hook_injection(is_pre, route_index, idx, "var_name", v)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_injection(route_index, idx, "var_name", v)
+                ),  # type: ignore[reportCallIssue]
                 flex="1",
             ),
             rx.icon_button(
@@ -92,7 +121,9 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 size="2",
                 variant="soft",
                 color_scheme="red",
-                on_click=LoadTestState.remove_active_injection(route_index, idx),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.remove_hook_injection(is_pre, route_index, idx)  # type: ignore[reportCallIssue]
+                if is_hook
+                else LoadTestState.remove_active_injection(route_index, idx),  # type: ignore[reportCallIssue]
             ),
             width="100%",
             align="center",
@@ -104,13 +135,21 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
             rx.select(
                 VALIDATOR_TYPE_OPTIONS,
                 value=v.type,
-                on_change=lambda val: LoadTestState.update_active_http_validator(route_index, idx, "type", val),  # type: ignore[reportCallIssue]
+                on_change=lambda val: (
+                    LoadTestState.update_hook_validator(is_pre, route_index, idx, "type", val)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_http_validator(route_index, idx, "type", val)
+                ),  # type: ignore[reportCallIssue]
                 width="110px",
             ),
             rx.input(
                 value=v.rule,
                 placeholder="exact string, /regex/, or $.field",
-                on_change=lambda val: LoadTestState.update_active_http_validator(route_index, idx, "rule", val),  # type: ignore[reportCallIssue]
+                on_change=lambda val: (
+                    LoadTestState.update_hook_validator(is_pre, route_index, idx, "rule", val)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_http_validator(route_index, idx, "rule", val)
+                ),  # type: ignore[reportCallIssue]
                 flex="1",
             ),
             rx.icon_button(
@@ -118,7 +157,9 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 size="2",
                 variant="ghost",
                 color_scheme="red",
-                on_click=LoadTestState.remove_active_http_validator(route_index, idx),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.remove_hook_validator(is_pre, route_index, idx)  # type: ignore[reportCallIssue]
+                if is_hook
+                else LoadTestState.remove_active_http_validator(route_index, idx),  # type: ignore[reportCallIssue]
             ),
             spacing="2",
             width="100%",
@@ -130,13 +171,21 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
             rx.select(
                 INJECTION_INTO_OPTIONS,
                 value=dinj.into,
-                on_change=lambda v: LoadTestState.update_active_dataset_injection(route_index, didx, "into", v),  # type: ignore[reportCallIssue]
+                on_change=lambda v: (
+                    LoadTestState.update_hook_dataset_injection(is_pre, route_index, didx, "into", v)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_dataset_injection(route_index, didx, "into", v)
+                ),  # type: ignore[reportCallIssue]
                 width="90px",
             ),
             rx.input(
                 value=dinj.key,
                 placeholder="key / placeholder",
-                on_change=lambda v: LoadTestState.update_active_dataset_injection(route_index, didx, "key", v),  # type: ignore[reportCallIssue]
+                on_change=lambda v: (
+                    LoadTestState.update_hook_dataset_injection(is_pre, route_index, didx, "key", v)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_dataset_injection(route_index, didx, "key", v)
+                ),  # type: ignore[reportCallIssue]
                 flex="1",
             ),
             rx.box(
@@ -144,7 +193,11 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                     LoadTestState.selected_dataset_columns,
                     placeholder="column…",
                     value=dinj.var_name,
-                    on_change=lambda v: LoadTestState.update_active_dataset_injection(route_index, didx, "var_name", v),  # type: ignore[reportCallIssue]
+                    on_change=lambda v: (
+                        LoadTestState.update_hook_dataset_injection(is_pre, route_index, didx, "var_name", v)  # type: ignore[reportCallIssue]
+                        if is_hook
+                        else LoadTestState.update_active_dataset_injection(route_index, didx, "var_name", v)
+                    ),  # type: ignore[reportCallIssue]
                     width="100%",
                 ),
                 flex="1",
@@ -154,7 +207,9 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 size="2",
                 variant="soft",
                 color_scheme="red",
-                on_click=LoadTestState.remove_active_dataset_injection(route_index, didx),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.remove_hook_dataset_injection(is_pre, route_index, didx)  # type: ignore[reportCallIssue]
+                if is_hook
+                else LoadTestState.remove_active_dataset_injection(route_index, didx),  # type: ignore[reportCallIssue]
             ),
             width="100%",
             align="center",
@@ -316,7 +371,9 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 size="2",
                 variant="soft",
                 color_scheme="orange",
-                on_click=LoadTestState.add_active_extractor(route_index),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.add_hook_extractor(is_pre, route_index)  # type: ignore[reportCallIssue]
+                if is_hook
+                else LoadTestState.add_active_extractor(route_index),  # type: ignore[reportCallIssue]
             ),
             width="100%",
             align="center",
@@ -369,7 +426,9 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 size="2",
                 variant="soft",
                 color_scheme="blue",
-                on_click=LoadTestState.add_active_injection(route_index),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.add_hook_injection(is_pre, route_index)  # type: ignore[reportCallIssue]
+                if is_hook
+                else LoadTestState.add_active_injection(route_index),  # type: ignore[reportCallIssue]
             ),
             width="100%",
             align="center",
@@ -425,7 +484,9 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                         size="2",
                         variant="soft",
                         color_scheme="purple",
-                        on_click=LoadTestState.add_active_dataset_injection(route_index),  # type: ignore[reportCallIssue]
+                        on_click=LoadTestState.add_hook_dataset_injection(is_pre, route_index)  # type: ignore[reportCallIssue]
+                        if is_hook
+                        else LoadTestState.add_active_dataset_injection(route_index),  # type: ignore[reportCallIssue]
                     ),
                     width="100%",
                     align="center",
@@ -483,7 +544,9 @@ def extract_inject_editor(route_index: int, route: Any) -> rx.Component:
                 size="2",
                 variant="soft",
                 color_scheme="green",
-                on_click=LoadTestState.add_active_http_validator(route_index),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.add_hook_validator(is_pre, route_index)  # type: ignore[reportCallIssue]
+                if is_hook
+                else LoadTestState.add_active_http_validator(route_index),  # type: ignore[reportCallIssue]
             ),
             width="100%",
             align="center",

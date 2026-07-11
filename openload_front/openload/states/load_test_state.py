@@ -147,53 +147,236 @@ class LoadTestState(GrpcRouteState):
         hook.abort_on_failure = val
         self.global_post_hook = hook
 
-    # Pre-hook route CRUD
-    def add_pre_hook_route(self) -> None:
-        hook = self.global_pre_hook.model_copy()
-        hook.http_routes.append(default_route())
-        self.global_pre_hook = hook
+    def set_hook_kind(self, is_pre: bool, kind: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.kind = kind
+        # Ensure at least one route of the right type exists.
+        match kind:
+            case "websocket" if not hook.ws_routes:
+                hook.ws_routes = [default_ws_route()]
+            case "http" if not hook.http_routes:
+                hook.http_routes = [default_route()]
+            case "grpc" if not hook.grpc_routes:
+                hook.grpc_routes = [default_grpc_route()]
+        self._set_hook(is_pre, hook)
 
-    def remove_pre_hook_route(self, idx: int) -> None:
-        hook = self.global_pre_hook.model_copy()
-        if len(hook.http_routes) > 1:
-            hook.http_routes.pop(idx)
-        self.global_pre_hook = hook
+    # Pre-hook route CRUD
+    def _get_hook(self, is_pre: bool) -> GlobalHookConfig:
+        return self.global_pre_hook if is_pre else self.global_post_hook
+
+    def _set_hook(self, is_pre: bool, hook: GlobalHookConfig) -> None:
+        if is_pre:
+            self.global_pre_hook = hook
+        else:
+            self.global_post_hook = hook
+
+    def set_hook_retry_count(self, is_pre: bool, val: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.retry_count = int(val or "0")
+        self._set_hook(is_pre, hook)
+
+    def add_hook_route(self, is_pre: bool) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        match hook.kind:
+            case "websocket":
+                hook.ws_routes.append(default_ws_route())
+            case "grpc":
+                hook.grpc_routes.append(default_grpc_route())
+            case _:
+                hook.http_routes.append(default_route())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_route(self, is_pre: bool, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        match hook.kind:
+            case "websocket":
+                if len(hook.ws_routes) > 1:
+                    hook.ws_routes.pop(idx)
+            case "grpc":
+                if len(hook.grpc_routes) > 1:
+                    hook.grpc_routes.pop(idx)
+            case _:
+                if len(hook.http_routes) > 1:
+                    hook.http_routes.pop(idx)
+        self._set_hook(is_pre, hook)
 
     def _update_hook_route(self, hook: GlobalHookConfig, idx: int, field: str, value: str) -> GlobalHookConfig:
-        if not (0 <= idx < len(hook.http_routes)):
+        if hook.kind == "websocket":
+            if 0 <= idx < len(hook.ws_routes):
+                route = hook.ws_routes[idx]
+                setattr(route, field, value)
+            return hook
+        elif hook.kind == "grpc":
+            if 0 <= idx < len(hook.grpc_routes):
+                route = hook.grpc_routes[idx]
+                setattr(route, field, value)
+            return hook
+        else:
+            if not (0 <= idx < len(hook.http_routes)):
+                return hook
+            route = hook.http_routes[idx]
+            if field == "body_payload.text_body":
+                route.body_payload.text_body = value
+                route.body_payload.content_type = "json" if value.strip() else "none"
+                route.body_payload.fields = []
+                return hook
+            setattr(route, field, value)
             return hook
 
-        route = hook.http_routes[idx]
-        if field == "body_payload.text_body":
-            route.body_payload.text_body = value
-            route.body_payload.content_type = "json" if value.strip() else "none"
-            route.body_payload.fields = []
-            return hook
-
-        setattr(route, field, value)
-        return hook
-
-    def update_pre_hook_route(self, idx: int, field: str, value: str) -> None:
-        hook = self.global_pre_hook.model_copy()
+    def update_hook_route(self, is_pre: bool, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
         hook = self._update_hook_route(hook, idx, field, value)
-        self.global_pre_hook = hook
+        self._set_hook(is_pre, hook)
 
-    # Post-hook route CRUD
-    def add_post_hook_route(self) -> None:
-        hook = self.global_post_hook.model_copy()
-        hook.http_routes.append(default_route())
-        self.global_post_hook = hook
+    # Hook route item CRUD (headers, query_params, path_params)
+    def _get_hook_routes(self, hook: GlobalHookConfig) -> list:
+        match hook.kind:
+            case "websocket":
+                return hook.ws_routes
+            case "grpc":
+                return hook.grpc_routes
+            case _:
+                return hook.http_routes
 
-    def remove_post_hook_route(self, idx: int) -> None:
-        hook = self.global_post_hook.model_copy()
-        if len(hook.http_routes) > 1:
-            hook.http_routes.pop(idx)
-        self.global_post_hook = hook
+    def add_hook_route_item(self, is_pre: bool, route_idx: int, collection: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        routes = self._get_hook_routes(hook)
+        getattr(routes[route_idx], collection).append(default_kv_item())
+        self._set_hook(is_pre, hook)
 
-    def update_post_hook_route(self, idx: int, field: str, value: str) -> None:
-        hook = self.global_post_hook.model_copy()
-        hook = self._update_hook_route(hook, idx, field, value)
-        self.global_post_hook = hook
+    def remove_hook_route_item(self, is_pre: bool, route_idx: int, collection: str, item_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        routes = self._get_hook_routes(hook)
+        items = getattr(routes[route_idx], collection)
+        if 0 <= item_idx < len(items):
+            items.pop(item_idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_route_item(
+        self, is_pre: bool, route_idx: int, collection: str, item_idx: int, field: str, value: str
+    ) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        routes = self._get_hook_routes(hook)
+        setattr(getattr(routes[route_idx], collection)[item_idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook body payload
+    def set_hook_body_content_type(self, is_pre: bool, route_idx: int, val: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].body_payload.content_type = val
+        self._set_hook(is_pre, hook)
+
+    def set_hook_body_text(self, is_pre: bool, route_idx: int, val: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].body_payload.text_body = val
+        self._set_hook(is_pre, hook)
+
+    def add_hook_body_field(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].body_payload.fields.append(default_kv_item())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_body_field(self, is_pre: bool, route_idx: int, field_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        fields = hook.http_routes[route_idx].body_payload.fields
+        if 0 <= field_idx < len(fields):
+            fields.pop(field_idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_body_field(self, is_pre: bool, route_idx: int, field_idx: int, field_name: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].body_payload.fields[field_idx], field_name, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook extractors
+    def add_hook_extractor(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].extractors.append(ExtractorConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_extractor(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        extractors = hook.http_routes[route_idx].extractors
+        if 0 <= idx < len(extractors):
+            extractors.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_extractor(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].extractors[idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook injections
+    def add_hook_injection(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].injections.append(InjectionConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_injection(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        injections = hook.http_routes[route_idx].injections
+        if 0 <= idx < len(injections):
+            injections.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_injection(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].injections[idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook dataset injections
+    def add_hook_dataset_injection(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].dataset_injections.append(InjectionConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_dataset_injection(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        items = hook.http_routes[route_idx].dataset_injections
+        if 0 <= idx < len(items):
+            items.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_dataset_injection(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].dataset_injections[idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook validators
+    def add_hook_validator(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].validators.append(ValidatorConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_validator(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        validators = hook.http_routes[route_idx].validators
+        if 0 <= idx < len(validators):
+            validators.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_validator(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].validators[idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook body params
+    def add_hook_body_param(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].body_params.append(BodyParamConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_body_param(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        params = hook.http_routes[route_idx].body_params
+        if 0 <= idx < len(params):
+            params.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_body_param(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].body_params[idx], field, value)
+        self._set_hook(is_pre, hook)
 
     # --- Composite runs ---
     is_composite: bool = False
@@ -1974,16 +2157,41 @@ class LoadTestState(GrpcRouteState):
         if not isinstance(hook_config, dict):
             return GlobalHookConfig()
 
+        kind = hook_config.get("kind", "http")
         routes = hook_config.get("routes", [])
-        loaded_routes = [self._load_route_config(route) for route in routes] if routes else [default_route()]
-        return GlobalHookConfig(
-            target_url=hook_config.get("target_url", ""),
-            timeout_seconds=int(hook_config.get("timeout_seconds", 30) or 30),
-            retry_count=int(hook_config.get("retry_count", 0) or 0),
-            abort_on_failure=bool(hook_config.get("abort_on_failure", True)),
-            kind="http",
-            http_routes=loaded_routes,
-        )
+
+        if kind == "websocket":
+            loaded_ws = [self._load_ws_route_config(r) for r in routes] if routes else [default_ws_route()]
+            return GlobalHookConfig(
+                target_url=hook_config.get("target_url", ""),
+                timeout_seconds=int(hook_config.get("timeout_seconds", 30) or 30),
+                retry_count=int(hook_config.get("retry_count", 0) or 0),
+                abort_on_failure=bool(hook_config.get("abort_on_failure", True)),
+                kind=kind,
+                ws_routes=loaded_ws,
+                http_routes=[],
+            )
+        elif kind == "grpc":
+            loaded_grpc = [self._load_grpc_route_config(r) for r in routes] if routes else [default_grpc_route()]
+            return GlobalHookConfig(
+                target_url=hook_config.get("target_url", ""),
+                timeout_seconds=int(hook_config.get("timeout_seconds", 30) or 30),
+                retry_count=int(hook_config.get("retry_count", 0) or 0),
+                abort_on_failure=bool(hook_config.get("abort_on_failure", True)),
+                kind=kind,
+                grpc_routes=loaded_grpc,
+                http_routes=[],
+            )
+        else:
+            loaded_routes = [self._load_route_config(route) for route in routes] if routes else [default_route()]
+            return GlobalHookConfig(
+                target_url=hook_config.get("target_url", ""),
+                timeout_seconds=int(hook_config.get("timeout_seconds", 30) or 30),
+                retry_count=int(hook_config.get("retry_count", 0) or 0),
+                abort_on_failure=bool(hook_config.get("abort_on_failure", True)),
+                kind=kind,
+                http_routes=loaded_routes,
+            )
 
     def _load_route_config(self, route_config: dict) -> HTTPRouteConfig:
         """Helper to deserialize a route config dict into HTTPRouteConfig."""
@@ -2408,10 +2616,17 @@ class LoadTestState(GrpcRouteState):
 
     def _build_global_hook_dict(self, hook: GlobalHookConfig) -> dict:
         """Build the API payload dict for a GlobalHookConfig."""
+        if hook.kind == "websocket":
+            routes = self._build_ws_route_dicts(hook.ws_routes)
+        elif hook.kind == "grpc":
+            routes = self._build_grpc_route_dicts(hook.grpc_routes)
+        else:
+            routes = self._build_route_dicts(hook.http_routes)
         return {
+            "kind": hook.kind,
             "target_url": hook.target_url,
             "timeout_seconds": hook.timeout_seconds,
             "retry_count": hook.retry_count,
             "abort_on_failure": hook.abort_on_failure,
-            "routes": self._build_route_dicts(hook.http_routes),
+            "routes": routes,
         }

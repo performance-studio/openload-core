@@ -105,6 +105,7 @@ type ScenarioRequest struct {
 
 // GlobalHookRequest is the DTO for a one-shot setup or teardown phase.
 type GlobalHookRequest struct {
+	Kind           string                   `json:"kind"`
 	TargetURL      string                   `json:"target_url"`
 	TimeoutSeconds int                      `json:"timeout_seconds,omitempty"`
 	RetryCount     int                      `json:"retry_count,omitempty"`
