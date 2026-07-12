@@ -603,3 +603,685 @@ func TestExecute_SubRunPlanCarriesWarmupDatasetAndWSFields(t *testing.T) {
 	require.Len(t, received.DatasetRows, 1)
 	assert.Equal(t, "1", received.DatasetRows[0]["user_id"])
 }
+
+// ── mergeHistory edge cases ──────────────────────────────────────────────────
+
+func TestMergeHistory_ExistingNonEmpty_IncomingEmpty(t *testing.T) {
+	t.Parallel()
+	existing := []domexec.HistoryPoint{{Timestamp: 1, Requests: 10}}
+	result := mergeHistory(existing, nil)
+	require.Len(t, result, 1)
+	assert.Equal(t, 1, result[0].Timestamp)
+	assert.Equal(t, 10, result[0].Requests)
+}
+
+func TestMergeHistory_BothEmpty(t *testing.T) {
+	t.Parallel()
+	result := mergeHistory(nil, nil)
+	assert.Empty(t, result)
+}
+
+// ── compositeDurationSec edge cases ──────────────────────────────────────────
+
+func TestCompositeDurationSec_AllZero_ReturnsOne(t *testing.T) {
+	t.Parallel()
+	plan := domexec.Plan{SubRuns: []domexec.SubRun{{DurationSeconds: 0, StartAfterSeconds: 0}}}
+	assert.Equal(t, 1, compositeDurationSec(plan))
+}
+
+func TestCompositeDurationSec_IncludesWarmup(t *testing.T) {
+	t.Parallel()
+	plan := domexec.Plan{SubRuns: []domexec.SubRun{{DurationSeconds: 10, WarmupDurationSec: 3}}}
+	assert.Equal(t, 13, compositeDurationSec(plan))
+}
+
+func TestCompositeDurationSec_StaggeredMax(t *testing.T) {
+	t.Parallel()
+	plan := domexec.Plan{SubRuns: []domexec.SubRun{
+		{DurationSeconds: 20, StartAfterSeconds: 0},
+		{DurationSeconds: 10, StartAfterSeconds: 25}, // ends at 35
+	}}
+	assert.Equal(t, 35, compositeDurationSec(plan))
+}
+
+// ── prefixSubRunPath edge cases ──────────────────────────────────────────────
+
+func TestPrefixSubRunPath_EmptyName(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "/api", prefixSubRunPath("", "/api"))
+}
+
+// ── prefixErrorEvents edge cases ─────────────────────────────────────────────
+
+func TestPrefixErrorEvents_EmptyName_ReturnsCopy(t *testing.T) {
+	t.Parallel()
+	events := []domexec.ErrorEvent{{Method: "GET", Path: "/err"}}
+	result := prefixErrorEvents("", events)
+	require.Len(t, result, 1)
+	assert.Equal(t, "/err", result[0].Path)
+	// Should be a copy, not the same slice.
+	events[0].Path = "/modified"
+	assert.Equal(t, "/err", result[0].Path)
+}
+
+func TestPrefixErrorEvents_EmptyEvents_ReturnsNil(t *testing.T) {
+	t.Parallel()
+	result := prefixErrorEvents("run-a", nil)
+	assert.Empty(t, result)
+}
+
+// ── maxFloat64 ───────────────────────────────────────────────────────────────
+
+func TestMaxFloat64_LeftGreater(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, 5.0, maxFloat64(5.0, 3.0))
+}
+
+func TestMaxFloat64_Equal(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, 4.0, maxFloat64(4.0, 4.0))
+}
+
+// ── mergeProgressSnapshots edge cases ────────────────────────────────────────
+
+func TestMergeProgressSnapshots_EmptySnapshots(t *testing.T) {
+	t.Parallel()
+	result := mergeProgressSnapshots(5, 10, nil)
+	assert.Equal(t, 5, result.ElapsedSec)
+	assert.Equal(t, 10, result.DurationSec)
+	assert.Equal(t, 0, result.TotalRequests)
+	assert.Empty(t, result.Routes)
+}
+
+func TestMergeProgressSnapshots_TruncatesErrorsAbove100(t *testing.T) {
+	t.Parallel()
+	// Create 105 error events in one snapshot.
+	errors := make([]domexec.ErrorEvent, 105)
+	for i := range errors {
+		errors[i] = domexec.ErrorEvent{Method: "GET", Path: "/err", StatusCode: 500}
+	}
+	snapshot := domexec.RunSnapshot{
+		ElapsedSec:  3,
+		DurationSec: 10,
+		RecentErrors: errors,
+	}
+	result := mergeProgressSnapshots(3, 10, []namedSnapshot{
+		{name: "r1", snapshot: snapshot},
+	})
+	assert.LessOrEqual(t, len(result.RecentErrors), 100)
+}
+
+// ── snapshotFromResult edge cases ────────────────────────────────────────────
+
+func TestSnapshotFromResult_DurationSecZero_NoHistory_FallbackToOne(t *testing.T) {
+	t.Parallel()
+	result := domexec.Result{
+		Status: domanalytics.RunStatusCompleted,
+		Routes: []domexec.RouteResult{
+			{Method: "GET", Path: "/ok", Requests: 1},
+		},
+	}
+	snapshot := snapshotFromResult(0, result)
+	// durationSec 0 with no history falls back to 1 in snapshotFromResult,
+	// and BuildSnapshot uses durationSec for both ElapsedSec and DurationSec.
+	assert.Equal(t, 1, snapshot.ElapsedSec)
+	assert.Equal(t, 1, snapshot.DurationSec)
+}
+
+func TestSnapshotFromResult_DurationSecProvided(t *testing.T) {
+	t.Parallel()
+	result := domexec.Result{
+		Status: domanalytics.RunStatusCompleted,
+		History: []domexec.HistoryPoint{
+			{Timestamp: 1, Requests: 5, UserCount: 2},
+		},
+	}
+	snapshot := snapshotFromResult(30, result)
+	assert.Equal(t, 30, snapshot.ElapsedSec)
+	assert.Equal(t, 30, snapshot.DurationSec)
+}
+
+func TestSnapshotFromResult_TruncatesErrorsAbove100(t *testing.T) {
+	t.Parallel()
+	errors := make([]domexec.ErrorEvent, 150)
+	for i := range errors {
+		errors[i] = domexec.ErrorEvent{Method: "GET", Path: "/err", StatusCode: 500}
+	}
+	result := domexec.Result{
+		Status:      domanalytics.RunStatusCompleted,
+		ErrorEvents: errors,
+	}
+	snapshot := snapshotFromResult(10, result)
+	assert.LessOrEqual(t, len(snapshot.RecentErrors), 100)
+}
+
+// ── compositeProgressState ───────────────────────────────────────────────────
+
+func TestCompositeProgressState_StoreThenGet(t *testing.T) {
+	t.Parallel()
+	state := newCompositeProgressState()
+	snap := domexec.RunSnapshot{ElapsedSec: 5, TotalRequests: 10}
+	state.store("run-1", snap)
+	got, ok := state.get("run-1")
+	assert.True(t, ok)
+	assert.Equal(t, 5, got.ElapsedSec)
+}
+
+func TestCompositeProgressState_Get_Missing(t *testing.T) {
+	t.Parallel()
+	state := newCompositeProgressState()
+	_, ok := state.get("nonexistent")
+	assert.False(t, ok)
+}
+
+// ── compositeProgressProvider.Snapshot() state fallback ──────────────────────
+
+func TestCompositeProgressProvider_SnapshotFallsBackToState(t *testing.T) {
+	t.Parallel()
+	progressRegistry := infraexec.NewProgressRegistry()
+	state := newCompositeProgressState()
+	// Store a completed snapshot in state (simulating a sub-run that finished).
+	state.store("child-done", domexec.RunSnapshot{
+		ElapsedSec:    7,
+		DurationSec:   10,
+		TotalRequests: 42,
+		Routes:        []domexec.RouteSnapshotStat{{Method: "GET", Path: "/done", Requests: 42}},
+		History:       []domexec.HistorySnapshotPoint{{Timestamp: 3, UserCount: 1, ReqPerSec: 14}},
+	})
+
+	provider := &compositeProgressProvider{
+		progressRegistry: progressRegistry,
+		startedAt:        time.Now().Add(-5 * time.Second),
+		durationSec:      15,
+		subRuns: []progressSubRun{
+			{name: "done-run", runID: "child-done"},
+		},
+		state: state,
+	}
+
+	// child-done is NOT in progressRegistry → falls back to state.get().
+	snapshot := provider.Snapshot()
+	assert.Equal(t, 42, snapshot.TotalRequests)
+}
+
+func TestCompositeProgressProvider_Snapshot_StateNil(t *testing.T) {
+	t.Parallel()
+	progressRegistry := infraexec.NewProgressRegistry()
+	provider := &compositeProgressProvider{
+		progressRegistry: progressRegistry,
+		startedAt:        time.Now(),
+		durationSec:      10,
+		subRuns:          []progressSubRun{{name: "r1", runID: "missing"}},
+		state:            nil,
+	}
+	// Sub-run not in registry, state is nil — should not panic and return empty.
+	snapshot := provider.Snapshot()
+	assert.Equal(t, 0, snapshot.TotalRequests)
+}
+
+// ── Execute with global hooks ────────────────────────────────────────────────
+
+func TestExecute_GlobalPreHookSuccess(t *testing.T) {
+	t.Parallel()
+	// Create a server that responds to the pre-hook request.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		w.Write([]byte(`{"seeded": true}`))
+	}))
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	registry.Register("http", &stubRunner{
+		result: domexec.Result{
+			Status:    domanalytics.RunStatusCompleted,
+			SLAPassed: 1,
+			Routes:    []domexec.RouteResult{{Method: "POST", Path: "/main", Requests: 1}},
+		},
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		GlobalPreHook: &domexec.GlobalHook{
+			TargetURL:      srv.URL,
+			TimeoutSeconds: 5,
+			RetryCount:     1,
+			AbortOnFailure: true,
+			Routes: []domexec.RouteDefinition{{
+				Method: "POST",
+				Path:   "/seed",
+				BodyPayload: map[string]any{"action": "seed"},
+				SLA:    domexec.RouteSLA{ExpectedStatusCode: 200},
+			}},
+		},
+		SubRuns: []domexec.SubRun{
+			{Name: "main-run", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "POST", Path: "/main"}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+}
+
+func TestExecute_GlobalPreHookFails_AbortOnFailure(t *testing.T) {
+	t.Parallel()
+	// Server that always returns an error.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+	}))
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		GlobalPreHook: &domexec.GlobalHook{
+			TargetURL:      srv.URL,
+			TimeoutSeconds: 5,
+			RetryCount:     0,
+			AbortOnFailure: true,
+			Routes: []domexec.RouteDefinition{{
+				Method: "GET",
+				Path:   "/fail",
+				SLA:    domexec.RouteSLA{ExpectedStatusCode: 200},
+			}},
+		},
+		SubRuns: []domexec.SubRun{
+			{Name: "never-runs", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1},
+		},
+	}
+	_, err := runner.Execute(context.Background(), plan)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "global pre-hook failed")
+}
+
+func TestExecute_GlobalPreHookFails_NoAbort(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+	}))
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	registry.Register("http", &stubRunner{
+		result: domexec.Result{
+			Status: domanalytics.RunStatusCompleted,
+			Routes: []domexec.RouteResult{{Method: "GET", Path: "/main", Requests: 1}},
+		},
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		GlobalPreHook: &domexec.GlobalHook{
+			TargetURL:      srv.URL,
+			TimeoutSeconds: 5,
+			RetryCount:     0,
+			AbortOnFailure: false,
+			Routes: []domexec.RouteDefinition{{
+				Method: "GET",
+				Path:   "/fail",
+				SLA:    domexec.RouteSLA{ExpectedStatusCode: 200},
+			}},
+		},
+		SubRuns: []domexec.SubRun{
+			{Name: "still-runs", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GET", Path: "/main"}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+}
+
+func TestExecute_GlobalPostHook_RunsAfterSubRuns(t *testing.T) {
+	t.Parallel()
+	postHookCalled := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/cleanup" {
+			postHookCalled <- struct{}{}
+		}
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	registry.Register("http", &stubRunner{
+		result: domexec.Result{
+			Status: domanalytics.RunStatusCompleted,
+			Routes: []domexec.RouteResult{{Method: "GET", Path: "/main", Requests: 1}},
+		},
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		GlobalPostHook: &domexec.GlobalHook{
+			TargetURL:      srv.URL,
+			TimeoutSeconds: 5,
+			Routes: []domexec.RouteDefinition{{
+				Method: "GET",
+				Path:   "/cleanup",
+				SLA:    domexec.RouteSLA{ExpectedStatusCode: 200},
+			}},
+		},
+		SubRuns: []domexec.SubRun{
+			{Name: "main-run", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GET", Path: "/main"}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+
+	select {
+	case <-postHookCalled:
+		// post-hook was called
+	case <-time.After(2 * time.Second):
+		t.Fatal("global post-hook was not called")
+	}
+}
+
+func TestExecute_GlobalPostHook_Failure_NonFatal(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+	}))
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	registry.Register("http", &stubRunner{
+		result: domexec.Result{
+			Status: domanalytics.RunStatusCompleted,
+			Routes: []domexec.RouteResult{{Method: "GET", Path: "/main", Requests: 1}},
+		},
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		GlobalPostHook: &domexec.GlobalHook{
+			TargetURL:      srv.URL,
+			TimeoutSeconds: 5,
+			Routes: []domexec.RouteDefinition{{
+				Method: "GET",
+				Path:   "/fail",
+				SLA:    domexec.RouteSLA{ExpectedStatusCode: 200},
+			}},
+		},
+		SubRuns: []domexec.SubRun{
+			{Name: "main-run", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GET", Path: "/main"}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	// Post-hook failure should NOT fail the composite run.
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+}
+
+// ── Snapshot with sub-run not in progressRegistry and not in state ───────────
+
+func TestCompositeProgressProvider_Snapshot_SubRunDeregistered_StateMiss(t *testing.T) {
+	t.Parallel()
+	progressRegistry := infraexec.NewProgressRegistry()
+	// Sub-run "gone" is neither in progressRegistry nor in state.
+	provider := &compositeProgressProvider{
+		progressRegistry: progressRegistry,
+		startedAt:        time.Now(),
+		durationSec:      10,
+		subRuns:          []progressSubRun{{name: "gone", runID: "gone-id"}},
+		state:            newCompositeProgressState(),
+	}
+	snapshot := provider.Snapshot()
+	assert.Equal(t, 0, snapshot.TotalRequests)
+}
+
+// ── mergeProgressSnapshots: route merge (same sub-run name → same prefixed path) ─
+
+func TestMergeProgressSnapshots_MergesSameRoute(t *testing.T) {
+	t.Parallel()
+	// Two snapshots from the same sub-run name → routes get the same prefix,
+	// so route merge branch (merged.Requests += route.Requests) is exercised.
+	snapshot := mergeProgressSnapshots(5, 10, []namedSnapshot{
+		{name: "r", snapshot: domexec.RunSnapshot{
+			ElapsedSec: 2, DurationSec: 10, TotalRequests: 3,
+			Routes:  []domexec.RouteSnapshotStat{{Method: "GET", Path: "/shared", Requests: 3, Failures: 1, HandshakeCount: 2, MessageCount: 4, P99: 50, HandshakeP99: 40, MessageP99: 30}},
+			History: []domexec.HistorySnapshotPoint{{Timestamp: 1, UserCount: 1, ReqPerSec: 3, FailuresPerSec: 0, P99: 50}},
+		}},
+		{name: "r", snapshot: domexec.RunSnapshot{
+			ElapsedSec: 3, DurationSec: 10, TotalRequests: 5,
+			Routes:  []domexec.RouteSnapshotStat{{Method: "GET", Path: "/shared", Requests: 5, Failures: 0, HandshakeCount: 0, MessageCount: 0, P99: 30, HandshakeP99: 0, MessageP99: 0}},
+			History: []domexec.HistorySnapshotPoint{{Timestamp: 1, UserCount: 2, ReqPerSec: 5, FailuresPerSec: 1, P99: 30}},
+		}},
+	})
+	assert.Equal(t, 8, snapshot.TotalRequests)
+	require.Len(t, snapshot.Routes, 1)
+	assert.Equal(t, 8, snapshot.Routes[0].Requests)
+	assert.Equal(t, 1, snapshot.Routes[0].Failures)
+	assert.Equal(t, 2, snapshot.Routes[0].HandshakeCount)
+	assert.Equal(t, 4, snapshot.Routes[0].MessageCount)
+	assert.Equal(t, float64(50), snapshot.Routes[0].P99)   // max(50, 30)
+	assert.Equal(t, float64(40), snapshot.Routes[0].HandshakeP99) // max(40, 0)
+	assert.Equal(t, float64(30), snapshot.Routes[0].MessageP99)   // max(30, 0)
+}
+
+// ── New without progressRegistry ─────────────────────────────────────────────
+
+func TestNew_WithoutProgressRegistry(t *testing.T) {
+	t.Parallel()
+	registry := infraexec.NewRegistry()
+	r := New(registry)
+	assert.NotNil(t, r)
+	assert.NotNil(t, r.registry)
+	assert.Nil(t, r.progressRegistry)
+}
+
+// ── maxFloat64: right > left ─────────────────────────────────────────────────
+
+func TestMaxFloat64_RightGreater(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, 7.0, maxFloat64(3.0, 7.0))
+}
+
+// ── Execute: pre-hook with TimeoutSeconds=0 (defaults to 30s) ────────────────
+
+func TestExecute_GlobalPreHook_ZeroTimeout_DefaultsTo30s(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	registry.Register("http", &stubRunner{
+		result: domexec.Result{Status: domanalytics.RunStatusCompleted, Routes: []domexec.RouteResult{{Method: "GET", Path: "/main", Requests: 1}}},
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		GlobalPreHook: &domexec.GlobalHook{
+			TargetURL:      srv.URL,
+			TimeoutSeconds: 0, // zero → defaults to 30s
+			Routes:         []domexec.RouteDefinition{{Method: "GET", Path: "/", SLA: domexec.RouteSLA{ExpectedStatusCode: 200}}},
+		},
+		SubRuns: []domexec.SubRun{
+			{Name: "main-run", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GET", Path: "/main"}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+}
+
+// ── Execute: post-hook with TimeoutSeconds=0 (defaults to 30s) ───────────────
+
+func TestExecute_GlobalPostHook_ZeroTimeout_DefaultsTo30s(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	registry.Register("http", &stubRunner{
+		result: domexec.Result{Status: domanalytics.RunStatusCompleted, Routes: []domexec.RouteResult{{Method: "GET", Path: "/main", Requests: 1}}},
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		GlobalPostHook: &domexec.GlobalHook{
+			TargetURL:      srv.URL,
+			TimeoutSeconds: 0, // zero → defaults to 30s
+			Routes:         []domexec.RouteDefinition{{Method: "GET", Path: "/", SLA: domexec.RouteSLA{ExpectedStatusCode: 200}}},
+		},
+		SubRuns: []domexec.SubRun{
+			{Name: "main-run", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GET", Path: "/main"}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+}
+
+// ── Execute: pre-hook with extractor → preHookVars > 0 → path param resolved ─
+
+func TestExecute_GlobalPreHook_Extractor_ResolvesPathParams(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		w.Write([]byte(`{"user_id": "extracted-123"}`))
+	}))
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	var receivedPlan domexec.Plan
+	registry.Register("http", &stubRunner{
+		result:    domexec.Result{Status: domanalytics.RunStatusCompleted},
+		onExecute: func(plan domexec.Plan) { receivedPlan = plan },
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		GlobalPreHook: &domexec.GlobalHook{
+			TargetURL:      srv.URL,
+			TimeoutSeconds: 5,
+			Routes: []domexec.RouteDefinition{{
+				Method: "GET",
+				Path:   "/extract",
+				SLA:    domexec.RouteSLA{ExpectedStatusCode: 200},
+				Extractors: []domexec.Extractor{
+					{Source: domexec.ExtractorSourceBody, Rule: "$.user_id", VarName: "uid"},
+				},
+			}},
+		},
+		SubRuns: []domexec.SubRun{
+			{Name: "main-run", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GET", Path: "/users/{uid}", PathParams: map[string]any{"{uid}": map[string]any{"from": "pre_hook", "var_name": "uid"}}}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+	// Verify PreHookVars was propagated to the sub-run plan.
+	assert.NotNil(t, receivedPlan.PreHookVars)
+	assert.Contains(t, receivedPlan.PreHookVars, "uid")
+}
+
+// ── Execute: compositeSubRunRunID with empty parentRunID ─────────────────────
+
+// ── Execute: pre-hook extracts vars → resolves in sub-run scenario routes ────
+
+func TestExecute_GlobalPreHook_Extractor_ResolvesScenarioRoutes(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		w.Write([]byte(`{"token": "abc-123"}`))
+	}))
+	defer srv.Close()
+
+	registry := infraexec.NewRegistry()
+	var receivedPlan domexec.Plan
+	registry.Register("http", &stubRunner{
+		result:    domexec.Result{Status: domanalytics.RunStatusCompleted},
+		onExecute: func(plan domexec.Plan) { receivedPlan = plan },
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		GlobalPreHook: &domexec.GlobalHook{
+			TargetURL:      srv.URL,
+			TimeoutSeconds: 5,
+			Routes: []domexec.RouteDefinition{{
+				Method: "GET",
+				Path:   "/auth",
+				SLA:    domexec.RouteSLA{ExpectedStatusCode: 200},
+				Extractors: []domexec.Extractor{
+					{Source: domexec.ExtractorSourceBody, Rule: "$.token", VarName: "auth_token"},
+				},
+			}},
+		},
+		SubRuns: []domexec.SubRun{
+			{
+				Name: "s1", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1,
+				Routes: []domexec.RouteDefinition{{Method: "GET", Path: "/main"}},
+				Scenarios: []domexec.Scenario{{
+					Role:  domexec.RolePre,
+					Label: "setup",
+					Routes: []domexec.RouteDefinition{{
+						Method:     "POST",
+						Path:       "/init/{token}",
+						PathParams: map[string]any{"{token}": map[string]any{"from": "pre_hook", "var_name": "auth_token"}},
+					}},
+				}},
+			},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+	assert.NotNil(t, receivedPlan.PreHookVars)
+	// The scenario route path params should have been resolved from pre-hook vars.
+	// receivedPlan is the subPlan passed to the stub runner (leaf plan, not composite),
+	// so scenarios are at the top level.
+	require.Len(t, receivedPlan.Scenarios, 1)
+	scenarioRoute := receivedPlan.Scenarios[0].Routes[0]
+	resolvedParam, ok := scenarioRoute.PathParams["{token}"].(map[string]any)
+	require.True(t, ok, "expected resolved path param")
+	assert.Equal(t, "round-robin", resolvedParam["strategy"])
+	assert.NotEmpty(t, resolvedParam["values"])
+}
+
+func TestCompositeSubRunRunID_EmptyParent(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "composite-subrun-0", compositeSubRunRunID("", 0))
+}
+
+// ── Execute without progressRegistry (no panic) ──────────────────────────────
+
+func TestExecute_NoProgressRegistry_NoPanic(t *testing.T) {
+	t.Parallel()
+	registry := infraexec.NewRegistry()
+	registry.Register("http", &stubRunner{
+		result: domexec.Result{
+			Status:    domanalytics.RunStatusCompleted,
+			SLAPassed: 1,
+			Routes:    []domexec.RouteResult{{Method: "GET", Path: "/ok", Requests: 1}},
+		},
+	})
+	runner := New(registry) // no progressRegistry
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		SubRuns: []domexec.SubRun{
+			{Name: "s1", Kind: "http", TargetURL: "http://example.com", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GET", Path: "/ok"}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+}

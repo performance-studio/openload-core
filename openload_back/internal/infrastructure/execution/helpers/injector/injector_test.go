@@ -630,3 +630,221 @@ func TestResolvePreHookPathParams_NonMapParam_KeptAsIs(t *testing.T) {
 	require.Len(t, result, 1)
 	assert.Equal(t, "static-value", result[0].PathParams["{fixed}"])
 }
+
+func TestResolvePreHookPathParams_RouteWithNoPathParams(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/no-params"},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{"x": "y"})
+	require.Len(t, result, 1)
+	assert.Nil(t, result[0].PathParams)
+}
+
+func TestResolvePreHookPathParams_NotFromPreHook_KeptAsIs(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/item/{id}", PathParams: map[string]any{
+			"{id}": map[string]any{"from": "dataset", "var_name": "uid"},
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{"uid": "val1"})
+	require.Len(t, result, 1)
+	param := result[0].PathParams["{id}"].(map[string]any)
+	assert.Equal(t, "dataset", param["from"])
+}
+
+func TestResolvePreHookPathParams_NoVarName_KeptAsIs(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/x/{p}", PathParams: map[string]any{
+			"{p}": map[string]any{"from": "pre_hook"},
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{"p": "v"})
+	require.Len(t, result, 1)
+	param := result[0].PathParams["{p}"].(map[string]any)
+	_, hasVarName := param["var_name"]
+	assert.False(t, hasVarName, "param without var_name should be kept as-is")
+}
+
+func TestResolvePreHookPathParams_VarNotInPreHook_KeptAsIs(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/x/{p}", PathParams: map[string]any{
+			"{p}": map[string]any{"from": "pre_hook", "var_name": "missing"},
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{"other": "v"})
+	require.Len(t, result, 1)
+	param := result[0].PathParams["{p}"].(map[string]any)
+	assert.Equal(t, "pre_hook", param["from"])
+}
+
+func TestResolvePreHookPathParams_PreHookValueStringSlice(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/chats/{id}", PathParams: map[string]any{
+			"{id}": map[string]any{"from": "pre_hook", "var_name": "ids"},
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{
+		"ids": []string{"a", "b"},
+	})
+	require.Len(t, result, 1)
+	param := result[0].PathParams["{id}"].(map[string]any)
+	assert.Equal(t, []string{"a", "b"}, param["values"])
+}
+
+func TestResolvePreHookPathParams_PreHookValueDefaultType(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/x/{p}", PathParams: map[string]any{
+			"{p}": map[string]any{"from": "pre_hook", "var_name": "val"},
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{
+		"val": float64(42),
+	})
+	require.Len(t, result, 1)
+	param := result[0].PathParams["{p}"].(map[string]any)
+	assert.Equal(t, "round-robin", param["strategy"])
+}
+
+func TestResolvePreHookPathParams_NoStrategy_DefaultsToRoundRobin(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/x/{p}", PathParams: map[string]any{
+			"{p}": map[string]any{"from": "pre_hook", "var_name": "val"},
+		}},
+	}
+	result := ResolvePreHookPathParams(routes, domexec.PreHookResult{
+		"val": "single",
+	})
+	require.Len(t, result, 1)
+	param := result[0].PathParams["{p}"].(map[string]any)
+	assert.Equal(t, "round-robin", param["strategy"])
+}
+
+func TestResolveHeaderValue_MapWithoutValuesKey(t *testing.T) {
+	t.Parallel()
+	val := map[string]any{"other": "field"}
+	result := ResolveHeaderValue(val, "h", NoRotateIdx)
+	assert.NotEmpty(t, result)
+}
+
+func TestResolveHeaderValue_NonMapValue(t *testing.T) {
+	t.Parallel()
+	result := ResolveHeaderValue(42, "h", NoRotateIdx)
+	assert.NotEmpty(t, result)
+}
+
+func TestPickFromList_UnknownStrategy_ReturnsFirst(t *testing.T) {
+	t.Parallel()
+	result := pickFromList([]string{"a", "b", "c"}, "unknown-strategy", "k", NoRotateIdx)
+	assert.Equal(t, "a", result)
+}
+
+func TestPickFromList_SingleElement(t *testing.T) {
+	t.Parallel()
+	result := pickFromList([]string{"only"}, "round-robin", "k", NoRotateIdx)
+	assert.Equal(t, "only", result)
+}
+
+func TestToStringSlice_StringSlice(t *testing.T) {
+	t.Parallel()
+	result := toStringSlice([]string{"x", "y"})
+	assert.Equal(t, []string{"x", "y"}, result)
+}
+
+func TestToStringSlice_Nil_ReturnsNil(t *testing.T) {
+	t.Parallel()
+	result := toStringSlice(nil)
+	assert.Nil(t, result)
+}
+
+func TestBuildRequestBody_BinaryEnvelope(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{BodyPayload: map[string]any{
+		"content_type": "binary",
+		"text_body":    "\x00\x01\x02",
+	}}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	assert.Equal(t, "\x00\x01\x02", string(b))
+	assert.Equal(t, "application/octet-stream", ct)
+}
+
+func TestBuildRequestBody_TextEnvelope_NoTextBody(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{BodyPayload: map[string]any{
+		"content_type": "text",
+	}}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	// Falls back to JSON because renderBodyEnvelope returns !ok
+	assert.Empty(t, ct)
+	assert.Contains(t, string(b), `"content_type"`)
+}
+
+func TestBuildRequestBody_FormDataEnvelope_NoFields(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{BodyPayload: map[string]any{
+		"content_type": "form-data",
+	}}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	// Falls back to JSON because renderBodyEnvelope returns !ok
+	assert.Empty(t, ct)
+	assert.Contains(t, string(b), `"content_type"`)
+}
+
+func TestBuildRequestBody_URLEncodedEnvelope_NoFields(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{BodyPayload: map[string]any{
+		"content_type": "urlencoded",
+	}}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	// Falls back to JSON because renderBodyEnvelope returns !ok
+	assert.Empty(t, ct)
+	assert.Contains(t, string(b), `"content_type"`)
+}
+
+func TestBuildRouteURL_PathParamWithoutBraces(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{
+		Method:     "GET",
+		Path:       "/pet/{id}",
+		PathParams: map[string]any{"id": "42"}, // key without braces
+	}
+	got, err := BuildRouteURL("http://api.test", route, NoRotateIdx)
+	require.NoError(t, err)
+	assert.Contains(t, got, "/pet/42")
+}
+
+func TestBuildRouteURL_CustomScheme(t *testing.T) {
+	t.Parallel()
+	scheme := "https"
+	route := domexec.RouteDefinition{
+		Method: "GET",
+		Path:   "/secure",
+		Scheme: &scheme,
+	}
+	got, err := BuildRouteURL("http://api.test", route, NoRotateIdx)
+	require.NoError(t, err)
+	assert.Contains(t, got, "https://")
+}
+
+func TestBuildRouteURL_CustomScheme_EmptyString(t *testing.T) {
+	t.Parallel()
+	scheme := ""
+	route := domexec.RouteDefinition{
+		Method: "GET",
+		Path:   "/secure",
+		Scheme: &scheme,
+	}
+	got, err := BuildRouteURL("http://api.test", route, NoRotateIdx)
+	require.NoError(t, err)
+	assert.Contains(t, got, "http://")
+}
