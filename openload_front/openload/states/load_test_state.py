@@ -45,6 +45,7 @@ from ..shared.models.load_test_config import (
 )
 from ..shared.models.response import MutationResponse
 from ..shared.utils import normalize_editor_config_kind
+from ..shared.utils.load_test import SUPPORTED_EDITOR_KINDS
 from ..shared.utils.url import parse_query_params
 from ..shared.utils.validation import parse_positive_int
 from .grpc_route_state import GrpcRouteState
@@ -382,6 +383,7 @@ class LoadTestState(GrpcRouteState):
     is_composite: bool = False
     sub_runs: list[SubRunConfig] = []
     active_sub_run_index: int = 0
+    composite_raw_config: dict = {}
 
     # Paste payload dialog
     paste_dialog_open: bool = False
@@ -1229,6 +1231,9 @@ class LoadTestState(GrpcRouteState):
         self.active_tab = "http"
         self.test_name = ""
         self.target_url = ""
+        self.is_composite = False
+        self.composite_raw_config = {}
+        self.sub_runs = []
         self.set_load_profile("smoke")
         self.http_routes = [default_route()]
         self.ws_routes = [default_ws_route()]
@@ -1931,13 +1936,20 @@ class LoadTestState(GrpcRouteState):
                 return
 
         # Select payload based on active tab
-        match self.active_tab:
-            case "websocket":
-                payload = deepcopy(self.ws_payload)
-            case "grpc":
-                payload = deepcopy(self.grpc_payload)
-            case _:
-                payload = deepcopy(self.http_payload)
+        if self.is_composite and self.composite_raw_config:
+            # Composite runs are submitted as-is from the imported raw config
+            payload = deepcopy(self.composite_raw_config)
+            # Ensure project/service are current
+            payload["project_iid"] = self.selected_project_iid
+            payload["service_iid"] = self.selected_service_iid
+        else:
+            match self.active_tab:
+                case "websocket":
+                    payload = deepcopy(self.ws_payload)
+                case "grpc":
+                    payload = deepcopy(self.grpc_payload)
+                case _:
+                    payload = deepcopy(self.http_payload)
 
         payload["run_type"] = self.run_type
         if self.run_type == "scheduled":
@@ -2005,13 +2017,18 @@ class LoadTestState(GrpcRouteState):
             return
 
         # Use the full payload builder (includes scenarios, routes, all fields)
-        match self.active_tab:
-            case "websocket":
-                payload = deepcopy(self.ws_payload)
-            case "grpc":
-                payload = deepcopy(self.grpc_payload)
-            case _:
-                payload = deepcopy(self.http_payload)
+        if self.is_composite and self.composite_raw_config:
+            payload = deepcopy(self.composite_raw_config)
+            payload["project_iid"] = self.selected_project_iid
+            payload["service_iid"] = self.selected_service_iid
+        else:
+            match self.active_tab:
+                case "websocket":
+                    payload = deepcopy(self.ws_payload)
+                case "grpc":
+                    payload = deepcopy(self.grpc_payload)
+                case _:
+                    payload = deepcopy(self.http_payload)
 
         payload["cron_expression"] = self.cron_expression
 
@@ -2282,6 +2299,54 @@ class LoadTestState(GrpcRouteState):
     def _apply_config_dict(self, config: dict) -> None:
         """Apply a parsed config dict to form state. Shared by repeat-run and paste-import."""
         config, import_warning = normalize_editor_config_kind(config)
+
+        # Detect composite: store the raw config for direct API passthrough and
+        # show the first sub-run in the form for preview only.
+        raw_kind = str(config.get("kind", "http") or "http").strip().lower()
+        if raw_kind == "composite":
+            self.is_composite = True
+            self.composite_raw_config = dict(config)
+            # Strip our internal _preview_kind key before storing
+            self.composite_raw_config.pop("_preview_kind", None)
+            preview_kind = config.get("_preview_kind", "http")
+            self.active_tab = preview_kind
+
+            # Load the first supported sub-run into the form for preview
+            sub_runs = config.get("sub_runs", [])
+            preview_sub_run: dict = {}
+            if isinstance(sub_runs, list):
+                for sub_run in sub_runs:
+                    if isinstance(sub_run, dict):
+                        sub_kind = str(sub_run.get("kind", "") or "").strip().lower()
+                        if sub_kind in SUPPORTED_EDITOR_KINDS:
+                            preview_sub_run = sub_run
+                            break
+
+            # Build a preview config from the first sub-run so the form renders
+            preview_config: dict = {
+                "name": config.get("name", ""),
+                "kind": preview_kind,
+                "target_url": preview_sub_run.get("target_url", config.get("target_url", "")),
+                "load_profile": preview_sub_run.get("load_profile", config.get("load_profile", "smoke")),
+                "load_mode": preview_sub_run.get("load_mode", config.get("load_mode", "workers")),
+                "load_shape": preview_sub_run.get("load_shape", config.get("load_shape", {})),
+                "routes": preview_sub_run.get("routes", []),
+                "scenarios": preview_sub_run.get("scenarios", []),
+                "ws_failure_percentage": preview_sub_run.get(
+                    "ws_failure_percentage", config.get("ws_failure_percentage", 5)
+                ),
+                "global_pre_hook": config.get("global_pre_hook"),
+                "global_post_hook": config.get("global_post_hook"),
+                "run_type": config.get("run_type", "single"),
+                "cron_expression": config.get("cron_expression", ""),
+                "dataset_id": config.get("dataset_id", ""),
+                "project_iid": config.get("project_iid", ""),
+                "service_iid": config.get("service_iid", ""),
+            }
+            config = preview_config
+        else:
+            self.is_composite = False
+            self.composite_raw_config = {}
 
         self.test_name = config.get("name", "")
         self.target_url = config.get("target_url", "")

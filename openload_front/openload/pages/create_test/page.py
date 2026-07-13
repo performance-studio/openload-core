@@ -12,6 +12,19 @@ from .websocket_tab import websocket_tab
 def create_test() -> rx.Component:
     return base_page(
         rx.vstack(
+            # Composite passthrough warning banner
+            rx.cond(
+                LoadTestState.is_composite,
+                rx.callout(
+                    text=(
+                        "Composite payload loaded in read-only mode. The form shows the first "
+                        "sub-run for preview only — the full composite config will be submitted "
+                        "as-is when you click Run."
+                    ),
+                    icon="triangle-alert",
+                    color_scheme="amber",
+                ),
+            ),
             rx.box(
                 rx.vstack(
                     rx.hstack(

@@ -20,34 +20,28 @@ def normalize_editor_config_kind(config: dict[str, Any]) -> tuple[dict[str, Any]
         return normalized, ""
 
     if raw_kind == "composite":
+        # Preserve the full composite config intact for direct API submission.
+        # Find the first supported sub-run kind for editor preview purposes only.
+        preview_kind = "http"
         sub_runs = config.get("sub_runs", [])
         if isinstance(sub_runs, list):
             for sub_run in sub_runs:
                 if not isinstance(sub_run, dict):
                     continue
                 sub_kind = str(sub_run.get("kind", "") or "").strip().lower()
-                if sub_kind not in SUPPORTED_EDITOR_KINDS:
-                    continue
-                normalized = dict(config)
-                normalized.update(
-                    {
-                        "kind": sub_kind,
-                        "target_url": sub_run.get("target_url", config.get("target_url", "")),
-                        "load_profile": sub_run.get("load_profile", config.get("load_profile", "smoke")),
-                        "load_mode": sub_run.get("load_mode", config.get("load_mode", "workers")),
-                        "load_shape": sub_run.get("load_shape", config.get("load_shape", {})),
-                        "routes": sub_run.get("routes", []),
-                        "scenarios": sub_run.get("scenarios", []),
-                        "ws_failure_percentage": sub_run.get(
-                            "ws_failure_percentage",
-                            config.get("ws_failure_percentage", 5),
-                        ),
-                    }
-                )
-                return (
-                    normalized,
-                    "Composite payload loaded into the editor as its first supported sub-run.",
-                )
+                if sub_kind in SUPPORTED_EDITOR_KINDS:
+                    preview_kind = sub_kind
+                    break
+        normalized = dict(config)
+        # Keep kind as composite so _apply_config_dict can detect it and store
+        # the raw config; add a _preview_kind key for the editor tab to show.
+        normalized["kind"] = "composite"
+        normalized["_preview_kind"] = preview_kind
+        return (
+            normalized,
+            "Composite payload loaded. The form shows the first sub-run for preview only — "
+            "the full composite config will be submitted as-is.",
+        )
 
     normalized = dict(config)
     normalized["kind"] = "http"
