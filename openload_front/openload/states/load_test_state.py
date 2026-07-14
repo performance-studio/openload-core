@@ -2596,9 +2596,7 @@ class LoadTestState(GrpcRouteState):
             read_timeout_ms=str(route_config.get("read_timeout_ms", "5000")),
             timeout_ms=str(route_config.get("timeout_ms", "0")),
             weight=str(route_config.get("weight", "100")),
-            expected_status_code=str(
-                route_config.get("success_criteria", {}).get("expected_status_code", "200")
-            ),
+            expected_status_code=str(route_config.get("success_criteria", {}).get("expected_status_code", "200")),
             p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "5000")),
             rotate_on_reconnect=bool(route_config.get("rotate_on_reconnect", False)),
             hold_connection=bool(route_config.get("hold_connection", False)),
