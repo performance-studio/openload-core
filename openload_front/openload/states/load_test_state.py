@@ -2742,6 +2742,15 @@ class LoadTestState(GrpcRouteState):
                     target_list.append(
                         KeyValueItem(key=key, values=value.get("values", []), strategy=value.get("strategy", "single"))
                     )
+                elif isinstance(value, dict) and value.get("from") == "pre_hook":
+                    target_list.append(
+                        KeyValueItem(
+                            key=key,
+                            from_pre_hook=True,
+                            pre_hook_var_name=value.get("var_name", ""),
+                            strategy=value.get("strategy", "single"),
+                        )
+                    )
                 else:
                     target_list.append(KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value))
 
