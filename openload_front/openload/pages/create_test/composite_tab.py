@@ -4,34 +4,46 @@ import reflex as rx
 
 from ...states import LoadTestState
 
-KIND_COLORS = {
-    "http": "green",
-    "websocket": "blue",
-    "grpc": "purple",
-}
-KIND_LABELS = {
-    "http": "HTTP",
-    "websocket": "WS",
-    "grpc": "gRPC",
-}
+
+def _kind_badge(kind_var, size: str = "1") -> rx.Component:
+    """Render a protocol badge from a kind Var, using rx.cond (no Python if/or on Vars)."""
+    return rx.cond(
+        kind_var == "websocket",
+        rx.badge("WS", size=size, color_scheme="blue", variant="solid"),
+        rx.cond(
+            kind_var == "grpc",
+            rx.badge("gRPC", size=size, color_scheme="purple", variant="solid"),
+            rx.badge("HTTP", size=size, color_scheme="green", variant="solid"),
+        ),
+    )
+
+
+def _kind_color(kind_var):
+    """Return a reactive color scheme string for a protocol kind Var."""
+    return rx.cond(
+        kind_var == "websocket",
+        "blue",
+        rx.cond(kind_var == "grpc", "purple", "green"),
+    )
 
 
 def _sub_run_tab(sr, index: int) -> rx.Component:
     """A single sub-run tab pill showing name, kind, and start offset."""
     is_active = LoadTestState.active_sub_run_index == index
-    kind = sr.kind if sr.kind in KIND_COLORS else "http"
-    color = KIND_COLORS.get(kind, "green")
-    label = KIND_LABELS.get(kind, "HTTP")
+    color = _kind_color(sr.kind)
 
     return rx.hstack(
         rx.button(
             rx.hstack(
-                rx.badge(label, size="1", color_scheme=color, variant="solid"),
-                rx.text(sr.name or f"Sub-run {index + 1}", size="2", weight="medium"),
-                rx.text(
-                    f"+{sr.start_after_seconds}s",
-                    size="1",
-                    color=rx.color("gray", 10),
+                _kind_badge(sr.kind),
+                rx.cond(
+                    sr.name != "",
+                    rx.text(sr.name, size="2", weight="medium"),
+                    rx.text(f"Sub-run {index + 1}", size="2", weight="medium"),
+                ),
+                rx.cond(
+                    sr.start_after_seconds > 0,
+                    rx.text("+" + sr.start_after_seconds.to(str) + "s", size="1", color=rx.color("gray", 10)),
                 ),
                 spacing="2",
                 align="center",
@@ -57,57 +69,21 @@ def _sub_run_tab(sr, index: int) -> rx.Component:
     )
 
 
-def _timeline_bar() -> rx.Component:
-    """Horizontal timeline showing start_after_seconds for each sub-run."""
-    return rx.box(
-        rx.cond(
-            LoadTestState.sub_runs.length() > 0,
-            rx.vstack(
-                rx.text("Timeline", size="2", weight="bold", color=rx.color("gray", 11)),
-                rx.hstack(
-                    rx.foreach(
-                        LoadTestState.sub_runs,
-                        lambda sr, idx: _timeline_segment(sr, idx),
-                    ),
-                    spacing="0",
-                    width="100%",
-                    align="center",
-                    overflow="auto",
-                ),
-                spacing="1",
-                width="100%",
-            ),
-        ),
-        padding="0.5rem 0",
-        width="100%",
-    )
-
-
-def _timeline_segment(sr, index: int) -> rx.Component:
-    """A single segment in the timeline for one sub-run."""
-    is_active = LoadTestState.active_sub_run_index == index
-    kind = sr.kind if sr.kind in KIND_COLORS else "http"
-    color = KIND_COLORS.get(kind, "green")
-
-    # Width based on duration; min 80px
-    try:
-        dur = max(int(sr.duration_seconds or "60"), 1)
-    except (ValueError, TypeError):
-        dur = 60
-    width_pct = max(dur / 6, 8)  # 60s ≈ 10%, 600s ≈ 100%, min 8%
-
-    # Offset based on start_after_seconds
-    try:
-        offset = int(sr.start_after_seconds or 0)
-    except (ValueError, TypeError):
-        offset = 0
-    offset_pct = min(offset / 6, 50)  # cap at 50%
+def _timeline_segment(seg, _idx: int) -> rx.Component:
+    """Render one timeline segment from pre-computed plain dict (no Var proxies)."""
+    is_active = LoadTestState.active_sub_run_index == seg["index"]
+    color = _kind_color(seg["kind"])
+    name = seg["name"]
+    dur = seg["duration"]
+    offset = seg["offset"]
+    width_pct = seg["width_pct"]
+    offset_pct = seg["offset_pct"]
 
     return rx.box(
         rx.tooltip(
             rx.box(
                 rx.vstack(
-                    rx.text(sr.name or f"Sub-run {index + 1}", size="1", weight="bold", color="white"),
+                    rx.text(name, size="1", weight="bold", color="white"),
                     rx.text(f"{dur}s", size="1", color="white"),
                     spacing="0",
                     align="center",
@@ -127,11 +103,34 @@ def _timeline_segment(sr, index: int) -> rx.Component:
                 transition="background-color 0.2s",
                 _hover={"bg": rx.color(color, 8)},
             ),
-            content=f"{sr.name}: +{offset}s offset, {dur}s duration",
+            content=f"{name}: +{offset}s offset, {dur}s duration",
         ),
-        on_click=LoadTestState.set_active_sub_run(index),
+        on_click=LoadTestState.set_active_sub_run(seg["index"]),
         flex_shrink="0",
         flex_grow="1",
+    )
+
+
+def _timeline_bar() -> rx.Component:
+    """Horizontal timeline built from pre-computed state data (safe from Var math issues)."""
+    return rx.box(
+        rx.cond(
+            LoadTestState.sub_runs.length() > 0,
+            rx.vstack(
+                rx.text("Timeline", size="2", weight="bold", color=rx.color("gray", 11)),
+                rx.hstack(
+                    rx.foreach(LoadTestState.timeline_segments, _timeline_segment),
+                    spacing="0",
+                    width="100%",
+                    align="center",
+                    overflow="auto",
+                ),
+                spacing="1",
+                width="100%",
+            ),
+        ),
+        padding="0.5rem 0",
+        width="100%",
     )
 
 
@@ -172,16 +171,9 @@ def _sub_run_config_panel() -> rx.Component:
                         align="start",
                     ),
                     rx.spacer(),
-                    rx.badge(
-                        KIND_LABELS.get(
-                            LoadTestState.sub_runs[LoadTestState.active_sub_run_index].kind,
-                            "HTTP",
-                        ),
+                    _kind_badge(
+                        LoadTestState.sub_runs[LoadTestState.active_sub_run_index].kind,
                         size="2",
-                        color_scheme=KIND_COLORS.get(
-                            LoadTestState.sub_runs[LoadTestState.active_sub_run_index].kind,
-                            "green",
-                        ),
                     ),
                     spacing="4",
                     align="end",

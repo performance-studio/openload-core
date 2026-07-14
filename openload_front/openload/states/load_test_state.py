@@ -1947,6 +1947,49 @@ class LoadTestState(GrpcRouteState):
     def composite_payload_preview(self) -> str:
         return json.dumps(self.composite_payload, indent=2, ensure_ascii=True)
 
+    @rx.var
+    def sub_run_counter_label(self) -> str:
+        """Return 'Sub-run 2 / 3' style label for the active sub-run position."""
+        total = len(self.sub_runs)
+        if total == 0:
+            return "Sub-run — / —"
+        return f"Sub-run {self.active_sub_run_index + 1} / {total}"
+
+    @rx.var
+    def composite_sub_runs_count_label(self) -> str:
+        """Return '3 sub-runs' style label."""
+        total = len(self.sub_runs)
+        return f"{total} sub-run" if total == 1 else f"{total} sub-runs"
+
+    @rx.var
+    def timeline_segments(self) -> list[dict]:
+        """Pre-computed timeline data: name, kind, dur, offset for each sub_run.
+
+        Returns plain Python dicts (no Var proxies) safe for rendering.
+        """
+        segments: list[dict] = []
+        for i, sr in enumerate(self.sub_runs):
+            try:
+                dur = max(int(sr.duration_seconds or "60"), 1)
+            except (ValueError, TypeError):
+                dur = 60
+            try:
+                offset = int(sr.start_after_seconds or 0)
+            except (ValueError, TypeError):
+                offset = 0
+            segments.append(
+                {
+                    "index": i,
+                    "name": sr.name or f"Sub-run {i + 1}",
+                    "kind": sr.kind,
+                    "duration": dur,
+                    "offset": offset,
+                    "width_pct": max(dur / 6, 8),
+                    "offset_pct": min(offset / 6, 50),
+                }
+            )
+        return segments
+
     def _build_sub_run_dict_from_flat(self) -> dict:
         """Build a sub_run dict from the current flat form fields (active sub-run)."""
         idx = self.active_sub_run_index

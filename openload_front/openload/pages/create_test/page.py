@@ -59,7 +59,7 @@ def create_test() -> rx.Component:
                             rx.hstack(
                                 rx.badge("Composite", size="2", color_scheme="blue"),
                                 rx.badge(
-                                    f"Sub-run {LoadTestState.active_sub_run_index + 1} / {LoadTestState.sub_runs.length()}",
+                                    LoadTestState.sub_run_counter_label,
                                     size="2",
                                     color_scheme="gray",
                                 ),
@@ -107,7 +107,7 @@ def create_test() -> rx.Component:
                                     rx.heading("Composite Payload Preview", size="5"),
                                     rx.spacer(),
                                     rx.badge(
-                                        f"{LoadTestState.sub_runs.length()} sub-runs",
+                                        LoadTestState.composite_sub_runs_count_label,
                                         size="2",
                                         color_scheme="blue",
                                     ),
