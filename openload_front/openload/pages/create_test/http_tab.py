@@ -1216,7 +1216,7 @@ def run_type_card() -> rx.Component:
     )
 
 
-def submission_card(can_submit: rx.Var[bool] = LoadTestState.can_submit_http) -> rx.Component:
+def submission_card(can_submit: rx.Var[bool] = LoadTestState.can_submit) -> rx.Component:
     return rx.card(
         rx.vstack(
             rx.hstack(

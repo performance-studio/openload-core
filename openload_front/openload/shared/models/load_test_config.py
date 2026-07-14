@@ -173,6 +173,11 @@ class SubRunConfig(BaseModel):
     ramp_up_seconds: str = "10"
     duration_seconds: str = "60"
     start_after_seconds: int = 0
+    ws_failure_percentage: str = "5"
+    enable_warmup: bool = False
+    warmup_duration_seconds: str = "0"
+    warmup_rps: str = ""
+    warmup_workers: str = ""
     http_routes: list[HTTPRouteConfig] = Field(default_factory=lambda: [HTTPRouteConfig()])
     ws_routes: list[WebSocketRouteConfig] = Field(default_factory=list)
     grpc_routes: list[GRPCRouteConfig] = Field(default_factory=list)

@@ -300,12 +300,12 @@ def ws_submission_card() -> rx.Component:
                     rx.button(
                         "Save Changes",
                         on_click=LoadTestState.submit_scheduled_run_edit,  # type: ignore[reportArgumentType]
-                        disabled=~LoadTestState.can_submit_ws,
+                        disabled=~LoadTestState.can_submit,
                     ),
                     rx.button(
                         "Create WebSocket Run",
                         on_click=LoadTestState.submit_http_test,  # type: ignore[reportArgumentType]
-                        disabled=~LoadTestState.can_submit_ws,
+                        disabled=~LoadTestState.can_submit,
                     ),
                 ),
                 spacing="3",
