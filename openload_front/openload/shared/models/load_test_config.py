@@ -104,6 +104,7 @@ class HTTPRouteConfig(BaseModel):
 
 
 class WebSocketRouteConfig(BaseModel):
+    method: str = "GET"  # "GET" or "WS" — preserved from original config
     path: str = "/ws"
     headers: list[KeyValueItem] = Field(default_factory=list)
     query_params: list[KeyValueItem] = Field(default_factory=list)
@@ -112,6 +113,7 @@ class WebSocketRouteConfig(BaseModel):
     message_interval_ms: str = "0"
     read_timeout_ms: str = "5000"
     weight: str = "100"
+    expected_status_code: str = "200"
     p99_latency_ms: str = "5000"
     timeout_ms: str = "0"
     rotate_on_reconnect: bool = False

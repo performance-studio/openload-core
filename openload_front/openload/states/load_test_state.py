@@ -1756,7 +1756,7 @@ class LoadTestState(GrpcRouteState):
             if not body_payload and route.message_payload:
                 body_payload = {"content_type": "text", "text_body": route.message_payload}
             rd: dict = {
-                "method": "WS",
+                "method": route.method,
                 "path": route.path,
                 "headers": self._items_to_dict(route.headers),
                 "query_params": self._items_to_dict(route.query_params),
@@ -1770,7 +1770,7 @@ class LoadTestState(GrpcRouteState):
                 "close_code": int(route.close_code or "1000"),
                 "close_reason": route.close_reason or "",
                 "success_criteria": {
-                    "expected_status_code": 200,
+                    "expected_status_code": int(route.expected_status_code or "200"),
                     "p99_latency_ms": int(route.p99_latency_ms or "5000"),
                 },
             }
@@ -2589,12 +2589,16 @@ class LoadTestState(GrpcRouteState):
         """Deserialize a route config dict into WebSocketRouteConfig."""
         body_payload = route_config.get("body_payload", {})
         route = WebSocketRouteConfig(
+            method=route_config.get("method", "GET"),
             path=route_config.get("path", "/ws"),
             message_payload=body_payload.get("text_body", ""),
             message_interval_ms=str(route_config.get("message_interval_ms", "0")),
             read_timeout_ms=str(route_config.get("read_timeout_ms", "5000")),
             timeout_ms=str(route_config.get("timeout_ms", "0")),
             weight=str(route_config.get("weight", "100")),
+            expected_status_code=str(
+                route_config.get("success_criteria", {}).get("expected_status_code", "200")
+            ),
             p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "5000")),
             rotate_on_reconnect=bool(route_config.get("rotate_on_reconnect", False)),
             hold_connection=bool(route_config.get("hold_connection", False)),
