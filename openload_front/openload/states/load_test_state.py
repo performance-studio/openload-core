@@ -490,6 +490,65 @@ class LoadTestState(GrpcRouteState):
     def set_active_sub_run_start_after(self, value: str) -> None:
         self.update_sub_run_start_after(self.active_sub_run_index, value)
 
+    def toggle_composite_mode(self, enabled: bool) -> None:
+        """Enable or disable composite mode. Migrates current form state on enable."""
+        if enabled and not self.is_composite:
+            # Turn ON: capture current form as the first sub-run
+            sr = SubRunConfig(
+                name="Sub-run 1",
+                kind=self.active_tab,
+                target_url=self.target_url,
+                load_mode=self.load_mode,
+                load_value=self.load_value,
+                ramp_up_seconds=self.ramp_up_seconds,
+                duration_seconds=self.duration_seconds,
+                ws_failure_percentage=self.ws_failure_percentage,
+                enable_warmup=self.enable_warmup,
+                warmup_duration_seconds=self.warmup_duration_seconds,
+                warmup_rps=self.warmup_rps,
+                warmup_workers=self.warmup_workers,
+                ws_routes=deepcopy(self.ws_routes) if self.active_tab == "websocket" else [],
+                grpc_routes=deepcopy(self.grpc_routes) if self.active_tab == "grpc" else [],
+                http_routes=deepcopy(self.http_routes) if self.active_tab == "http" else [default_route()],
+                scenarios=deepcopy(self.scenarios),
+            )
+            self.is_composite = True
+            self.sub_runs = [sr]
+            self.active_sub_run_index = 0
+            self.composite_raw_config = {}
+            self.composite_import_warning = ""
+        elif not enabled and self.is_composite:
+            # Turn OFF: restore first sub-run into flat fields
+            if self.sub_runs:
+                self._sync_flat_to_sub_run()  # save any pending edits
+                sr = self.sub_runs[0]
+                self.active_tab = sr.kind if sr.kind in SUPPORTED_EDITOR_KINDS else "http"
+                self.target_url = sr.target_url
+                self.load_mode = sr.load_mode
+                self.load_value = sr.load_value
+                self.ramp_up_seconds = sr.ramp_up_seconds
+                self.duration_seconds = sr.duration_seconds
+                self.load_profile = "custom"
+                self.ws_failure_percentage = sr.ws_failure_percentage
+                self.enable_warmup = sr.enable_warmup
+                self.warmup_duration_seconds = sr.warmup_duration_seconds
+                self.warmup_rps = sr.warmup_rps
+                self.warmup_workers = sr.warmup_workers
+                match sr.kind:
+                    case "websocket":
+                        self.ws_routes = deepcopy(sr.ws_routes) if sr.ws_routes else [default_ws_route()]
+                    case "grpc":
+                        self.grpc_routes = deepcopy(sr.grpc_routes) if sr.grpc_routes else [default_grpc_route()]
+                    case _:
+                        self.http_routes = deepcopy(sr.http_routes) if sr.http_routes else [default_route()]
+                self.scenarios = deepcopy(sr.scenarios) if sr.scenarios else []
+            self.is_composite = False
+            self.sub_runs = []
+            self.active_sub_run_index = 0
+            self.composite_raw_config = {}
+            self.composite_import_warning = ""
+            self.active_scenario_id = "main"
+
     # Paste payload dialog
     paste_dialog_open: bool = False
     paste_payload_text: str = ""
