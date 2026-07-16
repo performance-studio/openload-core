@@ -726,6 +726,662 @@ func TestResolvePreHookPathParams_NoStrategy_DefaultsToRoundRobin(t *testing.T) 
 	assert.Equal(t, "round-robin", param["strategy"])
 }
 
+// ── ResolvePreHookBodyPayload ────────────────────────────────────────────────
+
+func TestResolvePreHookBodyPayload_NoPreHookVars_ReturnsSameRoutes(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{"from": "pre_hook", "var_name": "ids"},
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, nil)
+	assert.Equal(t, routes, result)
+}
+
+func TestResolvePreHookBodyPayload_EmptyPreHookVars_ReturnsSameRoutes(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{"from": "pre_hook", "var_name": "ids"},
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{})
+	assert.Equal(t, routes, result)
+}
+
+func TestResolvePreHookBodyPayload_WS_TextBody_FromPreHook_StringToValues(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{
+				"from":     "pre_hook",
+				"var_name": "chat_ids",
+				"strategy": "round-robin",
+			},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"chat_ids": "single-id",
+	}
+	result := ResolvePreHookBodyPayload(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	resolved := result[0].BodyPayload["text_body"].(map[string]any)
+	values, ok := resolved["values"].([]string)
+	require.True(t, ok, "expected []string values")
+	assert.Equal(t, []string{"single-id"}, values)
+	assert.Equal(t, "round-robin", resolved["strategy"])
+}
+
+func TestResolvePreHookBodyPayload_WS_TextBody_FromPreHook_ArrayOfStrings(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{
+				"from":     "pre_hook",
+				"var_name": "chat_ids",
+				"strategy": "round-robin",
+			},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"chat_ids": []interface{}{"uuid-1", "uuid-2", "uuid-3"},
+	}
+	result := ResolvePreHookBodyPayload(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	resolved := result[0].BodyPayload["text_body"].(map[string]any)
+	values, ok := resolved["values"].([]string)
+	require.True(t, ok)
+	assert.Equal(t, []string{"uuid-1", "uuid-2", "uuid-3"}, values)
+	assert.Equal(t, "round-robin", resolved["strategy"])
+}
+
+func TestResolvePreHookBodyPayload_WS_TextBody_FromPreHook_DefaultStrategy(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{
+				"from":     "pre_hook",
+				"var_name": "ids",
+			},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"ids": []interface{}{"a", "b"},
+	}
+	result := ResolvePreHookBodyPayload(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	resolved := result[0].BodyPayload["text_body"].(map[string]any)
+	assert.Equal(t, "round-robin", resolved["strategy"])
+}
+
+func TestResolvePreHookBodyPayload_WS_TextBody_FromPreHook_VarNotFound_KeepsOriginal(t *testing.T) {
+	t.Parallel()
+	original := map[string]any{
+		"from":     "pre_hook",
+		"var_name": "missing_var",
+		"strategy": "round-robin",
+	}
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": original,
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{"other": "v"})
+	require.Len(t, result, 1)
+	assert.Equal(t, original, result[0].BodyPayload["text_body"])
+}
+
+func TestResolvePreHookBodyPayload_WS_TextBody_FromPreHook_NoVarName_KeepsOriginal(t *testing.T) {
+	t.Parallel()
+	original := map[string]any{"from": "pre_hook", "strategy": "round-robin"}
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": original,
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{"x": "y"})
+	require.Len(t, result, 1)
+	assert.Equal(t, original, result[0].BodyPayload["text_body"])
+}
+
+func TestResolvePreHookBodyPayload_WS_TextBody_PlainString_Unchanged(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": "hello world",
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{"ids": "v"})
+	require.Len(t, result, 1)
+	assert.Equal(t, "hello world", result[0].BodyPayload["text_body"])
+}
+
+func TestResolvePreHookBodyPayload_WS_TextBody_NonPreHookMap_Recurses(t *testing.T) {
+	t.Parallel()
+	// A text_body with a nested map that does NOT use from: pre_hook should be
+	// recursed into (the map itself is kept but inner entries are checked).
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{
+				"nested": map[string]any{
+					"from":     "pre_hook",
+					"var_name": "ids",
+				},
+			},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"ids": []interface{}{"nested-val"},
+	}
+	result := ResolvePreHookBodyPayload(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	textBody := result[0].BodyPayload["text_body"].(map[string]any)
+	nested := textBody["nested"].(map[string]any)
+	values, ok := nested["values"].([]string)
+	require.True(t, ok, "nested pre_hook should be resolved")
+	assert.Equal(t, []string{"nested-val"}, values)
+}
+
+func TestResolvePreHookBodyPayload_HTTP_BodyField_FromPreHook(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "POST", Path: "/messages", BodyPayload: map[string]any{
+			"chat_id": map[string]any{
+				"from":     "pre_hook",
+				"var_name": "chat_ids",
+				"strategy": "random",
+			},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"chat_ids": []interface{}{"c1", "c2"},
+	}
+	result := ResolvePreHookBodyPayload(routes, preHookVars)
+
+	require.Len(t, result, 1)
+	resolved := result[0].BodyPayload["chat_id"].(map[string]any)
+	values, ok := resolved["values"].([]string)
+	require.True(t, ok)
+	assert.Equal(t, []string{"c1", "c2"}, values)
+	assert.Equal(t, "random", resolved["strategy"])
+}
+
+func TestResolvePreHookBodyPayload_RouteWithNoBodyPayload(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/no-body"},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{"x": "y"})
+	require.Len(t, result, 1)
+	assert.Nil(t, result[0].BodyPayload)
+}
+
+func TestResolvePreHookBodyPayload_MultipleRoutes(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws1", BodyPayload: map[string]any{
+			"text_body": map[string]any{"from": "pre_hook", "var_name": "a", "strategy": "round-robin"},
+		}},
+		{Method: "WS", Path: "/ws2", BodyPayload: map[string]any{
+			"text_body": map[string]any{"from": "pre_hook", "var_name": "b", "strategy": "random"},
+		}},
+	}
+	preHookVars := domexec.PreHookResult{
+		"a": []interface{}{"a1", "a2"},
+		"b": []interface{}{"b1", "b2", "b3"},
+	}
+	result := ResolvePreHookBodyPayload(routes, preHookVars)
+
+	require.Len(t, result, 2)
+	r1 := result[0].BodyPayload["text_body"].(map[string]any)
+	assert.Equal(t, []string{"a1", "a2"}, r1["values"])
+	assert.Equal(t, "round-robin", r1["strategy"])
+
+	r2 := result[1].BodyPayload["text_body"].(map[string]any)
+	assert.Equal(t, []string{"b1", "b2", "b3"}, r2["values"])
+	assert.Equal(t, "random", r2["strategy"])
+}
+
+func TestResolvePreHookBodyPayload_PreHookValueStringSlice(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{"from": "pre_hook", "var_name": "ids"},
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{
+		"ids": []string{"a", "b"},
+	})
+	require.Len(t, result, 1)
+	resolved := result[0].BodyPayload["text_body"].(map[string]any)
+	assert.Equal(t, []string{"a", "b"}, resolved["values"])
+}
+
+func TestResolvePreHookBodyPayload_PreHookValueFloatSlice(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{"from": "pre_hook", "var_name": "nums"},
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{
+		"nums": []interface{}{float64(1), float64(2)},
+	})
+	require.Len(t, result, 1)
+	resolved := result[0].BodyPayload["text_body"].(map[string]any)
+	assert.Equal(t, []string{"1", "2"}, resolved["values"])
+}
+
+func TestResolvePreHookBodyPayload_PreHookValueEmptySlice_KeepsOriginal(t *testing.T) {
+	t.Parallel()
+	original := map[string]any{"from": "pre_hook", "var_name": "empty"}
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": original,
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{
+		"empty": []interface{}{},
+	})
+	require.Len(t, result, 1)
+	assert.Equal(t, original, result[0].BodyPayload["text_body"])
+}
+
+func TestResolvePreHookBodyPayload_NotFromPreHook_KeptAsIs(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{"from": "dataset", "var_name": "uid"},
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{"uid": "val1"})
+	require.Len(t, result, 1)
+	resolved := result[0].BodyPayload["text_body"].(map[string]any)
+	assert.Equal(t, "dataset", resolved["from"])
+}
+
+func TestResolvePreHookBodyPayload_NoStrategy_DefaultsToRoundRobin(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{"from": "pre_hook", "var_name": "val"},
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{
+		"val": "single",
+	})
+	require.Len(t, result, 1)
+	resolved := result[0].BodyPayload["text_body"].(map[string]any)
+	assert.Equal(t, "round-robin", resolved["strategy"])
+}
+
+// ── preHookValueToSlice ─────────────────────────────────────────────────────
+
+func TestPreHookValueToSlice_String(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"hello"}, preHookValueToSlice("hello"))
+}
+
+func TestPreHookValueToSlice_Float64(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"3.14"}, preHookValueToSlice(float64(3.14)))
+}
+
+func TestPreHookValueToSlice_Bool(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"true"}, preHookValueToSlice(true))
+}
+
+func TestPreHookValueToSlice_IntSlice(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"1", "2"}, preHookValueToSlice([]interface{}{1, 2}))
+}
+
+func TestPreHookValueToSlice_StringSlice(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"a", "b"}, preHookValueToSlice([]string{"a", "b"}))
+}
+
+func TestPreHookValueToSlice_EmptyInterfaceSlice(t *testing.T) {
+	t.Parallel()
+	assert.Empty(t, preHookValueToSlice([]interface{}{}))
+}
+
+// ── InjectPreHookVars ───────────────────────────────────────────────────────
+
+func TestInjectPreHookVars_NilPreHookVars_NoOp(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{"existing": "val"}
+	InjectPreHookVars(vars, nil)
+	assert.Equal(t, "val", vars["existing"])
+	assert.Len(t, vars, 1)
+}
+
+func TestInjectPreHookVars_EmptyPreHookVars_NoOp(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{"existing": "val"}
+	InjectPreHookVars(vars, domexec.PreHookResult{})
+	assert.Equal(t, "val", vars["existing"])
+	assert.Len(t, vars, 1)
+}
+
+func TestInjectPreHookVars_ScalarString_InjectsWhenMissing(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{}
+	InjectPreHookVars(vars, domexec.PreHookResult{"token": "abc123"})
+	assert.Equal(t, "abc123", vars["token"])
+}
+
+func TestInjectPreHookVars_ScalarString_DoesNotOverwrite(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{"token": "extracted-val"}
+	InjectPreHookVars(vars, domexec.PreHookResult{"token": "pre-hook-val"})
+	assert.Equal(t, "extracted-val", vars["token"],
+		"extractors take priority over pre-hook vars")
+}
+
+func TestInjectPreHookVars_ScalarFloat64(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{}
+	InjectPreHookVars(vars, domexec.PreHookResult{"count": float64(42)})
+	assert.Equal(t, "42", vars["count"])
+}
+
+func TestInjectPreHookVars_ScalarBool(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{}
+	InjectPreHookVars(vars, domexec.PreHookResult{"enabled": true})
+	assert.Equal(t, "true", vars["enabled"])
+}
+
+func TestInjectPreHookVars_Array_RoundRobin(t *testing.T) {
+	// Use a unique key per test run so global counter state from other tests
+	// doesn't affect assertions. Each test should start at the first element.
+	key := "ids_rr_" + t.Name()
+	preHookVars := domexec.PreHookResult{
+		key: []interface{}{"a", "b", "c"},
+	}
+
+	vars := map[string]string{}
+	InjectPreHookVars(vars, preHookVars)
+	assert.Equal(t, "a", vars[key])
+
+	InjectPreHookVars(vars, preHookVars)
+	assert.Equal(t, "b", vars[key])
+
+	InjectPreHookVars(vars, preHookVars)
+	assert.Equal(t, "c", vars[key])
+
+	// Wraps around
+	InjectPreHookVars(vars, preHookVars)
+	assert.Equal(t, "a", vars[key])
+}
+
+func TestInjectPreHookVars_Array_Empty_NoOp(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{"other": "val"}
+	InjectPreHookVars(vars, domexec.PreHookResult{"ids": []interface{}{}})
+	assert.Equal(t, "val", vars["other"])
+	assert.NotContains(t, vars, "ids")
+}
+
+func TestInjectPreHookVars_Array_Overwrites(t *testing.T) {
+	t.Parallel()
+	// Array values always overwrite (unlike scalars) because they're meant
+	// for round-robin cycling.
+	key := "ids_ow_" + t.Name()
+	vars := map[string]string{key: "old"}
+	InjectPreHookVars(vars, domexec.PreHookResult{key: []interface{}{"new"}})
+	assert.Equal(t, "new", vars[key])
+}
+
+func TestInjectPreHookVars_Mixed_ScalarsAndArrays(t *testing.T) {
+	t.Parallel()
+	chatKey := "chat_ids_mixed_" + t.Name()
+	preHookVars := domexec.PreHookResult{
+		"token":   "secret",
+		chatKey:   []interface{}{"c1", "c2"},
+	}
+	vars := map[string]string{}
+	InjectPreHookVars(vars, preHookVars)
+	assert.Equal(t, "secret", vars["token"])
+	assert.Equal(t, "c1", vars[chatKey])
+
+	// Second injection: token stays (scalar, already exists), chatKey advances
+	InjectPreHookVars(vars, preHookVars)
+	assert.Equal(t, "secret", vars["token"], "scalar should not be overwritten")
+	assert.Equal(t, "c2", vars[chatKey], "array should advance")
+}
+
+func TestInjectPreHookVars_MultipleArrays(t *testing.T) {
+	t.Parallel()
+	aKey := "a_ma_" + t.Name()
+	bKey := "b_ma_" + t.Name()
+	preHookVars := domexec.PreHookResult{
+		aKey: []interface{}{"a1", "a2"},
+		bKey: []interface{}{"b1", "b2", "b3"},
+	}
+	vars := map[string]string{}
+	InjectPreHookVars(vars, preHookVars)
+	assert.Equal(t, "a1", vars[aKey])
+	assert.Equal(t, "b1", vars[bKey])
+
+	InjectPreHookVars(vars, preHookVars)
+	assert.Equal(t, "a2", vars[aKey])
+	assert.Equal(t, "b2", vars[bKey])
+
+	// a wraps, b continues
+	InjectPreHookVars(vars, preHookVars)
+	assert.Equal(t, "a1", vars[aKey])
+	assert.Equal(t, "b3", vars[bKey])
+}
+
+func TestInjectPreHookVars_DefaultType_Int(t *testing.T) {
+	t.Parallel()
+	// Non-string/non-float/non-bool/non-array types hit the default branch,
+	// which uses fmt.Sprintf to convert the value.
+	vars := map[string]string{}
+	InjectPreHookVars(vars, domexec.PreHookResult{"count": int(7)})
+	assert.Equal(t, "7", vars["count"])
+}
+
+func TestInjectPreHookVars_DefaultType_DoesNotOverwrite(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{"count": "existing"}
+	InjectPreHookVars(vars, domexec.PreHookResult{"count": int(99)})
+	assert.Equal(t, "existing", vars["count"],
+		"default-type values follow the same no-overwrite rule as scalars")
+}
+
+func TestResolvePreHookBodyPayload_EmptyMapValue_NonPreHook_KeptAsIs(t *testing.T) {
+	t.Parallel()
+	// An empty map value (not from: pre_hook) hits the else branch in
+	// resolveBodyPayloadEntries: resolved[key] = val (unchanged).
+	routes := []domexec.RouteDefinition{
+		{Method: "WS", Path: "/ws", BodyPayload: map[string]any{
+			"text_body": map[string]any{},
+		}},
+	}
+	result := ResolvePreHookBodyPayload(routes, domexec.PreHookResult{"x": "y"})
+	require.Len(t, result, 1)
+	resolved := result[0].BodyPayload["text_body"].(map[string]any)
+	assert.Empty(t, resolved)
+}
+
+// ── ResolvePreHookHeaders ───────────────────────────────────────────────────
+
+func TestResolvePreHookHeaders_NoPreHookVars_ReturnsSameRoutes(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", Headers: map[string]any{
+			"Authorization": map[string]any{"from": "pre_hook", "var_name": "token"},
+		}},
+	}
+	result := ResolvePreHookHeaders(routes, nil)
+	assert.Equal(t, routes, result)
+}
+
+func TestResolvePreHookHeaders_EmptyPreHookVars_ReturnsSameRoutes(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", Headers: map[string]any{
+			"Authorization": map[string]any{"from": "pre_hook", "var_name": "token"},
+		}},
+	}
+	result := ResolvePreHookHeaders(routes, domexec.PreHookResult{})
+	assert.Equal(t, routes, result)
+}
+
+func TestResolvePreHookHeaders_FromPreHook_StringToValues(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", Headers: map[string]any{
+			"Authorization": map[string]any{
+				"from": "pre_hook", "var_name": "token", "strategy": "round-robin",
+			},
+		}},
+	}
+	result := ResolvePreHookHeaders(routes, domexec.PreHookResult{"token": "abc"})
+	require.Len(t, result, 1)
+	h := result[0].Headers["Authorization"].(map[string]any)
+	assert.Equal(t, []string{"abc"}, h["values"])
+}
+
+func TestResolvePreHookHeaders_FromPreHook_ArrayOfStrings(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", Headers: map[string]any{
+			"X-API-Key": map[string]any{"from": "pre_hook", "var_name": "keys"},
+		}},
+	}
+	result := ResolvePreHookHeaders(routes, domexec.PreHookResult{
+		"keys": []interface{}{"k1", "k2", "k3"},
+	})
+	require.Len(t, result, 1)
+	h := result[0].Headers["X-API-Key"].(map[string]any)
+	assert.Equal(t, []string{"k1", "k2", "k3"}, h["values"])
+	assert.Equal(t, "round-robin", h["strategy"])
+}
+
+func TestResolvePreHookHeaders_VarNotFound_KeepsOriginal(t *testing.T) {
+	t.Parallel()
+	original := map[string]any{"from": "pre_hook", "var_name": "missing"}
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", Headers: map[string]any{"X": original}},
+	}
+	result := ResolvePreHookHeaders(routes, domexec.PreHookResult{"other": "v"})
+	require.Len(t, result, 1)
+	assert.Equal(t, original, result[0].Headers["X"])
+}
+
+func TestResolvePreHookHeaders_PlainString_Unchanged(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", Headers: map[string]any{"X": "plain"}},
+	}
+	result := ResolvePreHookHeaders(routes, domexec.PreHookResult{"ids": "v"})
+	require.Len(t, result, 1)
+	assert.Equal(t, "plain", result[0].Headers["X"])
+}
+
+func TestResolvePreHookHeaders_NoHeaders_NoOp(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{{Method: "GET", Path: "/api"}}
+	result := ResolvePreHookHeaders(routes, domexec.PreHookResult{"x": "y"})
+	require.Len(t, result, 1)
+	assert.Nil(t, result[0].Headers)
+}
+
+func TestResolvePreHookHeaders_DefaultStrategy(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", Headers: map[string]any{
+			"X": map[string]any{"from": "pre_hook", "var_name": "v"},
+		}},
+	}
+	result := ResolvePreHookHeaders(routes, domexec.PreHookResult{"v": "val"})
+	require.Len(t, result, 1)
+	h := result[0].Headers["X"].(map[string]any)
+	assert.Equal(t, "round-robin", h["strategy"])
+}
+
+// ── ResolvePreHookQueryParams ───────────────────────────────────────────────
+
+func TestResolvePreHookQueryParams_FromPreHook_StringToValues(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/search", QueryParams: map[string]any{
+			"q": map[string]any{"from": "pre_hook", "var_name": "query"},
+		}},
+	}
+	result := ResolvePreHookQueryParams(routes, domexec.PreHookResult{"query": "hello"})
+	require.Len(t, result, 1)
+	q := result[0].QueryParams["q"].(map[string]any)
+	assert.Equal(t, []string{"hello"}, q["values"])
+	assert.Equal(t, "round-robin", q["strategy"])
+}
+
+func TestResolvePreHookQueryParams_FromPreHook_Array(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/items", QueryParams: map[string]any{
+			"filter": map[string]any{"from": "pre_hook", "var_name": "filters", "strategy": "random"},
+		}},
+	}
+	result := ResolvePreHookQueryParams(routes, domexec.PreHookResult{
+		"filters": []interface{}{"active", "pending"},
+	})
+	require.Len(t, result, 1)
+	f := result[0].QueryParams["filter"].(map[string]any)
+	assert.Equal(t, []string{"active", "pending"}, f["values"])
+	assert.Equal(t, "random", f["strategy"])
+}
+
+func TestResolvePreHookQueryParams_NoQueryParams_NoOp(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{{Method: "GET", Path: "/api"}}
+	result := ResolvePreHookQueryParams(routes, domexec.PreHookResult{"x": "y"})
+	require.Len(t, result, 1)
+	assert.Nil(t, result[0].QueryParams)
+}
+
+func TestResolvePreHookQueryParams_PlainString_Unchanged(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", QueryParams: map[string]any{"page": "1"}},
+	}
+	result := ResolvePreHookQueryParams(routes, domexec.PreHookResult{"ids": "v"})
+	require.Len(t, result, 1)
+	assert.Equal(t, "1", result[0].QueryParams["page"])
+}
+
+func TestResolvePreHookQueryParams_VarNotFound_KeepsOriginal(t *testing.T) {
+	t.Parallel()
+	original := map[string]any{"from": "pre_hook", "var_name": "nope"}
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", QueryParams: map[string]any{"q": original}},
+	}
+	result := ResolvePreHookQueryParams(routes, domexec.PreHookResult{"other": "v"})
+	require.Len(t, result, 1)
+	assert.Equal(t, original, result[0].QueryParams["q"])
+}
+
+func TestResolvePreHookQueryParams_EmptyPreHookVars_ReturnsSameRoutes(t *testing.T) {
+	t.Parallel()
+	routes := []domexec.RouteDefinition{
+		{Method: "GET", Path: "/api", QueryParams: map[string]any{
+			"q": map[string]any{"from": "pre_hook", "var_name": "query"},
+		}},
+	}
+	result := ResolvePreHookQueryParams(routes, domexec.PreHookResult{})
+	assert.Equal(t, routes, result)
+}
+
 func TestResolveHeaderValue_MapWithoutValuesKey(t *testing.T) {
 	t.Parallel()
 	val := map[string]any{"other": "field"}

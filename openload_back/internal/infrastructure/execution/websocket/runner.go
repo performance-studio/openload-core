@@ -671,17 +671,24 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 			hookClient.Timeout = 30 * time.Second
 		}
 		var err error
-		preHookVars, err = httprunner.ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPreHook)
+		preHookVars, err = httprunner.ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPreHook, nil)
 		if err != nil && plan.GlobalPreHook.AbortOnFailure {
 			return domexec.Result{}, fmt.Errorf("global pre-hook failed: %w", err)
 		}
 	}
 	plan.PreHookVars = preHookVars
-	// Resolve path_params that reference pre-hook variables into inline values.
+	// Resolve path_params, body_payload, headers, and query_params entries
+	// that reference pre-hook variables into inline values/strategy envelopes.
 	if len(preHookVars) > 0 {
 		plan.Routes = injector.ResolvePreHookPathParams(plan.Routes, preHookVars)
+		plan.Routes = injector.ResolvePreHookBodyPayload(plan.Routes, preHookVars)
+		plan.Routes = injector.ResolvePreHookHeaders(plan.Routes, preHookVars)
+		plan.Routes = injector.ResolvePreHookQueryParams(plan.Routes, preHookVars)
 		for i, sc := range plan.Scenarios {
 			plan.Scenarios[i].Routes = injector.ResolvePreHookPathParams(sc.Routes, preHookVars)
+			plan.Scenarios[i].Routes = injector.ResolvePreHookBodyPayload(sc.Routes, preHookVars)
+			plan.Scenarios[i].Routes = injector.ResolvePreHookHeaders(sc.Routes, preHookVars)
+			plan.Scenarios[i].Routes = injector.ResolvePreHookQueryParams(sc.Routes, preHookVars)
 		}
 	}
 	// ── End Global Pre-Hook ────────────────────────────────────────────
@@ -754,7 +761,7 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 			hookClient.Timeout = 30 * time.Second
 		}
 		// Post-hook failure is non-fatal.
-		if _, err := httprunner.ExecuteGlobalHook(context.Background(), hookClient, *plan.GlobalPostHook); err != nil {
+		if _, err := httprunner.ExecuteGlobalHook(context.Background(), hookClient, *plan.GlobalPostHook, preHookVars); err != nil {
 			log.Printf("global post-hook warning: %v", err)
 		}
 	}
@@ -830,6 +837,11 @@ func (b *backoff) reset() { b.attempt = 0 }
 
 func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccumulator, activeUsers *atomic.Int32, durationSec int, ws *workerState) {
 	vars := make(map[string]string)
+
+	// Inject global pre-hook variables so that {{var_name}} placeholders in
+	// text_body, headers, and other template fields resolve correctly.
+	// Scalar values seed the map; array values use round-robin across calls.
+	injector.InjectPreHookVars(vars, plan.PreHookVars)
 
 	// Execute pre-scenarios (setup/auth)
 	for _, scenario := range plan.Scenarios {

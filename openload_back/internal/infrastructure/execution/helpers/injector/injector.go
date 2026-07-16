@@ -29,6 +29,10 @@ const NoRotateIdx int64 = -1
 // goroutines advance independent counters without locking.
 var roundRobinCounters sync.Map // stableKey → *atomic.Int64
 
+// preHookCounters holds one *atomic.Int64 per pre-hook variable name so that
+// round-robin selection across VUs and iterations advances without locking.
+var preHookCounters sync.Map // varName → *atomic.Int64
+
 // ResolveParamValue extracts a typed string value from a plain or structured param.
 //
 // The frontend serialises multi-value params as:
@@ -96,6 +100,52 @@ func pickFromList(values []string, strategy, stableKey string, rotateIdx int64) 
 		return values[idx]
 	}
 	return values[0]
+}
+
+// InjectPreHookVars merges global pre-hook variables into the per-VU vars map
+// so that {{var_name}} template placeholders in text_body, headers, and other
+// string fields resolve correctly.
+//
+// Scalar values (string, float64, bool) are inserted only if the key does not
+// already exist in vars — per-VU extractors take priority over global pre-hook
+// values.
+//
+// Array values ([]interface{}) are selected round-robin via a global atomic
+// counter per variable name. Each call advances the counter and overwrites the
+// key in vars, enabling {{chat_ids}} in a WebSocket text_body to cycle through
+// pre-hook-extracted lists.
+func InjectPreHookVars(vars map[string]string, preHookVars domexec.PreHookResult) {
+	if len(preHookVars) == 0 {
+		return
+	}
+	for k, v := range preHookVars {
+		switch val := v.(type) {
+		case string:
+			if _, exists := vars[k]; !exists {
+				vars[k] = val
+			}
+		case float64:
+			if _, exists := vars[k]; !exists {
+				vars[k] = fmt.Sprintf("%v", val)
+			}
+		case bool:
+			if _, exists := vars[k]; !exists {
+				vars[k] = fmt.Sprintf("%v", val)
+			}
+		case []interface{}:
+			if len(val) == 0 {
+				continue
+			}
+			actual, _ := preHookCounters.LoadOrStore(k, new(atomic.Int64))
+			counter := actual.(*atomic.Int64)
+			idx := int(counter.Add(1)-1) % len(val)
+			vars[k] = fmt.Sprint(val[idx])
+		default:
+			if _, exists := vars[k]; !exists {
+				vars[k] = fmt.Sprintf("%v", val)
+			}
+		}
+	}
 }
 
 // ResolvePreHookPathParams converts path_params entries that reference a
@@ -175,6 +225,159 @@ func ResolvePreHookPathParams(routes []domexec.RouteDefinition, preHookVars dome
 		resolved[i].PathParams = newParams
 	}
 	return resolved
+}
+
+// ResolvePreHookBodyPayload converts body_payload entries (including the
+// WebSocket text_body key) that reference a global pre-hook variable via
+// {"from": "pre_hook", "var_name": "chat_ids", "strategy": "round-robin"}
+// into the standard {"values": [...], "strategy": "..."} envelope.
+//
+// This mirrors ResolvePreHookPathParams but operates on BodyPayload instead
+// of PathParams, enabling {{ws.text_body}} and {{http.body_field}} to pull
+// values from the global pre-hook using the same declarative syntax.
+//
+// Scalar pre-hook values are also converted: "single-id" →
+// {"values": ["single-id"], "strategy": "round-robin"} so ResolveParamValue
+// / ExtractMessageText handle them uniformly without special-casing.
+//
+// This is called once after the global pre-hook executes and before VU spawning.
+func ResolvePreHookBodyPayload(routes []domexec.RouteDefinition, preHookVars domexec.PreHookResult) []domexec.RouteDefinition {
+	if len(preHookVars) == 0 {
+		return routes
+	}
+
+	resolved := make([]domexec.RouteDefinition, len(routes))
+	for i, route := range routes {
+		resolved[i] = route
+		if len(route.BodyPayload) == 0 {
+			continue
+		}
+
+		resolved[i].BodyPayload = resolveBodyPayloadEntries(route.BodyPayload, preHookVars)
+	}
+	return resolved
+}
+
+// ResolvePreHookHeaders converts header entries that reference a global pre-hook
+// variable via {"from": "pre_hook", "var_name": "token", "strategy": "..."}
+// into the standard {"values": [...], "strategy": "..."} envelope — mirroring
+// ResolvePreHookPathParams for the Headers map.
+func ResolvePreHookHeaders(routes []domexec.RouteDefinition, preHookVars domexec.PreHookResult) []domexec.RouteDefinition {
+	if len(preHookVars) == 0 {
+		return routes
+	}
+
+	resolved := make([]domexec.RouteDefinition, len(routes))
+	for i, route := range routes {
+		resolved[i] = route
+		if len(route.Headers) == 0 {
+			continue
+		}
+		resolved[i].Headers = resolvePreHookMap(route.Headers, preHookVars)
+	}
+	return resolved
+}
+
+// ResolvePreHookQueryParams converts query-param entries that reference a
+// global pre-hook variable via {"from": "pre_hook", ...} into the standard
+// {"values": [...], "strategy": "..."} envelope.
+func ResolvePreHookQueryParams(routes []domexec.RouteDefinition, preHookVars domexec.PreHookResult) []domexec.RouteDefinition {
+	if len(preHookVars) == 0 {
+		return routes
+	}
+
+	resolved := make([]domexec.RouteDefinition, len(routes))
+	for i, route := range routes {
+		resolved[i] = route
+		if len(route.QueryParams) == 0 {
+			continue
+		}
+		resolved[i].QueryParams = resolvePreHookMap(route.QueryParams, preHookVars)
+	}
+	return resolved
+}
+
+// resolveBodyPayloadEntries recursively walks a BodyPayload map and replaces
+// any value that is a map with "from": "pre_hook" with the resolved
+// {"values": [...], "strategy": "..."} envelope.
+func resolveBodyPayloadEntries(payload map[string]any, preHookVars domexec.PreHookResult) map[string]any {
+	return resolvePreHookMap(payload, preHookVars)
+}
+
+// resolvePreHookMap walks a map and replaces any value that is a map with
+// "from": "pre_hook" with the resolved {"values": [...], "strategy": "..."}
+// envelope. It recurses one level into nested maps (needed for WS text_body
+// nested inside body_payload). Empty maps and maps without "from": "pre_hook"
+// are kept as-is but their nested entries are still checked.
+func resolvePreHookMap(payload map[string]any, preHookVars domexec.PreHookResult) map[string]any {
+	resolved := make(map[string]any, len(payload))
+	for key, val := range payload {
+		m, ok := val.(map[string]any)
+		if !ok {
+			resolved[key] = val
+			continue
+		}
+
+		from, _ := m["from"].(string)
+		if from != "pre_hook" {
+			// Recurse into nested maps (but only one level — typical body_payload
+			// nesting is flat or has at most one level for WS text_body).
+			if len(m) > 0 {
+				resolved[key] = resolveBodyPayloadEntries(m, preHookVars)
+			} else {
+				resolved[key] = val
+			}
+			continue
+		}
+
+		varName, _ := m["var_name"].(string)
+		strategy, _ := m["strategy"].(string)
+		if varName == "" {
+			resolved[key] = val
+			continue
+		}
+
+		hookVal, exists := preHookVars[varName]
+		if !exists {
+			resolved[key] = val
+			continue
+		}
+
+		// Convert the pre-hook value into a values list.
+		values := preHookValueToSlice(hookVal)
+		if len(values) == 0 {
+			resolved[key] = val
+			continue
+		}
+
+		if strategy == "" {
+			strategy = "round-robin"
+		}
+
+		resolved[key] = map[string]any{
+			"values":   values,
+			"strategy": strategy,
+		}
+	}
+	return resolved
+}
+
+// preHookValueToSlice converts a PreHookResult value to a []string slice.
+func preHookValueToSlice(hookVal any) []string {
+	switch v := hookVal.(type) {
+	case []interface{}:
+		values := make([]string, 0, len(v))
+		for _, item := range v {
+			values = append(values, fmt.Sprint(item))
+		}
+		return values
+	case []string:
+		return v
+	case string:
+		return []string{v}
+	default:
+		return []string{fmt.Sprint(v)}
+	}
 }
 
 func toStringSlice(raw any) []string {

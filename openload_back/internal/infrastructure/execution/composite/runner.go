@@ -133,7 +133,7 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 			hookClient.Timeout = 30 * time.Second
 		}
 		var err error
-		preHookVars, err = httprunner.ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPreHook)
+		preHookVars, err = httprunner.ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPreHook, nil)
 		if err != nil && plan.GlobalPreHook.AbortOnFailure {
 			return domexec.Result{}, fmt.Errorf("global pre-hook failed: %w", err)
 		}
@@ -161,12 +161,24 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 		defer r.progressRegistry.Deregister(plan.RunID)
 	}
 
-	// Resolve pre-hook path params in each sub-run's routes before dispatch.
+	// Resolve pre-hook params (path, body, headers, query) in each sub-run's routes before dispatch.
 	for i := range plan.SubRuns {
 		if len(preHookVars) > 0 {
 			plan.SubRuns[i].Routes = injector.ResolvePreHookPathParams(plan.SubRuns[i].Routes, preHookVars)
+			plan.SubRuns[i].Routes = injector.ResolvePreHookBodyPayload(plan.SubRuns[i].Routes, preHookVars)
+			plan.SubRuns[i].Routes = injector.ResolvePreHookHeaders(plan.SubRuns[i].Routes, preHookVars)
+			plan.SubRuns[i].Routes = injector.ResolvePreHookQueryParams(plan.SubRuns[i].Routes, preHookVars)
 			for j := range plan.SubRuns[i].Scenarios {
 				plan.SubRuns[i].Scenarios[j].Routes = injector.ResolvePreHookPathParams(
+					plan.SubRuns[i].Scenarios[j].Routes, preHookVars,
+				)
+				plan.SubRuns[i].Scenarios[j].Routes = injector.ResolvePreHookBodyPayload(
+					plan.SubRuns[i].Scenarios[j].Routes, preHookVars,
+				)
+				plan.SubRuns[i].Scenarios[j].Routes = injector.ResolvePreHookHeaders(
+					plan.SubRuns[i].Scenarios[j].Routes, preHookVars,
+				)
+				plan.SubRuns[i].Scenarios[j].Routes = injector.ResolvePreHookQueryParams(
 					plan.SubRuns[i].Scenarios[j].Routes, preHookVars,
 				)
 			}
@@ -237,7 +249,7 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 		if hookClient.Timeout == 0 {
 			hookClient.Timeout = 30 * time.Second
 		}
-		if _, err := httprunner.ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPostHook); err != nil {
+		if _, err := httprunner.ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPostHook, preHookVars); err != nil {
 			log.Printf("global post-hook warning: %v", err)
 		}
 	}

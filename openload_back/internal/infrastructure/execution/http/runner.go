@@ -709,18 +709,25 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 			hookClient.Timeout = 30 * time.Second
 		}
 		var err error
-		preHookVars, err = ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPreHook)
+		preHookVars, err = ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPreHook, nil)
 		if err != nil && plan.GlobalPreHook.AbortOnFailure {
 			return domexec.Result{}, fmt.Errorf("global pre-hook failed: %w", err)
 		}
 	}
 	plan.PreHookVars = preHookVars
-	// Resolve path_params that reference pre-hook variables into inline values.
+	// Resolve path_params, body_payload, headers, and query_params entries
+	// that reference pre-hook variables into inline values/strategy envelopes.
 	if len(preHookVars) > 0 {
 		plan.Routes = injector.ResolvePreHookPathParams(plan.Routes, preHookVars)
+		plan.Routes = injector.ResolvePreHookBodyPayload(plan.Routes, preHookVars)
+		plan.Routes = injector.ResolvePreHookHeaders(plan.Routes, preHookVars)
+		plan.Routes = injector.ResolvePreHookQueryParams(plan.Routes, preHookVars)
 		// Also resolve in per-VU scenarios.
 		for i, sc := range plan.Scenarios {
 			plan.Scenarios[i].Routes = injector.ResolvePreHookPathParams(sc.Routes, preHookVars)
+			plan.Scenarios[i].Routes = injector.ResolvePreHookBodyPayload(sc.Routes, preHookVars)
+			plan.Scenarios[i].Routes = injector.ResolvePreHookHeaders(sc.Routes, preHookVars)
+			plan.Scenarios[i].Routes = injector.ResolvePreHookQueryParams(sc.Routes, preHookVars)
 		}
 	}
 	// ── End Global Pre-Hook ────────────────────────────────────────────
@@ -884,7 +891,7 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 			hookClient.Timeout = 30 * time.Second
 		}
 		// Post-hook failure is non-fatal — log but don't abort.
-		if _, err := ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPostHook); err != nil {
+		if _, err := ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPostHook, preHookVars); err != nil {
 			log.Printf("global post-hook warning: %v", err)
 		}
 	}
@@ -1208,9 +1215,26 @@ func elapsedMilliseconds(startedAt time.Time) float64 {
 // It extracts variables from responses using the route's extractors and returns
 // a PreHookResult (map[string]any). Scalar extractor values are stored as strings;
 // JSONPath results that are arrays are stored as []any for path-params round-robin.
-func ExecuteGlobalHook(ctx context.Context, client *http.Client, hook domexec.GlobalHook) (domexec.PreHookResult, error) {
+//
+// preHookVars, when non-nil, seeds the per-hook vars map — used by global
+// post-hooks that need to reference variables extracted by the global pre-hook
+// (e.g. for cleanup requests).
+func ExecuteGlobalHook(ctx context.Context, client *http.Client, hook domexec.GlobalHook, preHookVars domexec.PreHookResult) (domexec.PreHookResult, error) {
 	result := domexec.PreHookResult{}
 	vars := make(map[string]string) // used for {{var}} template resolution between hook routes
+
+	// Seed with pre-hook variables so post-hooks can reference pre-hook values.
+	injector.InjectPreHookVars(vars, preHookVars)
+
+	// Resolve from: pre_hook references in hook routes (path_params, body_payload,
+	// headers, query_params) into values/strategy envelopes. This is the same
+	// resolution applied to main routes and scenarios in executeHTTPRun.
+	if len(preHookVars) > 0 {
+		hook.Routes = injector.ResolvePreHookPathParams(hook.Routes, preHookVars)
+		hook.Routes = injector.ResolvePreHookBodyPayload(hook.Routes, preHookVars)
+		hook.Routes = injector.ResolvePreHookHeaders(hook.Routes, preHookVars)
+		hook.Routes = injector.ResolvePreHookQueryParams(hook.Routes, preHookVars)
+	}
 
 	for _, route := range hook.Routes {
 		route = domexec.ResolveRouteTemplates(route, vars)
