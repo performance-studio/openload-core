@@ -664,7 +664,10 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 	var wg sync.WaitGroup
 
 	// ── Global Pre-Hook (one-shot, before any VU) ──────────────────────
-	preHookVars := domexec.PreHookResult{}
+	preHookVars := plan.PreHookVars
+	if preHookVars == nil {
+		preHookVars = domexec.PreHookResult{}
+	}
 	if plan.GlobalPreHook != nil {
 		hookClient := &http.Client{Timeout: time.Duration(plan.GlobalPreHook.TimeoutSeconds) * time.Second}
 		if hookClient.Timeout == 0 {
@@ -675,8 +678,8 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 		if err != nil && plan.GlobalPreHook.AbortOnFailure {
 			return domexec.Result{}, fmt.Errorf("global pre-hook failed: %w", err)
 		}
+		plan.PreHookVars = preHookVars
 	}
-	plan.PreHookVars = preHookVars
 	// Resolve path_params, body_payload, headers, and query_params entries
 	// that reference pre-hook variables into inline values/strategy envelopes.
 	if len(preHookVars) > 0 {

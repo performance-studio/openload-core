@@ -537,7 +537,6 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 	defer cancel()
 	defer r.progressRegistry.Deregister(plan.RunID)
 
-	chooser := ramp.NewWeightedRouteChooser(plan.Routes)
 	activeUsers := atomic.Int32{}
 
 	// Size the connection pool based on expected concurrency.
@@ -688,21 +687,11 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 	var workersGroup sync.WaitGroup
 	var metricsLock sync.Mutex
 
-	// Separate pre/post scenarios sorted by Order
-	var preScenarios, postScenarios []domexec.Scenario
-	for _, s := range plan.Scenarios {
-		switch s.Role {
-		case domexec.RolePre:
-			preScenarios = append(preScenarios, s)
-		case domexec.RolePost:
-			postScenarios = append(postScenarios, s)
-		}
-	}
-	slices.SortFunc(preScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
-	slices.SortFunc(postScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
-
 	// ── Global Pre-Hook (one-shot, before any VU) ──────────────────────
-	preHookVars := domexec.PreHookResult{}
+	preHookVars := plan.PreHookVars
+	if preHookVars == nil {
+		preHookVars = domexec.PreHookResult{}
+	}
 	if plan.GlobalPreHook != nil {
 		hookClient := &http.Client{Timeout: time.Duration(plan.GlobalPreHook.TimeoutSeconds) * time.Second}
 		if hookClient.Timeout == 0 {
@@ -713,8 +702,8 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 		if err != nil && plan.GlobalPreHook.AbortOnFailure {
 			return domexec.Result{}, fmt.Errorf("global pre-hook failed: %w", err)
 		}
+		plan.PreHookVars = preHookVars
 	}
-	plan.PreHookVars = preHookVars
 	// Resolve path_params, body_payload, headers, and query_params entries
 	// that reference pre-hook variables into inline values/strategy envelopes.
 	if len(preHookVars) > 0 {
@@ -731,6 +720,25 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 		}
 	}
 	// ── End Global Pre-Hook ────────────────────────────────────────────
+
+	// The chooser and scenario groupings must be built from plan.Routes /
+	// plan.Scenarios only after pre-hook resolution above, so weighted route
+	// selection and pre/post scenario dispatch see resolved values/strategy
+	// envelopes rather than stale "from":"pre_hook" references.
+	chooser := ramp.NewWeightedRouteChooser(plan.Routes)
+
+	// Separate pre/post scenarios sorted by Order
+	var preScenarios, postScenarios []domexec.Scenario
+	for _, s := range plan.Scenarios {
+		switch s.Role {
+		case domexec.RolePre:
+			preScenarios = append(preScenarios, s)
+		case domexec.RolePost:
+			postScenarios = append(postScenarios, s)
+		}
+	}
+	slices.SortFunc(preScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
+	slices.SortFunc(postScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
 
 	for workerIndex := 0; workerIndex < numWorkers; workerIndex++ {
 		workersGroup.Add(1)

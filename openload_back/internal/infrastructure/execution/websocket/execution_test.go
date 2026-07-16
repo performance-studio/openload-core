@@ -648,3 +648,105 @@ func TestExecuteWebSocketRun_HoldConnection_ReconnectsOnServerClose(t *testing.T
 	// (throttled by backoff) rather than give up — more than one handshake.
 	assert.GreaterOrEqual(t, rr.HandshakeCount, 2, "VU should reconnect on real server close to maintain load")
 }
+
+// ── Regression: composite sub-run PreHookVars clobber ───────────────────────
+// See docs/BUG_composite_prehookvars_clobber.md. A composite run injects
+// pre-hook vars into Plan.PreHookVars and leaves Plan.GlobalPreHook nil (the
+// composite runner owns hook execution). The WS sub-runner must not overwrite
+// that field with an empty result when it has no hook of its own to run.
+
+func TestExecuteWebSocketRun_CompositeInjectedPreHookVars_ResolveInTextBody(t *testing.T) {
+	srv, got := newExpectMessageThenHoldServer(t)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "composite-subrun-prehookvars",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		// GlobalPreHook is nil, as the composite runner strips it from sub-plans —
+		// it already ran the hook itself and propagates the result via PreHookVars.
+		PreHookVars: domexec.PreHookResult{"chat_ids": "chat-42"},
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:         "WS",
+				Path:           "/",
+				ReadTimeoutMS:  200,
+				HoldConnection: true,
+				BodyPayload:    map[string]any{"text_body": `{"type":"sendUserTyping","payload":{"chatId":"{{chat_ids}}"}}`},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	select {
+	case msg := <-got:
+		assert.Equal(t, `{"type":"sendUserTyping","payload":{"chatId":"chat-42"}}`, msg,
+			"composite-injected PreHookVars must resolve {{chat_ids}} — not be clobbered with an empty result")
+	default:
+		t.Fatal("server never received the configured message")
+	}
+
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, 0, result.Routes[0].Failures)
+}
+
+func TestExecuteWebSocketRun_GlobalPreHookPresent_OverridesInjectedPreHookVars(t *testing.T) {
+	srv, got := newExpectMessageThenHoldServer(t)
+
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"chat_ids":"from-hook"}`))
+	}))
+	defer hookSrv.Close()
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "standalone-ws-global-prehook",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		// A stale/irrelevant PreHookVars value must not survive when this runner
+		// executes its own GlobalPreHook — the freshly-extracted value wins.
+		PreHookVars: domexec.PreHookResult{"chat_ids": "stale-value"},
+		GlobalPreHook: &domexec.GlobalHook{
+			Routes: []domexec.RouteDefinition{
+				{
+					Method: "GET",
+					Path:   "/",
+					Extractors: []domexec.Extractor{
+						{Source: "body", Rule: "$.chat_ids", VarName: "chat_ids"},
+					},
+				},
+			},
+			TimeoutSeconds: 5,
+			TargetURL:      hookSrv.URL,
+		},
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:         "WS",
+				Path:           "/",
+				ReadTimeoutMS:  200,
+				HoldConnection: true,
+				BodyPayload:    map[string]any{"text_body": "chat={{chat_ids}}"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	select {
+	case msg := <-got:
+		assert.Equal(t, "chat=from-hook", msg, "this runner's own GlobalPreHook result must win over any pre-existing PreHookVars")
+	default:
+		t.Fatal("server never received the configured message")
+	}
+
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, 0, result.Routes[0].Failures)
+}

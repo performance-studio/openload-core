@@ -1431,6 +1431,31 @@ func TestBuildRequestBody_BinaryEnvelope(t *testing.T) {
 	assert.Equal(t, "application/octet-stream", ct)
 }
 
+// TestBuildRequestBody_TextEnvelope_ResolvesPreHookValuesEnvelope is the
+// regression guard for the HTTP body_payload half of
+// docs/BUG_composite_prehookvars_clobber.md: once a "from":"pre_hook" field is
+// resolved by ResolvePreHookBodyPayload into {"values":[...],"strategy":...},
+// BuildRequestBody must pick a concrete value from it (as the WebSocket runner's
+// ExtractMessageText does) instead of stringifying the raw envelope map.
+func TestBuildRequestBody_TextEnvelope_ResolvesPreHookValuesEnvelope(t *testing.T) {
+	t.Parallel()
+	route := domexec.RouteDefinition{
+		Method: "POST",
+		Path:   "/chat",
+		BodyPayload: map[string]any{
+			"content_type": "text",
+			"text_body": map[string]any{
+				"values":   []string{"chat-42"},
+				"strategy": "round-robin",
+			},
+		},
+	}
+	b, ct, err := BuildRequestBody(route)
+	require.NoError(t, err)
+	assert.Equal(t, "chat-42", string(b))
+	assert.Equal(t, "text/plain; charset=utf-8", ct)
+}
+
 func TestBuildRequestBody_TextEnvelope_NoTextBody(t *testing.T) {
 	t.Parallel()
 	route := domexec.RouteDefinition{BodyPayload: map[string]any{

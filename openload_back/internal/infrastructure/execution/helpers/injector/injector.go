@@ -471,7 +471,8 @@ func BuildRequestBody(route domexec.RouteDefinition) ([]byte, string, error) {
 	if len(route.BodyPayload) == 0 {
 		return nil, "", nil
 	}
-	if body, contentType, ok := renderBodyEnvelope(route.BodyPayload); ok {
+	stableKey := route.Method + " " + route.Path + "|body|text_body"
+	if body, contentType, ok := renderBodyEnvelope(route.BodyPayload, stableKey); ok {
 		return body, contentType, nil
 	}
 	b, err := json.Marshal(route.BodyPayload)
@@ -480,7 +481,7 @@ func BuildRequestBody(route domexec.RouteDefinition) ([]byte, string, error) {
 
 // renderBodyEnvelope detects and renders the frontend's non-JSON body envelope.
 // ok is false for a bare JSON object (the caller should marshal it as JSON).
-func renderBodyEnvelope(payload map[string]any) (body []byte, contentType string, ok bool) {
+func renderBodyEnvelope(payload map[string]any, stableKey string) (body []byte, contentType string, ok bool) {
 	ct, _ := payload["content_type"].(string)
 	switch ct {
 	case "text", "raw", "binary":
@@ -488,7 +489,14 @@ func renderBodyEnvelope(payload map[string]any) (body []byte, contentType string
 		if !has {
 			return nil, "", false
 		}
-		return []byte(fmt.Sprint(text)), bodyTextContentType(ct), true
+		// A plain string is sent verbatim; a {"from":"pre_hook",...}/
+		// {"values":[...],"strategy":...} envelope is resolved through
+		// ResolveParamValue — mirroring injector.ExtractMessageText, which the
+		// WebSocket runner uses for the same text_body field.
+		if str, isStr := text.(string); isStr {
+			return []byte(str), bodyTextContentType(ct), true
+		}
+		return []byte(ResolveParamValue(text, stableKey, NoRotateIdx)), bodyTextContentType(ct), true
 	case "urlencoded":
 		fields, has := payload["fields"].(map[string]any)
 		if !has {
