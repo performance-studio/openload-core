@@ -219,6 +219,7 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 				TargetURL:                  sub.TargetURL,
 				LoadMode:                   sub.LoadMode,
 				LoadValue:                  sub.LoadValue,
+				MaxConcurrency:             sub.MaxConcurrency,
 				RampUpSeconds:              sub.RampUpSeconds,
 				DurationSeconds:            sub.DurationSeconds,
 				WarmupDurationSec:          sub.WarmupDurationSec,

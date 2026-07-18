@@ -172,6 +172,7 @@ class SubRunConfig(BaseModel):
     target_url: str = ""
     load_mode: str = "rps"
     load_value: str = "10"
+    max_concurrency: str = ""
     ramp_up_seconds: str = "10"
     duration_seconds: str = "60"
     start_after_seconds: int = 0

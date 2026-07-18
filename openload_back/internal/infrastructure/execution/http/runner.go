@@ -550,12 +550,12 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 			poolSize = 10
 		}
 	} else {
-		// RPS mode: estimate based on target RPS; cap at 2000 to avoid fd exhaustion
+		// RPS mode: one idle conn per worker, since that is the real in-flight
+		// ceiling. Sizing off LoadValue instead would starve the pool whenever
+		// MaxConcurrency raises the worker count above the target RPS.
+		poolSize = domexec.ResolveRPSWorkers(plan.LoadValue, plan.MaxConcurrency)
 		if poolSize < 50 {
 			poolSize = 50
-		}
-		if poolSize > 2000 {
-			poolSize = 2000
 		}
 	}
 	sharedTransport := &http.Transport{
@@ -595,11 +595,10 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 		// For warmup graph: total duration = warmup + main test
 		accumulator = newRunAccumulator(plan.Routes, loadValue, rampUpSec, warmupDurationSec+durationSec)
 		r.progressRegistry.Register(plan.RunID, accumulator)
-		// Spawn enough workers to sustain RPS (cap at 100)
-		numWorkers = loadValue
-		if numWorkers > 100 {
-			numWorkers = 100
-		}
+		// Pool size is the in-flight ceiling: the limiter caps the rate from
+		// above, but only workers/latency decides whether the target is
+		// reachable at all. See domexec.ResolveRPSWorkers.
+		numWorkers = domexec.ResolveRPSWorkers(loadValue, plan.MaxConcurrency)
 		initialWorkers = numWorkers
 	} else {
 		// Workers mode: loadValue is the worker count

@@ -61,6 +61,7 @@ class LoadTestState(GrpcRouteState):
     load_profile: str = "smoke"
     load_mode: str = "rps"
     load_value: str = LOAD_PROFILE_DEFAULTS["smoke"]["load_value"]
+    max_concurrency: str = ""
     ramp_up_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["ramp_up_seconds"]
     duration_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["duration_seconds"]
     is_submitting: bool = False
@@ -398,6 +399,7 @@ class LoadTestState(GrpcRouteState):
         sr.target_url = self.target_url
         sr.load_mode = self.load_mode
         sr.load_value = self.load_value
+        sr.max_concurrency = self.max_concurrency
         sr.ramp_up_seconds = self.ramp_up_seconds
         sr.duration_seconds = self.duration_seconds
         sr.ws_failure_percentage = self.ws_failure_percentage
@@ -424,6 +426,7 @@ class LoadTestState(GrpcRouteState):
         self.target_url = sr.target_url
         self.load_mode = sr.load_mode
         self.load_value = sr.load_value
+        self.max_concurrency = sr.max_concurrency
         self.ramp_up_seconds = sr.ramp_up_seconds
         self.duration_seconds = sr.duration_seconds
         self.load_profile = "custom"
@@ -500,6 +503,7 @@ class LoadTestState(GrpcRouteState):
                 target_url=self.target_url,
                 load_mode=self.load_mode,
                 load_value=self.load_value,
+                max_concurrency=self.max_concurrency,
                 ramp_up_seconds=self.ramp_up_seconds,
                 duration_seconds=self.duration_seconds,
                 ws_failure_percentage=self.ws_failure_percentage,
@@ -526,6 +530,7 @@ class LoadTestState(GrpcRouteState):
                 self.target_url = sr.target_url
                 self.load_mode = sr.load_mode
                 self.load_value = sr.load_value
+                self.max_concurrency = sr.max_concurrency
                 self.ramp_up_seconds = sr.ramp_up_seconds
                 self.duration_seconds = sr.duration_seconds
                 self.load_profile = "custom"
@@ -573,6 +578,10 @@ class LoadTestState(GrpcRouteState):
 
     def set_load_value(self, value: str) -> None:
         self.load_value = value
+        self._mark_custom_profile()
+
+    def set_max_concurrency(self, value: str) -> None:
+        self.max_concurrency = value
         self._mark_custom_profile()
 
     def set_ramp_up_seconds(self, value: str) -> None:
@@ -1412,6 +1421,7 @@ class LoadTestState(GrpcRouteState):
         self.warmup_duration_seconds = "0"
         self.warmup_rps = ""
         self.warmup_workers = ""
+        self.max_concurrency = ""
         self.run_type = "single"
         self.cron_expression = ""
         self.cron_valid = True
@@ -1442,6 +1452,7 @@ class LoadTestState(GrpcRouteState):
         self.warmup_duration_seconds = "0"
         self.warmup_rps = ""
         self.warmup_workers = ""
+        self.max_concurrency = ""
         self.submission_error = False
         self.submission_message = ""
         self.last_response = ""
@@ -1458,6 +1469,7 @@ class LoadTestState(GrpcRouteState):
         self.warmup_mode = "rps"
         self.warmup_rps = ""
         self.warmup_workers = ""
+        self.max_concurrency = ""
         self.submission_error = False
         self.submission_message = ""
         self.last_response = ""
@@ -1473,6 +1485,7 @@ class LoadTestState(GrpcRouteState):
         self.warmup_duration_seconds = "0"
         self.warmup_rps = ""
         self.warmup_workers = ""
+        self.max_concurrency = ""
         self.submission_error = False
         self.submission_message = ""
         self.last_response = ""
@@ -1707,6 +1720,12 @@ class LoadTestState(GrpcRouteState):
 
         load_shape = {
             "load_value": int(self.load_value or "0") if self.load_value else None,
+            # RPS mode is closed-loop: the worker pool, not the rate limiter,
+            # decides whether the target RPS is reachable. Omitted => backend
+            # auto-sizes one worker per unit of target RPS.
+            "max_concurrency": (
+                int(self.max_concurrency or "0") if self.load_mode == "rps" and self.max_concurrency else None
+            ),
             "ramp_up_seconds": int(self.ramp_up_seconds or "0") if self.ramp_up_seconds else None,
             "duration_seconds": int(self.duration_seconds or "0") if self.duration_seconds else None,
         }
@@ -1828,6 +1847,12 @@ class LoadTestState(GrpcRouteState):
 
         load_shape = {
             "load_value": int(self.load_value or "0") if self.load_value else None,
+            # RPS mode is closed-loop: the worker pool, not the rate limiter,
+            # decides whether the target RPS is reachable. Omitted => backend
+            # auto-sizes one worker per unit of target RPS.
+            "max_concurrency": (
+                int(self.max_concurrency or "0") if self.load_mode == "rps" and self.max_concurrency else None
+            ),
             "ramp_up_seconds": int(self.ramp_up_seconds or "0") if self.ramp_up_seconds else None,
             "duration_seconds": int(self.duration_seconds or "0") if self.duration_seconds else None,
         }
@@ -1937,6 +1962,12 @@ class LoadTestState(GrpcRouteState):
 
         load_shape = {
             "load_value": int(self.load_value or "0") if self.load_value else None,
+            # RPS mode is closed-loop: the worker pool, not the rate limiter,
+            # decides whether the target RPS is reachable. Omitted => backend
+            # auto-sizes one worker per unit of target RPS.
+            "max_concurrency": (
+                int(self.max_concurrency or "0") if self.load_mode == "rps" and self.max_concurrency else None
+            ),
             "ramp_up_seconds": int(self.ramp_up_seconds or "0") if self.ramp_up_seconds else None,
             "duration_seconds": int(self.duration_seconds or "0") if self.duration_seconds else None,
         }
@@ -2060,6 +2091,8 @@ class LoadTestState(GrpcRouteState):
             "ramp_up_seconds": int(self.ramp_up_seconds or "0"),
             "duration_seconds": int(self.duration_seconds or "0"),
         }
+        if self.load_mode == "rps" and self.max_concurrency:
+            load_shape["max_concurrency"] = int(self.max_concurrency or "0")
         # Warmup fields (only included when enabled)
         if self.enable_warmup:
             wds = int(self.warmup_duration_seconds or "0")
@@ -2118,6 +2151,8 @@ class LoadTestState(GrpcRouteState):
             "ramp_up_seconds": int(sr.ramp_up_seconds or "0"),
             "duration_seconds": int(sr.duration_seconds or "0"),
         }
+        if sr.load_mode == "rps" and sr.max_concurrency:
+            load_shape["max_concurrency"] = int(sr.max_concurrency or "0")
         # Warmup fields (only included when enabled on the stored sub-run)
         if sr.enable_warmup:
             wds = int(sr.warmup_duration_seconds or "0")
@@ -2846,6 +2881,9 @@ class LoadTestState(GrpcRouteState):
                         target_url=sr.get("target_url", ""),
                         load_mode=sr.get("load_mode", "workers"),
                         load_value=str(load_shape.get("load_value", "10")),
+                        max_concurrency=(
+                            str(load_shape.get("max_concurrency", "")) if load_shape.get("max_concurrency") else ""
+                        ),
                         ramp_up_seconds=str(load_shape.get("ramp_up_seconds", "10")),
                         duration_seconds=str(load_shape.get("duration_seconds", "60")),
                         start_after_seconds=int(sr.get("start_after_seconds", 0)),
@@ -2989,6 +3027,7 @@ class LoadTestState(GrpcRouteState):
 
         load_shape = config.get("load_shape", {})
         self.load_value = str(load_shape.get("load_value", "10"))
+        self.max_concurrency = str(load_shape.get("max_concurrency", "")) if load_shape.get("max_concurrency") else ""
         self.ramp_up_seconds = str(load_shape.get("ramp_up_seconds", "10"))
         self.duration_seconds = str(load_shape.get("duration_seconds", "60"))
 

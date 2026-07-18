@@ -35,6 +35,7 @@ type CreateRunRequest struct {
 
 type LoadShapeRequest struct {
 	LoadValue          int `json:"load_value"`
+	MaxConcurrency     int `json:"max_concurrency,omitempty"`
 	RampUpSeconds      int `json:"ramp_up_seconds"`
 	DurationSeconds    int `json:"duration_seconds"`
 	WarmupDurationSec  int `json:"warmup_duration_seconds,omitempty"`

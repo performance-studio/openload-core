@@ -871,6 +871,22 @@ def global_load_config_card() -> rx.Component:
                         on_change=LoadTestState.set_load_value,  # type: ignore[reportArgumentType]
                     ),
                 ),
+                rx.cond(
+                    LoadTestState.load_mode == "rps",
+                    top_field(
+                        "Max Concurrency",
+                        "In-flight request ceiling. Target RPS is only reachable "
+                        "while latency stays under this/RPS seconds. Blank = one "
+                        "worker per unit of target RPS (a 1s latency budget).",
+                        rx.input(
+                            value=LoadTestState.max_concurrency,
+                            type="number",
+                            min="0",
+                            placeholder="auto",
+                            on_change=LoadTestState.set_max_concurrency,  # type: ignore[reportArgumentType]
+                        ),
+                    ),
+                ),
                 top_field(
                     "Ramp-Up Seconds",
                     "Time budget to reach the configured load.",

@@ -14,6 +14,36 @@ const (
 	LoadModeRPS     = "rps"
 )
 
+// MaxRPSWorkers bounds the auto-sized RPS worker pool. Only an explicit
+// Plan.MaxConcurrency may exceed it.
+const MaxRPSWorkers = 4000
+
+// ResolveRPSWorkers sizes the worker pool for RPS mode.
+//
+// RPS mode is closed-loop: every worker runs limiter.Wait() and then a blocking
+// request, so the achievable rate is bounded by workers/latency no matter what
+// the rate limiter allows. A pool of N workers can only sustain the target rate
+// while latency stays below N/targetRPS seconds — past that the run silently
+// lands under its target instead of reporting that it could not keep up.
+//
+// Default is one worker per unit of target RPS, i.e. a 1s per-request latency
+// budget. Idle workers are cheap (parked on the limiter, which still enforces
+// the rate ceiling), so over-provisioning costs a goroutine, whereas
+// under-provisioning invalidates the run.
+func ResolveRPSWorkers(targetRPS, maxConcurrency int) int {
+	if maxConcurrency > 0 {
+		return maxConcurrency
+	}
+	workers := targetRPS
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > MaxRPSWorkers {
+		workers = MaxRPSWorkers
+	}
+	return workers
+}
+
 // Scenario role constants
 const (
 	RolePre  = "pre"
@@ -66,6 +96,7 @@ type SubRun struct {
 	TargetURL         string
 	LoadMode          string
 	LoadValue         int
+	MaxConcurrency    int
 	RampUpSeconds     int
 	DurationSeconds   int
 	WarmupDurationSec int
@@ -85,6 +116,7 @@ type Plan struct {
 	LoadProfile                 string
 	LoadMode                    string // LoadModeWorkers or LoadModeRPS
 	LoadValue                   int    // concurrency count (workers mode) or target RPS (rps mode)
+	MaxConcurrency              int    // RPS mode: worker-pool size (in-flight ceiling). 0 = auto, see ResolveRPSWorkers
 	RampUpSeconds               int
 	DurationSeconds             int
 	Routes                      []RouteDefinition
