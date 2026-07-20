@@ -42,6 +42,33 @@ func newEchoWSServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// newEchoAndCountServer echoes every message like newEchoWSServer and counts
+// inbound messages on the returned counter. Used to assert request/response
+// pacing, where the number of completed cycles is the observable.
+func newEchoAndCountServer(t *testing.T) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	var inbound atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "")
+		for {
+			typ, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			inbound.Add(1)
+			if err := conn.Write(r.Context(), typ, data); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &inbound
+}
+
 // newPassiveWSServer returns a WS server that accepts connections but sends nothing (passive listener).
 func newPassiveWSServer(t *testing.T) *httptest.Server {
 	t.Helper()
@@ -210,6 +237,53 @@ func newPushNThenPassiveServer(t *testing.T, n int) *httptest.Server {
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// newPushStreamAndCountServer models a fan-out server: it pushes a frame every
+// pushEvery for as long as the connection lives, while concurrently counting
+// every inbound message on the returned counter.
+//
+// This is the shape a real chats-api fan-out has (server talks continuously,
+// client also sends periodically), and it is what distinguishes a client that
+// reads continuously from one that reads only once per message_interval.
+func newPushStreamAndCountServer(t *testing.T, pushEvery time.Duration) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	var inbound atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "")
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				if _, _, err := conn.Read(r.Context()); err != nil {
+					return
+				}
+				inbound.Add(1)
+			}
+		}()
+
+		ticker := time.NewTicker(pushEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+			}
+			if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"msg":"fanout"}`)); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &inbound
 }
 
 // newGoingAwayServer sends a GoingAway close frame after upgrade.

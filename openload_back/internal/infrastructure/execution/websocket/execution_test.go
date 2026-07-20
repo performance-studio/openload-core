@@ -615,6 +615,174 @@ func TestExecuteWebSocketRun_HoldConnection_PeriodicSend(t *testing.T) {
 	assert.Equal(t, 0, rr.Failures, "idle reads between periodic sends are not failures")
 }
 
+// TestExecuteWebSocketRun_HoldPeriodic_ReadsNotThrottledByInterval is the
+// regression test for the read-loop throttle bug.
+//
+// In holdPeriodic mode (hold + payload + interval) sending is owned by
+// holdPeriodicWriter, so the main loop only reads. It must therefore read
+// continuously. The bug: the loop also slept message_interval after every read —
+// a leftover from classic request/response pacing, which predates hold mode —
+// clamping intake to 1 frame per interval no matter how fast the server pushes.
+//
+// Here the server pushes every 20ms for ~2s (≈100 frames) while the client's
+// interval is 500ms. Throttled, the client can record at most ~4; unthrottled it
+// records most of the stream. The threshold of 20 sits far above the throttled
+// ceiling and far below the ideal, so the test states the bug rather than
+// pinning an exact schedule-sensitive count.
+func TestExecuteWebSocketRun_HoldPeriodic_ReadsNotThrottledByInterval(t *testing.T) {
+	srv, _ := newPushStreamAndCountServer(t, 20*time.Millisecond)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "hold-periodic-read-throttle",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:            "WS",
+				Path:              "/",
+				ReadTimeoutMS:     100,
+				MessageIntervalMS: 500,
+				HoldConnection:    true,
+				BodyPayload:       map[string]any{"text_body": "ping"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+	require.Len(t, result.Routes, 1)
+
+	rr := result.Routes[0]
+	const throttledCeiling = 4 // ≈ 2s / 500ms — what the bug allows
+	assert.Greater(t, rr.MessageCount, 20,
+		"holdPeriodic must read continuously: sending is the writer goroutine's job, "+
+			"so the read loop must not sleep message_interval. Got %d frames, which is at or "+
+			"near the throttled ceiling of ~%d (2s / 500ms interval)", rr.MessageCount, throttledCeiling)
+	assert.Equal(t, 1, rr.HandshakeCount, "single held connection — no reconnect churn")
+}
+
+// TestExecuteWebSocketRun_HoldPeriodic_ReceivesComparablyToPassive is the A/B
+// form of the same property: a periodic sender and a passive receiver on the
+// same push stream should absorb frames at a comparable rate, since both only
+// read in their main loop. A large asymmetry means the interval is throttling
+// intake — which also makes the sender an artificial slow client, buffering
+// fan-out until the server drops it.
+func TestExecuteWebSocketRun_HoldPeriodic_ReceivesComparablyToPassive(t *testing.T) {
+	pushEvery := 20 * time.Millisecond
+
+	runOne := func(name string, intervalMS int, payload map[string]any) int {
+		srv, _ := newPushStreamAndCountServer(t, pushEvery)
+		r := newTestRunner()
+		plan := domexec.Plan{
+			RunID:           name,
+			TargetURL:       srv.URL,
+			DurationSeconds: 2,
+			LoadValue:       1,
+			Routes: []domexec.RouteDefinition{
+				{
+					Method:            "WS",
+					Path:              "/",
+					ReadTimeoutMS:     100,
+					MessageIntervalMS: intervalMS,
+					HoldConnection:    true,
+					BodyPayload:       payload,
+				},
+			},
+			WebSocketFailurePercentage: 100,
+		}
+		result, err := r.executeWebSocketRun(context.Background(), plan)
+		require.NoError(t, err)
+		require.Len(t, result.Routes, 1)
+		return result.Routes[0].MessageCount
+	}
+
+	passive := runOne("ab-passive", 0, nil)
+	periodic := runOne("ab-periodic", 500, map[string]any{"text_body": "ping"})
+
+	require.Greater(t, passive, 0, "passive receiver should absorb the push stream")
+	// Generous ratio: periodic does extra write work, so it may trail somewhat.
+	// The bug produces a ratio near 25x (≈100 vs ≈4), nowhere near 4x.
+	assert.Greater(t, periodic*4, passive,
+		"a periodic sender must absorb fan-out at a rate comparable to a passive receiver "+
+			"(passive=%d, periodic=%d). A large gap means message_interval is throttling reads, "+
+			"which also turns senders into slow clients", passive, periodic)
+}
+
+// TestExecuteWebSocketRun_HoldPeriodic_StillSendsOnCadence guards the other side
+// of the fix: removing the read-loop sleep must not disturb send pacing, which
+// holdPeriodicWriter owns. Interval 300ms over ~2s ⇒ several sends.
+func TestExecuteWebSocketRun_HoldPeriodic_StillSendsOnCadence(t *testing.T) {
+	srv, inbound := newPushStreamAndCountServer(t, 20*time.Millisecond)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "hold-periodic-send-cadence",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:            "WS",
+				Path:              "/",
+				ReadTimeoutMS:     100,
+				MessageIntervalMS: 300,
+				HoldConnection:    true,
+				BodyPayload:       map[string]any{"text_body": "ping"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	assert.GreaterOrEqual(t, inbound.Load(), int64(3),
+		"holdPeriodicWriter must keep sending on cadence regardless of read-loop pacing")
+	// Sends stay paced by the interval — the writer must not busy-loop.
+	assert.LessOrEqual(t, inbound.Load(), int64(20),
+		"sends must remain interval-paced, not fire per read")
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, 0, result.Routes[0].Failures, "periodic send over a held connection is not a failure")
+}
+
+// TestExecuteWebSocketRun_NonHold_IntervalStillPacesLoop pins the scope of the
+// fix. Outside hold mode the loop genuinely owns pacing — it sends, reads the
+// reply, then waits out message_interval — so the sleep must stay. Interval
+// 400ms over ~2s allows ~5 request/response cycles; without the sleep this
+// server would see far more.
+func TestExecuteWebSocketRun_NonHold_IntervalStillPacesLoop(t *testing.T) {
+	srv, inbound := newEchoAndCountServer(t)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "non-hold-interval-pacing",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:            "WS",
+				Path:              "/",
+				ReadTimeoutMS:     500,
+				MessageIntervalMS: 400,
+				// HoldConnection deliberately false → classic request/response.
+				BodyPayload: map[string]any{"text_body": "ping"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	_, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	assert.LessOrEqual(t, inbound.Load(), int64(12),
+		"non-hold mode must still be paced by message_interval (~2s/400ms ≈ 5 cycles); "+
+			"got %d, which means the pacing sleep was removed too broadly", inbound.Load())
+}
+
 // TestExecuteWebSocketRun_HoldConnection_ReconnectsOnServerClose verifies that
 // hold mode still reconnects on a *real* server close (here a 1008 policy
 // violation), so a VU keeps trying to maintain its held connection for the whole

@@ -1440,8 +1440,17 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 			}
 		}
 
-		// Sleep for message interval
-		if messageInterval > 0 {
+		// Sleep for message interval.
+		//
+		// This paces the classic request/response loop, where this loop owns
+		// sending: send → read reply → wait out the interval. It must NOT apply to
+		// holdPeriodic, where sending belongs to holdPeriodicWriter and this loop
+		// only reads — sleeping there clamps intake to one frame per interval
+		// regardless of how fast the server pushes, which both understates inbound
+		// throughput and turns the VU into a slow client whose buffered fan-out
+		// eventually gets it dropped. The sleep predates hold mode (it comes from
+		// the original request/response runner) and was simply never scoped to it.
+		if messageInterval > 0 && !holdPeriodic {
 			select {
 			case <-ctx.Done():
 				_ = conn.Close(closeCode, closeReason)
