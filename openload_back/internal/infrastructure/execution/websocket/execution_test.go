@@ -16,6 +16,7 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	"openload-backend/internal/infrastructure/execution/helpers/injector"
 )
 
 // newTestRunner builds a Runner suitable for unit tests.
@@ -243,7 +244,7 @@ func TestExecuteVU_PreScenarioHTTP_RecordsRequests(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker())
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters())
 
 	result := acc.toResult()
 	require.Len(t, result.Routes, 1, "pre-scenario route should be recorded")
@@ -282,7 +283,7 @@ func TestExecuteVU_PostScenarioHTTP_RecordsRequests(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker())
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters())
 
 	assert.True(t, postCalled, "post-scenario cleanup route should have been called")
 }
@@ -300,7 +301,7 @@ func TestExecuteVU_NoScenarios_ExitsCleanly(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker()) // should return immediately with no routes
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters()) // should return immediately with no routes
 
 	result := acc.toResult()
 	assert.Len(t, result.Routes, 0)

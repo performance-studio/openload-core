@@ -24,11 +24,16 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	"openload-backend/internal/infrastructure/execution/autoscale"
 	"openload-backend/internal/infrastructure/execution/helpers/injector"
 	"openload-backend/internal/infrastructure/execution/helpers/ramp"
 	execstatus "openload-backend/internal/infrastructure/execution/helpers/status"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 )
+
+// workerParkPollInterval is how often an RPS worker parked by the autoscaling
+// gate re-checks whether it has been reactivated.
+const workerParkPollInterval = 200 * time.Millisecond
 
 // routeRequestResult bundles the outcome of a single route execution.
 // Replaces the 8-value return tuple from executeRouteRequest.
@@ -48,6 +53,12 @@ type routeRequestResult struct {
 // Runner implements domain/execution.Runner for HTTP load tests.
 type Runner struct {
 	progressRegistry *infraexec.ProgressRegistry
+	// pressureSampler, when non-nil, overrides the default memory sampler used to
+	// drive RPS worker autoscaling. Tests inject a deterministic sampler here.
+	pressureSampler autoscale.Sampler
+	// autoscaleInterval overrides the autoscaling control interval (default 1s
+	// when zero). Tests set a small value to observe scaling within a short run.
+	autoscaleInterval time.Duration
 }
 
 func New(reg *infraexec.ProgressRegistry) *Runner {
@@ -739,6 +750,26 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 	slices.SortFunc(preScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
 	slices.SortFunc(postScenarios, func(a, b domexec.Scenario) int { return cmp.Compare(a.Order, b.Order) })
 
+	// RPS autoscaling: numWorkers is the ceiling requested (target RPS or an
+	// explicit MaxConcurrency). activeWorkers is the *live* in-flight ceiling: a
+	// background controller lowers it when the load generator itself is under
+	// memory/CPU pressure and raises it back toward numWorkers once pressure
+	// clears. Workers with index >= activeWorkers park (see the gate in the loop)
+	// rather than being torn down, so per-VU state survives a scale-down/up cycle.
+	// In workers mode the gate is inert (activeWorkers stays pinned at numWorkers).
+	var activeWorkers atomic.Int32
+	activeWorkers.Store(int32(numWorkers))
+	if loadMode == "rps" {
+		sampler := r.pressureSampler
+		if sampler == nil {
+			sampler = autoscale.NewMemorySampler(autoscale.DetectMemoryLimit())
+		}
+		controller := autoscale.NewController(numWorkers)
+		go autoscale.Run(ctx, controller, sampler, r.autoscaleInterval, func(w int) {
+			activeWorkers.Store(int32(w))
+		})
+	}
+
 	for workerIndex := 0; workerIndex < numWorkers; workerIndex++ {
 		workersGroup.Add(1)
 		go func(index int) {
@@ -791,6 +822,19 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 				case <-ctx.Done():
 					return
 				default:
+				}
+
+				// RPS autoscaling gate: a worker whose index is at or above the
+				// live ceiling parks briefly and skips this iteration, so the
+				// in-flight count follows activeWorkers without spawning or
+				// killing goroutines. It never holds a limiter token while parked.
+				if loadMode == "rps" && index >= int(activeWorkers.Load()) {
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(workerParkPollInterval):
+					}
+					continue
 				}
 
 				// Warmup metrics are now recorded along with main test metrics
@@ -897,8 +941,11 @@ func (r *Runner) executeHTTPRun(ctx context.Context, plan domexec.Plan) (domexec
 		if hookClient.Timeout == 0 {
 			hookClient.Timeout = 30 * time.Second
 		}
-		// Post-hook failure is non-fatal — log but don't abort.
-		if _, err := ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPostHook, preHookVars); err != nil {
+		// Post-hook failure is non-fatal — log but don't abort. Run it on a
+		// detached context (bounded by hookClient.Timeout) so cleanup still
+		// happens when the run's own context was cancelled by a force-stop —
+		// consistent with the WebSocket and composite runners.
+		if _, err := ExecuteGlobalHook(context.Background(), hookClient, *plan.GlobalPostHook, preHookVars); err != nil {
 			log.Printf("global post-hook warning: %v", err)
 		}
 	}
@@ -1231,7 +1278,9 @@ func ExecuteGlobalHook(ctx context.Context, client *http.Client, hook domexec.Gl
 	vars := make(map[string]string) // used for {{var}} template resolution between hook routes
 
 	// Seed with pre-hook variables so post-hooks can reference pre-hook values.
-	injector.InjectPreHookVars(vars, preHookVars)
+	// Hook routes run serially in this single goroutine, so a local counter set
+	// is sufficient (and keeps this hook's round-robin independent of the run).
+	injector.InjectPreHookVars(vars, preHookVars, injector.NewPreHookCounters())
 
 	// Resolve from: pre_hook references in hook routes (path_params, body_payload,
 	// headers, query_params) into values/strategy envelopes. This is the same
@@ -1281,7 +1330,13 @@ func ExecuteGlobalHook(ctx context.Context, client *http.Client, hook domexec.Gl
 			req.Header.Set("Content-Type", "application/json")
 		}
 		for k, v := range route.Headers {
-			resolved := domexec.ResolveTemplates(fmt.Sprint(v), vars)
+			// Resolve the {"values":[...],"strategy":...} envelope (produced by
+			// ResolvePreHookHeaders or a frontend multi-value header) the same way
+			// the main runner does, then substitute {{var}} placeholders from
+			// prior hook routes. Using fmt.Sprint(v) directly would stringify an
+			// envelope map into "map[strategy:... values:...]" garbage.
+			stableKey := route.Method + " " + route.Path + "|header|" + k
+			resolved := domexec.ResolveTemplates(injector.ResolveHeaderValue(v, stableKey, injector.NoRotateIdx), vars)
 			req.Header.Set(k, resolved)
 		}
 

@@ -29,9 +29,32 @@ const NoRotateIdx int64 = -1
 // goroutines advance independent counters without locking.
 var roundRobinCounters sync.Map // stableKey → *atomic.Int64
 
-// preHookCounters holds one *atomic.Int64 per pre-hook variable name so that
-// round-robin selection across VUs and iterations advances without locking.
-var preHookCounters sync.Map // varName → *atomic.Int64
+// PreHookCounters holds per-run round-robin counters for pre-hook array
+// variables, keyed by variable name.
+//
+// Scoping the counters to a single run — rather than a process-global map keyed
+// only by variable name — keeps concurrent runs and concurrent composite
+// sub-runs from interfering with each other's round-robin distribution, and
+// makes each run's selection start at a deterministic index (0). The zero value
+// is not usable; construct with NewPreHookCounters.
+type PreHookCounters struct {
+	counters sync.Map // varName → *atomic.Int64
+}
+
+// NewPreHookCounters returns an empty, run-scoped counter set. Share one
+// instance across all VUs of a single run so they advance the same counters.
+func NewPreHookCounters() *PreHookCounters { return &PreHookCounters{} }
+
+// next returns the next round-robin index in [0, n) for varName, advancing the
+// counter atomically. It returns 0 when n <= 0.
+func (c *PreHookCounters) next(varName string, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	actual, _ := c.counters.LoadOrStore(varName, new(atomic.Int64))
+	counter := actual.(*atomic.Int64)
+	return int(counter.Add(1)-1) % n
+}
 
 // ResolveParamValue extracts a typed string value from a plain or structured param.
 //
@@ -110,13 +133,17 @@ func pickFromList(values []string, strategy, stableKey string, rotateIdx int64) 
 // already exist in vars — per-VU extractors take priority over global pre-hook
 // values.
 //
-// Array values ([]interface{}) are selected round-robin via a global atomic
-// counter per variable name. Each call advances the counter and overwrites the
-// key in vars, enabling {{chat_ids}} in a WebSocket text_body to cycle through
-// pre-hook-extracted lists.
-func InjectPreHookVars(vars map[string]string, preHookVars domexec.PreHookResult) {
+// Array values ([]interface{}) are selected round-robin via the supplied
+// run-scoped counters (one atomic counter per variable name). Each call
+// advances the counter and overwrites the key in vars, enabling {{chat_ids}} in
+// a WebSocket text_body to cycle through pre-hook-extracted lists. When counters
+// is nil a throwaway set is used, so array selection starts fresh on every call.
+func InjectPreHookVars(vars map[string]string, preHookVars domexec.PreHookResult, counters *PreHookCounters) {
 	if len(preHookVars) == 0 {
 		return
+	}
+	if counters == nil {
+		counters = NewPreHookCounters()
 	}
 	for k, v := range preHookVars {
 		switch val := v.(type) {
@@ -136,10 +163,7 @@ func InjectPreHookVars(vars map[string]string, preHookVars domexec.PreHookResult
 			if len(val) == 0 {
 				continue
 			}
-			actual, _ := preHookCounters.LoadOrStore(k, new(atomic.Int64))
-			counter := actual.(*atomic.Int64)
-			idx := int(counter.Add(1)-1) % len(val)
-			vars[k] = fmt.Sprint(val[idx])
+			vars[k] = fmt.Sprint(val[counters.next(k, len(val))])
 		default:
 			if _, exists := vars[k]; !exists {
 				vars[k] = fmt.Sprintf("%v", val)

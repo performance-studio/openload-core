@@ -473,6 +473,28 @@ class LoadTestState(GrpcRouteState):
                 self.active_sub_run_index = len(self.sub_runs) - 1
             self._sync_sub_run_to_flat()
 
+    def move_sub_run(self, index: int, direction: int) -> None:
+        """Reorder a sub-run by swapping it with a neighbour.
+
+        direction is -1 to move left (earlier) or +1 to move right (later).
+        The active tab follows the sub-run it was pointing at so the user keeps
+        editing the same arm after a reorder.
+        """
+        target = index + direction
+        if not (0 <= index < len(self.sub_runs)):
+            return
+        if not (0 <= target < len(self.sub_runs)):
+            return
+        self._sync_flat_to_sub_run()
+        runs = list(self.sub_runs)
+        runs[index], runs[target] = runs[target], runs[index]
+        self.sub_runs = runs
+        if self.active_sub_run_index == index:
+            self.active_sub_run_index = target
+        elif self.active_sub_run_index == target:
+            self.active_sub_run_index = index
+        self._sync_sub_run_to_flat()
+
     def update_sub_run_name(self, index: int, name: str) -> None:
         if 0 <= index < len(self.sub_runs):
             sr = self.sub_runs[index]

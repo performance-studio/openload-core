@@ -250,7 +250,10 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 		if hookClient.Timeout == 0 {
 			hookClient.Timeout = 30 * time.Second
 		}
-		if _, err := httprunner.ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPostHook, preHookVars); err != nil {
+		// Detached context (bounded by hookClient.Timeout) so cleanup still runs
+		// when the composite run's context was cancelled — consistent with the
+		// HTTP and WebSocket runners.
+		if _, err := httprunner.ExecuteGlobalHook(context.Background(), hookClient, *plan.GlobalPostHook, preHookVars); err != nil {
 			log.Printf("global post-hook warning: %v", err)
 		}
 	}

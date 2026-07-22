@@ -525,7 +525,7 @@ func TestExecuteVU_WithWSRoute_RecordsExchanges(t *testing.T) {
 	// Short deadline so VU exits quickly after attempting the WS route.
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker())
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters())
 
 	result := acc.toResult()
 	assert.NotEmpty(t, result.Routes, "WS VU should have recorded route activity")
@@ -1420,7 +1420,7 @@ func TestExecuteVU_MixedRoutes_SkipsNonWSMainRoutes(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker())
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters())
 
 	// Completing without panic or hang is the key assertion.
 	result := acc.toResult()
@@ -1533,7 +1533,7 @@ func TestExecuteVU_WithPostScenario_RunsPostRoute(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker())
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters())
 
 	result := acc.toResult()
 	require.NotEmpty(t, result.Routes)
@@ -1577,7 +1577,7 @@ func TestExecuteVU_EmptyScenarioTargetURL_FallsBackToPlanURL(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker())
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters())
 
 	result := acc.toResult()
 	assert.NotEmpty(t, result.Routes)

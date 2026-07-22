@@ -1,6 +1,8 @@
 package postgres
 
 import (
+	"log"
+
 	domanalytics "openload-backend/internal/domain/analytics"
 	domdataset "openload-backend/internal/domain/dataset"
 	domproj "openload-backend/internal/domain/project"
@@ -57,13 +59,21 @@ func Migrate(db *gorm.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_api_request_logs_status_code ON api_request_logs(status_code)`,
 		// scheduled_runs.is_active — polled every tick by the scheduler
 		`CREATE INDEX IF NOT EXISTS idx_scheduled_runs_is_active ON scheduled_runs(is_active)`,
-		// scheduled_runs uniqueness — one active schedule per project/service/cron expression
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_runs_project_service_cron ON scheduled_runs (COALESCE(project_id, 0), COALESCE(service_id, 0), cron_expression) WHERE deleted_at IS NULL`,
 	}
 	for _, ddl := range indexes {
 		if err := db.Exec(ddl).Error; err != nil {
 			return err
 		}
+	}
+
+	// scheduled_runs uniqueness — one active schedule per project/service/cron
+	// expression. This is best-effort: a CREATE UNIQUE INDEX aborts if the table
+	// already holds duplicate rows, and a pre-existing duplicate must not block
+	// the entire migration (and therefore application boot). Log and continue so
+	// an operator can dedupe and let the next boot install the constraint.
+	uniqueScheduleIndex := `CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_runs_project_service_cron ON scheduled_runs (COALESCE(project_id, 0), COALESCE(service_id, 0), cron_expression) WHERE deleted_at IS NULL`
+	if err := db.Exec(uniqueScheduleIndex).Error; err != nil {
+		log.Printf("migrations: could not create unique index idx_scheduled_runs_project_service_cron (likely pre-existing duplicate active schedules); resolve duplicates to enforce it: %v", err)
 	}
 
 	// Data migration: normalize run status values to uppercase.

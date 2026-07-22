@@ -1057,7 +1057,7 @@ func TestPreHookValueToSlice_EmptyInterfaceSlice(t *testing.T) {
 func TestInjectPreHookVars_NilPreHookVars_NoOp(t *testing.T) {
 	t.Parallel()
 	vars := map[string]string{"existing": "val"}
-	InjectPreHookVars(vars, nil)
+	InjectPreHookVars(vars, nil, NewPreHookCounters())
 	assert.Equal(t, "val", vars["existing"])
 	assert.Len(t, vars, 1)
 }
@@ -1065,7 +1065,7 @@ func TestInjectPreHookVars_NilPreHookVars_NoOp(t *testing.T) {
 func TestInjectPreHookVars_EmptyPreHookVars_NoOp(t *testing.T) {
 	t.Parallel()
 	vars := map[string]string{"existing": "val"}
-	InjectPreHookVars(vars, domexec.PreHookResult{})
+	InjectPreHookVars(vars, domexec.PreHookResult{}, NewPreHookCounters())
 	assert.Equal(t, "val", vars["existing"])
 	assert.Len(t, vars, 1)
 }
@@ -1073,14 +1073,14 @@ func TestInjectPreHookVars_EmptyPreHookVars_NoOp(t *testing.T) {
 func TestInjectPreHookVars_ScalarString_InjectsWhenMissing(t *testing.T) {
 	t.Parallel()
 	vars := map[string]string{}
-	InjectPreHookVars(vars, domexec.PreHookResult{"token": "abc123"})
+	InjectPreHookVars(vars, domexec.PreHookResult{"token": "abc123"}, NewPreHookCounters())
 	assert.Equal(t, "abc123", vars["token"])
 }
 
 func TestInjectPreHookVars_ScalarString_DoesNotOverwrite(t *testing.T) {
 	t.Parallel()
 	vars := map[string]string{"token": "extracted-val"}
-	InjectPreHookVars(vars, domexec.PreHookResult{"token": "pre-hook-val"})
+	InjectPreHookVars(vars, domexec.PreHookResult{"token": "pre-hook-val"}, NewPreHookCounters())
 	assert.Equal(t, "extracted-val", vars["token"],
 		"extractors take priority over pre-hook vars")
 }
@@ -1088,44 +1088,85 @@ func TestInjectPreHookVars_ScalarString_DoesNotOverwrite(t *testing.T) {
 func TestInjectPreHookVars_ScalarFloat64(t *testing.T) {
 	t.Parallel()
 	vars := map[string]string{}
-	InjectPreHookVars(vars, domexec.PreHookResult{"count": float64(42)})
+	InjectPreHookVars(vars, domexec.PreHookResult{"count": float64(42)}, NewPreHookCounters())
 	assert.Equal(t, "42", vars["count"])
 }
 
 func TestInjectPreHookVars_ScalarBool(t *testing.T) {
 	t.Parallel()
 	vars := map[string]string{}
-	InjectPreHookVars(vars, domexec.PreHookResult{"enabled": true})
+	InjectPreHookVars(vars, domexec.PreHookResult{"enabled": true}, NewPreHookCounters())
 	assert.Equal(t, "true", vars["enabled"])
 }
 
 func TestInjectPreHookVars_Array_RoundRobin(t *testing.T) {
-	// Use a unique key per test run so global counter state from other tests
-	// doesn't affect assertions. Each test should start at the first element.
-	key := "ids_rr_" + t.Name()
+	t.Parallel()
+	// A run-scoped counter set makes selection deterministic: it always starts
+	// at the first element regardless of any other run's state.
+	counters := NewPreHookCounters()
+	key := "ids"
 	preHookVars := domexec.PreHookResult{
 		key: []interface{}{"a", "b", "c"},
 	}
 
 	vars := map[string]string{}
-	InjectPreHookVars(vars, preHookVars)
+	InjectPreHookVars(vars, preHookVars, counters)
 	assert.Equal(t, "a", vars[key])
 
-	InjectPreHookVars(vars, preHookVars)
+	InjectPreHookVars(vars, preHookVars, counters)
 	assert.Equal(t, "b", vars[key])
 
-	InjectPreHookVars(vars, preHookVars)
+	InjectPreHookVars(vars, preHookVars, counters)
 	assert.Equal(t, "c", vars[key])
 
 	// Wraps around
-	InjectPreHookVars(vars, preHookVars)
+	InjectPreHookVars(vars, preHookVars, counters)
 	assert.Equal(t, "a", vars[key])
+}
+
+func TestPreHookCounters_Next_NonPositiveN_ReturnsZero(t *testing.T) {
+	t.Parallel()
+	c := NewPreHookCounters()
+	assert.Equal(t, 0, c.next("x", 0))
+	assert.Equal(t, 0, c.next("x", -1))
+}
+
+func TestInjectPreHookVars_Array_NilCounters_StartsFresh(t *testing.T) {
+	t.Parallel()
+	// A nil counter set falls back to a throwaway set per call, so array
+	// selection restarts at the first element every time.
+	preHookVars := domexec.PreHookResult{"ids": []interface{}{"a", "b", "c"}}
+	for i := 0; i < 3; i++ {
+		vars := map[string]string{}
+		InjectPreHookVars(vars, preHookVars, nil)
+		assert.Equal(t, "a", vars["ids"])
+	}
+}
+
+func TestInjectPreHookVars_Array_CounterIsolationBetweenRuns(t *testing.T) {
+	t.Parallel()
+	// Two independent counter sets (two runs) must not interfere: each starts
+	// its round-robin at index 0. This is the guarantee that a process-global
+	// counter keyed only by variable name failed to provide.
+	preHookVars := domexec.PreHookResult{"ids": []interface{}{"a", "b", "c"}}
+	runA := NewPreHookCounters()
+	runB := NewPreHookCounters()
+
+	varsA := map[string]string{}
+	InjectPreHookVars(varsA, preHookVars, runA)
+	InjectPreHookVars(varsA, preHookVars, runA) // advance run A to "b"
+	assert.Equal(t, "b", varsA["ids"])
+
+	// Run B is untouched by run A's advances.
+	varsB := map[string]string{}
+	InjectPreHookVars(varsB, preHookVars, runB)
+	assert.Equal(t, "a", varsB["ids"], "run B must start fresh at index 0")
 }
 
 func TestInjectPreHookVars_Array_Empty_NoOp(t *testing.T) {
 	t.Parallel()
 	vars := map[string]string{"other": "val"}
-	InjectPreHookVars(vars, domexec.PreHookResult{"ids": []interface{}{}})
+	InjectPreHookVars(vars, domexec.PreHookResult{"ids": []interface{}{}}, NewPreHookCounters())
 	assert.Equal(t, "val", vars["other"])
 	assert.NotContains(t, vars, "ids")
 }
@@ -1136,47 +1177,49 @@ func TestInjectPreHookVars_Array_Overwrites(t *testing.T) {
 	// for round-robin cycling.
 	key := "ids_ow_" + t.Name()
 	vars := map[string]string{key: "old"}
-	InjectPreHookVars(vars, domexec.PreHookResult{key: []interface{}{"new"}})
+	InjectPreHookVars(vars, domexec.PreHookResult{key: []interface{}{"new"}}, NewPreHookCounters())
 	assert.Equal(t, "new", vars[key])
 }
 
 func TestInjectPreHookVars_Mixed_ScalarsAndArrays(t *testing.T) {
 	t.Parallel()
-	chatKey := "chat_ids_mixed_" + t.Name()
+	counters := NewPreHookCounters()
+	chatKey := "chat_ids"
 	preHookVars := domexec.PreHookResult{
-		"token":   "secret",
-		chatKey:   []interface{}{"c1", "c2"},
+		"token": "secret",
+		chatKey: []interface{}{"c1", "c2"},
 	}
 	vars := map[string]string{}
-	InjectPreHookVars(vars, preHookVars)
+	InjectPreHookVars(vars, preHookVars, counters)
 	assert.Equal(t, "secret", vars["token"])
 	assert.Equal(t, "c1", vars[chatKey])
 
 	// Second injection: token stays (scalar, already exists), chatKey advances
-	InjectPreHookVars(vars, preHookVars)
+	InjectPreHookVars(vars, preHookVars, counters)
 	assert.Equal(t, "secret", vars["token"], "scalar should not be overwritten")
 	assert.Equal(t, "c2", vars[chatKey], "array should advance")
 }
 
 func TestInjectPreHookVars_MultipleArrays(t *testing.T) {
 	t.Parallel()
-	aKey := "a_ma_" + t.Name()
-	bKey := "b_ma_" + t.Name()
+	counters := NewPreHookCounters()
+	aKey := "a_ma"
+	bKey := "b_ma"
 	preHookVars := domexec.PreHookResult{
 		aKey: []interface{}{"a1", "a2"},
 		bKey: []interface{}{"b1", "b2", "b3"},
 	}
 	vars := map[string]string{}
-	InjectPreHookVars(vars, preHookVars)
+	InjectPreHookVars(vars, preHookVars, counters)
 	assert.Equal(t, "a1", vars[aKey])
 	assert.Equal(t, "b1", vars[bKey])
 
-	InjectPreHookVars(vars, preHookVars)
+	InjectPreHookVars(vars, preHookVars, counters)
 	assert.Equal(t, "a2", vars[aKey])
 	assert.Equal(t, "b2", vars[bKey])
 
 	// a wraps, b continues
-	InjectPreHookVars(vars, preHookVars)
+	InjectPreHookVars(vars, preHookVars, counters)
 	assert.Equal(t, "a1", vars[aKey])
 	assert.Equal(t, "b3", vars[bKey])
 }
@@ -1186,14 +1229,14 @@ func TestInjectPreHookVars_DefaultType_Int(t *testing.T) {
 	// Non-string/non-float/non-bool/non-array types hit the default branch,
 	// which uses fmt.Sprintf to convert the value.
 	vars := map[string]string{}
-	InjectPreHookVars(vars, domexec.PreHookResult{"count": int(7)})
+	InjectPreHookVars(vars, domexec.PreHookResult{"count": int(7)}, NewPreHookCounters())
 	assert.Equal(t, "7", vars["count"])
 }
 
 func TestInjectPreHookVars_DefaultType_DoesNotOverwrite(t *testing.T) {
 	t.Parallel()
 	vars := map[string]string{"count": "existing"}
-	InjectPreHookVars(vars, domexec.PreHookResult{"count": int(99)})
+	InjectPreHookVars(vars, domexec.PreHookResult{"count": int(99)}, NewPreHookCounters())
 	assert.Equal(t, "existing", vars["count"],
 		"default-type values follow the same no-overwrite rule as scalars")
 }

@@ -81,51 +81,51 @@ type PreHookResult map[string]any
 // GlobalHook describes a one-shot setup or teardown phase that runs once per
 // entire load test — not per-VU. Routes may be HTTP, WebSocket, or gRPC.
 type GlobalHook struct {
-	Kind           string            // "http", "websocket", or "grpc"
-	TargetURL      string            // may differ from plan.TargetURL
-	TimeoutSeconds int               // per-route timeout; 0 = default (30s)
-	RetryCount     int               // retries on failure; 0 = no retry
-	AbortOnFailure bool              // pre-hook: abort entire run on failure
+	Kind           string // "http", "websocket", or "grpc"
+	TargetURL      string // may differ from plan.TargetURL
+	TimeoutSeconds int    // per-route timeout; 0 = default (30s)
+	RetryCount     int    // retries on failure; 0 = no retry
+	AbortOnFailure bool   // pre-hook: abort entire run on failure
 	Routes         []RouteDefinition
 }
 
 // SubRun describes one arm of a composite load test.
 type SubRun struct {
-	Name              string
-	Kind              string
-	TargetURL         string
-	LoadMode          string
-	LoadValue         int
-	MaxConcurrency    int
-	RampUpSeconds     int
-	DurationSeconds   int
-	WarmupDurationSec int
-	WarmupRPS         int
-	WarmupWorkers     int
+	Name                       string
+	Kind                       string
+	TargetURL                  string
+	LoadMode                   string
+	LoadValue                  int
+	MaxConcurrency             int
+	RampUpSeconds              int
+	DurationSeconds            int
+	WarmupDurationSec          int
+	WarmupRPS                  int
+	WarmupWorkers              int
 	WebSocketFailurePercentage int
-	StartAfterSeconds int // delay from composite-run start
-	Routes            []RouteDefinition
-	Scenarios         []Scenario // per-VU pre/post within this sub-run
+	StartAfterSeconds          int // delay from composite-run start
+	Routes                     []RouteDefinition
+	Scenarios                  []Scenario // per-VU pre/post within this sub-run
 }
 
 // Plan is the protocol-agnostic description of a load test to execute.
 type Plan struct {
-	RunID                       string // Populated by usecase before Execute(); used for progress registration
-	Kind                        string
-	TargetURL                   string
-	LoadProfile                 string
-	LoadMode                    string // LoadModeWorkers or LoadModeRPS
-	LoadValue                   int    // concurrency count (workers mode) or target RPS (rps mode)
-	MaxConcurrency              int    // RPS mode: worker-pool size (in-flight ceiling). 0 = auto, see ResolveRPSWorkers
-	RampUpSeconds               int
-	DurationSeconds             int
-	Routes                      []RouteDefinition
-	Scenarios                   []Scenario // pre/post scenarios; main routes live in Routes
-	WarmupDurationSec           int        // Duration of warmup phase in seconds (0 = no warmup)
-	WarmupRPS                   int        // Requests per second during warmup (0 = auto: min 2 or 10% of LoadValue)
-	WarmupWorkers               int        // Workers (concurrency) during warmup (0 = auto: min 2 or 10% of LoadValue)
-	WebSocketFailurePercentage  int        // WebSocket: failure threshold (default 5); test fails if failures > threshold
-	DatasetRows                 []map[string]string // Pre-loaded dataset rows; VU-N gets rows[N % len] at startup
+	RunID                      string // Populated by usecase before Execute(); used for progress registration
+	Kind                       string
+	TargetURL                  string
+	LoadProfile                string
+	LoadMode                   string // LoadModeWorkers or LoadModeRPS
+	LoadValue                  int    // concurrency count (workers mode) or target RPS (rps mode)
+	MaxConcurrency             int    // RPS mode: requested worker-pool ceiling (in-flight cap). 0 = auto, see ResolveRPSWorkers. The live ceiling adapts downward under load-generator resource pressure (see package autoscale) and back up when it clears.
+	RampUpSeconds              int
+	DurationSeconds            int
+	Routes                     []RouteDefinition
+	Scenarios                  []Scenario          // pre/post scenarios; main routes live in Routes
+	WarmupDurationSec          int                 // Duration of warmup phase in seconds (0 = no warmup)
+	WarmupRPS                  int                 // Requests per second during warmup (0 = auto: min 2 or 10% of LoadValue)
+	WarmupWorkers              int                 // Workers (concurrency) during warmup (0 = auto: min 2 or 10% of LoadValue)
+	WebSocketFailurePercentage int                 // WebSocket: failure threshold (default 5); test fails if failures > threshold
+	DatasetRows                []map[string]string // Pre-loaded dataset rows; VU-N gets rows[N % len] at startup
 
 	// Global hooks — execute once per entire run, not per-VU.
 	GlobalPreHook  *GlobalHook   // one-shot setup before any VU starts; abort on failure
@@ -153,13 +153,13 @@ type RouteDefinition struct {
 	Extractors        []Extractor
 	Injections        []Injection
 	Validators        []Validator // WebSocket/HTTP: validate response matches criteria
-	MessageIntervalMS  int         // WebSocket: delay between message iterations (ms); 0 = no delay
-	ReadTimeoutMS      int         // WebSocket: timeout waiting for server response (ms); 0 = 5000
-	TimeoutMS          int         // HTTP/gRPC: request timeout in milliseconds; 0 = use default (10s)
-	RotateOnReconnect  bool        // WebSocket: re-resolve round-robin params on every reconnect (token rotation)
-	CloseCode          int         // WebSocket: close frame status code (0 = 1000 Normal Closure)
-	CloseReason        string      // WebSocket: close frame reason text (max 123 bytes)
-	HoldConnection     bool        // WebSocket: hold a passive connection open until the run ends instead of reconnecting on idle read-timeout
+	MessageIntervalMS int         // WebSocket: delay between message iterations (ms); 0 = no delay
+	ReadTimeoutMS     int         // WebSocket: timeout waiting for server response (ms); 0 = 5000
+	TimeoutMS         int         // HTTP/gRPC: request timeout in milliseconds; 0 = use default (10s)
+	RotateOnReconnect bool        // WebSocket: re-resolve round-robin params on every reconnect (token rotation)
+	CloseCode         int         // WebSocket: close frame status code (0 = 1000 Normal Closure)
+	CloseReason       string      // WebSocket: close frame reason text (max 123 bytes)
+	HoldConnection    bool        // WebSocket: hold a passive connection open until the run ends instead of reconnecting on idle read-timeout
 }
 
 type BodyParam struct {
@@ -190,9 +190,9 @@ type Validator struct {
 }
 
 const (
-	ValidatorTypeRegex   = "regex"
+	ValidatorTypeRegex    = "regex"
 	ValidatorTypeJSONPath = "jsonpath"
-	ValidatorTypeExact   = "exact"
+	ValidatorTypeExact    = "exact"
 )
 
 type Scenario struct {

@@ -663,6 +663,9 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 	activeUsers := atomic.Int32{}
 	var wg sync.WaitGroup
 
+	// Run-scoped counters for pre-hook array round-robin, shared by every VU.
+	preHookCounters := injector.NewPreHookCounters()
+
 	// ── Global Pre-Hook (one-shot, before any VU) ──────────────────────
 	preHookVars := plan.PreHookVars
 	if preHookVars == nil {
@@ -725,7 +728,7 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 
 			ws := &workerState{id: vuID, transport: newWSTransport()}
 			defer ws.transport.CloseIdleConnections()
-			r.executeVU(ctx, plan, accumulator, &activeUsers, durationSec, ws)
+			r.executeVU(ctx, plan, accumulator, &activeUsers, durationSec, ws, preHookCounters)
 		}(i)
 	}
 
@@ -838,13 +841,15 @@ func (b *backoff) next() time.Duration {
 
 func (b *backoff) reset() { b.attempt = 0 }
 
-func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccumulator, activeUsers *atomic.Int32, durationSec int, ws *workerState) {
+func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccumulator, activeUsers *atomic.Int32, durationSec int, ws *workerState, preHookCounters *injector.PreHookCounters) {
 	vars := make(map[string]string)
 
 	// Inject global pre-hook variables so that {{var_name}} placeholders in
 	// text_body, headers, and other template fields resolve correctly.
 	// Scalar values seed the map; array values use round-robin across calls.
-	injector.InjectPreHookVars(vars, plan.PreHookVars)
+	// The counter set is shared across all VUs of this run so the round-robin
+	// distribution is isolated from other concurrent runs and starts at index 0.
+	injector.InjectPreHookVars(vars, plan.PreHookVars, preHookCounters)
 
 	// Execute pre-scenarios (setup/auth)
 	for _, scenario := range plan.Scenarios {
@@ -1634,4 +1639,3 @@ func buildWebSocketRouteURL(baseURL string, route domexec.RouteDefinition, rotat
 	}
 	return parsedURL.String(), nil
 }
-
