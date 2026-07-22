@@ -182,6 +182,17 @@ hook-extracted variables are available to **all** VUs (not just one). This enabl
 powerful patterns like seeding a set of chat IDs once, then distributing them across
 VUs via path params.
 
+A few guarantees worth knowing:
+
+- **Shared across sub-runs.** In a [composite run](composite-runs.md) the global
+  hooks run once for the *whole* composite, and their extracted variables reach every
+  sub-run.
+- **Isolated round-robin.** When a pre-hook array is distributed round-robin, the
+  counter is scoped to the run — each run starts at the first element, so concurrent
+  runs never skew each other's distribution.
+- **Cleanup always runs.** The post-hook executes on a detached context, so teardown
+  still happens even if the run was stopped early.
+
 ---
 
 ## Dynamic Path Params from Pre-Hook
@@ -238,19 +249,22 @@ converted to an inline value list with the chosen strategy (round-robin or rando
 
 ## Composite Runs (orchestrated multi-protocol tests)
 
-A **composite run** bundles multiple sub-runs (HTTP + WebSocket, staggered start)
-under one test configuration, replacing external shell scripts like `run.sh`.
+A **composite run** bundles multiple sub-runs (e.g. HTTP + WebSocket, with staggered
+starts) under one test configuration and merges them into a single result.
 
 ```
 Composite Run
+  ├─ Global Pre-Hook         (seed topology, 1 call)
   ├─ Sub-Run "ws-receivers"  (kind: websocket, start: 0s,  duration: 180s)
   ├─ Sub-Run "http-sender"   (kind: http,      start: 25s, duration: 155s)
   └─ Global Post-Hook        (cleanup, 1 call)
 ```
 
-Each sub-run has its own `kind`, `target_url`, `load_shape`, `routes`, and
-`start_after_seconds` delay. Global pre/post hooks are shared across all sub-runs.
+Each sub-run has its own `kind`, `target_url`, load config, `routes`, per-VU
+scenarios, and `start_after_seconds` delay. The global pre/post hooks (and their
+extracted variables) are shared across all sub-runs.
 
-> **Status:** composite runs are supported at the API/backend level (`kind: "composite"`).
-> Full UI editor (sub-run tabs + timeline) is planned for a future release. To use
-> composite runs today, send a JSON payload directly to `POST /api/v1/runs`.
+Enable it with the **Composite** toggle on the Create Test page: add a sub-run per
+workload, reorder them with the ◀/▶ controls, and watch the timeline strip. The full
+guide — staggered starts, adaptive RPS concurrency, and how the merged metrics are
+prefixed by sub-run name — is in **[composite-runs.md](composite-runs.md)**.

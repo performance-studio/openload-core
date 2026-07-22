@@ -877,7 +877,9 @@ def global_load_config_card() -> rx.Component:
                         "Max Concurrency",
                         "In-flight request ceiling. Target RPS is only reachable "
                         "while latency stays under this/RPS seconds. Blank = one "
-                        "worker per unit of target RPS (a 1s latency budget).",
+                        "worker per unit of target RPS (a 1s latency budget). "
+                        "Adaptive: backs off under generator memory/CPU pressure and "
+                        "probes back up when it clears.",
                         rx.input(
                             value=LoadTestState.max_concurrency,
                             type="number",
