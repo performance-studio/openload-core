@@ -135,7 +135,7 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 	// This works for streaming runners (HTTP, WebSocket).
 	// Runners that don't register a SnapshotProvider won't appear here.
 	if snapshot, ok := u.progressRegistry.GetSnapshot(runID); ok {
-		return &RunProgressResponse{
+		resp := &RunProgressResponse{
 			RunID:         runID,
 			Status:        domanalytics.RunStatusRunning,
 			ElapsedSec:    snapshot.ElapsedSec,
@@ -145,7 +145,22 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 			History:       downsampleHistory(snapshot.History, 300),
 			Routes:        snapshot.Routes,
 			ErrorEvents:   snapshot.RecentErrors,
-		}, nil
+		}
+		for _, ss := range snapshot.SubRunSnapshots {
+			resp.SubRunProgress = append(resp.SubRunProgress, SubRunProgressItem{
+				Name:          ss.Name,
+				RunID:         "", // sub-run run IDs are internal; omit from response
+				Status:        domanalytics.RunStatusRunning,
+				ElapsedSec:    ss.ElapsedSec,
+				DurationSec:   ss.DurationSec,
+				TotalRequests: ss.TotalRequests,
+				TotalFailures: ss.TotalFailures,
+				History:       downsampleHistory(ss.History, 120),
+				Routes:        ss.Routes,
+				ErrorEvents:   ss.RecentErrors,
+			})
+		}
+		return resp, nil
 	}
 
 	// Run is not in active registry; fetch from Postgres/ClickHouse.

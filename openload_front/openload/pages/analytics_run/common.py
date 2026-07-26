@@ -236,7 +236,14 @@ def run_info_grid() -> rx.Component:
             rx.divider(),
             # Stats grid
             rx.grid(
-                info_stat("Test Run Name", RunAnalyticsState.run_name),
+                rx.vstack(
+                    rx.text("Test Run Name", size="2", color=rx.color("gray", 11)),
+                    rx.hstack(
+                        rx.text(RunAnalyticsState.run_name, size="4", weight="bold"),
+                        protocol_badge(RunAnalyticsState.run_data.kind),
+                        spacing="2",
+                    ),
+                ),
                 info_stat(
                     "Total Requests",
                     RunAnalyticsState.total_requests,
@@ -330,6 +337,62 @@ def run_info_grid() -> rx.Component:
                 ),
                 spacing="2",
                 width="100%",
+            ),
+            # ── Sub-run breakdown (composite runs only) ────────────────────
+            rx.cond(
+                RunAnalyticsState.is_composite_run,
+                rx.vstack(
+                    rx.divider(),
+                    rx.text("Sub-Run Breakdown", size="3", weight="bold"),
+                    rx.cond(
+                        RunAnalyticsState.is_run_live,
+                        rx.foreach(
+                            RunAnalyticsState.sub_run_progress,
+                            lambda sr: rx.vstack(
+                                rx.hstack(
+                                    rx.text(sr.name, size="2", weight="bold"),
+                                    rx.text(sr.elapsed_sec, size="1", color=rx.color("gray", 10)),
+                                    rx.text(" / ", size="1", color=rx.color("gray", 10)),
+                                    rx.text(sr.duration_sec, size="1", color=rx.color("gray", 10)),
+                                    rx.text("s", size="1", color=rx.color("gray", 10)),
+                                    spacing="1",
+                                ),
+                                rx.hstack(
+                                    rx.text(sr.total_requests, size="1"),
+                                    rx.text(" req, ", size="1", color=rx.color("gray", 10)),
+                                    rx.text(sr.total_failures, size="1"),
+                                    rx.text(" fail", size="1", color=rx.color("gray", 10)),
+                                    spacing="1",
+                                ),
+                                rx.progress(
+                                    value=rx.cond(
+                                        sr.duration_sec > 0,
+                                        (sr.elapsed_sec * 100) / sr.duration_sec,
+                                        0,
+                                    ),
+                                    size="1",
+                                    width="100%",
+                                ),
+                                spacing="1",
+                                padding_y="0.25rem",
+                            ),
+                        ),
+                        rx.foreach(
+                            RunAnalyticsState.sub_run_groups,
+                            lambda group: rx.hstack(
+                                rx.badge(
+                                    group["name"],
+                                    size="2",
+                                    color_scheme="amber",
+                                    variant="soft",
+                                ),
+                                spacing="2",
+                                padding_y="0.5rem",
+                            ),
+                        ),
+                    ),
+                    width="100%",
+                ),
             ),
             spacing="4",
             width="100%",

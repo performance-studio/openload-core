@@ -84,6 +84,7 @@ func (s *compositeProgressState) get(runID string) (domexec.RunSnapshot, bool) {
 
 func (p *compositeProgressProvider) Snapshot() domexec.RunSnapshot {
 	mergedSnapshots := make([]namedSnapshot, 0, len(p.subRuns))
+	var subRunSnapshots []domexec.SubRunSnapshot
 	elapsedSec := int(time.Since(p.startedAt).Seconds())
 	activeRunIDs := make(map[string]struct{}, len(p.subRuns))
 	for _, subRun := range p.subRuns {
@@ -96,6 +97,16 @@ func (p *compositeProgressProvider) Snapshot() domexec.RunSnapshot {
 			elapsedSec = snapshot.ElapsedSec
 		}
 		mergedSnapshots = append(mergedSnapshots, namedSnapshot{name: subRun.name, snapshot: snapshot})
+		subRunSnapshots = append(subRunSnapshots, domexec.SubRunSnapshot{
+			Name:          subRun.name,
+			ElapsedSec:    snapshot.ElapsedSec,
+			DurationSec:   snapshot.DurationSec,
+			TotalRequests: snapshot.TotalRequests,
+			TotalFailures: snapshot.TotalFailures,
+			History:       snapshot.History,
+			Routes:        snapshot.Routes,
+			RecentErrors:  snapshot.RecentErrors,
+		})
 	}
 	for _, subRun := range p.subRuns {
 		if _, ok := activeRunIDs[subRun.runID]; ok {
@@ -112,8 +123,20 @@ func (p *compositeProgressProvider) Snapshot() domexec.RunSnapshot {
 			elapsedSec = snapshot.ElapsedSec
 		}
 		mergedSnapshots = append(mergedSnapshots, namedSnapshot{name: subRun.name, snapshot: snapshot})
+		subRunSnapshots = append(subRunSnapshots, domexec.SubRunSnapshot{
+			Name:          subRun.name,
+			ElapsedSec:    snapshot.ElapsedSec,
+			DurationSec:   snapshot.DurationSec,
+			TotalRequests: snapshot.TotalRequests,
+			TotalFailures: snapshot.TotalFailures,
+			History:       snapshot.History,
+			Routes:        snapshot.Routes,
+			RecentErrors:  snapshot.RecentErrors,
+		})
 	}
-	return mergeProgressSnapshots(elapsedSec, p.durationSec, mergedSnapshots)
+	result := mergeProgressSnapshots(elapsedSec, p.durationSec, mergedSnapshots)
+	result.SubRunSnapshots = subRunSnapshots
+	return result
 }
 
 // Execute runs the composite plan: global pre-hook → sub-runs (staggered) → global post-hook.

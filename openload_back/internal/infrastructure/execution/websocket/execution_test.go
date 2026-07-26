@@ -818,11 +818,11 @@ func TestExecuteWebSocketRun_HoldConnection_ReconnectsOnServerClose(t *testing.T
 	assert.GreaterOrEqual(t, rr.HandshakeCount, 2, "VU should reconnect on real server close to maintain load")
 }
 
-// ── Regression: composite sub-run PreHookVars clobber ───────────────────────
-// See docs/BUG_composite_prehookvars_clobber.md. A composite run injects
-// pre-hook vars into Plan.PreHookVars and leaves Plan.GlobalPreHook nil (the
-// composite runner owns hook execution). The WS sub-runner must not overwrite
-// that field with an empty result when it has no hook of its own to run.
+// ── Regression: composite sub-run PreHookVars ───────────────────────────────
+// A composite run injects pre-hook vars into Plan.PreHookVars and leaves
+// Plan.GlobalPreHook nil (the composite runner owns hook execution). The WS
+// sub-runner must not overwrite that field with an empty result when it has no
+// hook of its own to run.
 
 func TestExecuteWebSocketRun_CompositeInjectedPreHookVars_ResolveInTextBody(t *testing.T) {
 	srv, got := newExpectMessageThenHoldServer(t)

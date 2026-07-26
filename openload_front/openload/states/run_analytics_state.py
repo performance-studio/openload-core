@@ -17,7 +17,7 @@ from ..core.services.analytics_service import (
     get_run,
 )
 from ..shared.constants.run_status import TERMINAL_STATUSES
-from ..shared.models import RequestStatEntity, RunEntity
+from ..shared.models import RequestStatEntity, RunEntity, SubRunProgressEntity
 from ..shared.utils.formatting import format_json
 
 
@@ -96,6 +96,7 @@ class RunAnalyticsState(rx.State):
     error_page: int = 0  # Current page in the failure log (0-indexed, 25 per page)
     error_logs_page: int = 0  # Current page for aggregated error logs pagination
     _error_refresh_running: bool = False
+    sub_run_progress: list[SubRunProgressEntity] = []  # Composite: per-sub-run live progress
 
     @rx.var
     def query_run_id(self) -> str:
@@ -219,6 +220,9 @@ class RunAnalyticsState(rx.State):
                         self.error_events_total = error_events_total_live
                     if request_stats is not None:
                         self.request_stats = request_stats
+                    # Composite: per-sub-run live progress.
+                    if getattr(data, "sub_run_progress", None) is not None:
+                        self.sub_run_progress = data.sub_run_progress
 
                     # Update live counters; accurate aggregate stats (min/max/avg/median)
                     # come from the final DB reload below — don't compute them from the snapshot.
@@ -458,6 +462,36 @@ class RunAnalyticsState(rx.State):
         if self.run_data is not None and self.run_data.kind.lower() == "websocket":
             return True
         return any((s.type or "").upper() == "WS" for s in (self.request_stats or []))
+
+    @rx.var
+    def is_composite_run(self) -> bool:
+        """True when the loaded run is a composite run (multiple sub-runs)."""
+        return self.run_data is not None and self.run_data.kind.lower() == "composite"
+
+    @rx.var
+    def sub_run_groups(self) -> list[dict]:
+        """For composite runs, group request stats by sub-run name prefix.
+
+        Each item is a dict with:
+          - name: sub-run name extracted from the "name::/path" prefix
+          - stats: list of RequestStatEntity belonging to that sub-run
+        Non-composite runs return an empty list.
+        """
+        if not self.is_composite_run or not self.request_stats:
+            return []
+        groups: dict[str, list[RequestStatEntity]] = {}
+        ungrouped: list[RequestStatEntity] = []
+        for s in self.request_stats:
+            name = s.name or ""
+            if "::" in name:
+                prefix, _ = name.split("::", 1)
+                groups.setdefault(prefix, []).append(s)
+            else:
+                ungrouped.append(s)
+        result = [{"name": k, "stats": v} for k, v in groups.items()]
+        if ungrouped:
+            result.append({"name": "(other)", "stats": ungrouped})
+        return result
 
     @rx.var
     def has_websocket_stats(self) -> bool:

@@ -318,13 +318,13 @@ func TestResponseBodyCapturedOnFailure(t *testing.T) {
 	assert.True(t, strings.Contains(evt.ResponseBody, "invalid_token"), "response body not captured: got %q", evt.ResponseBody)
 }
 
-// ── Regression: composite sub-run PreHookVars clobber ───────────────────────
-// See docs/BUG_composite_prehookvars_clobber.md. A composite run injects
-// pre-hook vars into Plan.PreHookVars and leaves Plan.GlobalPreHook nil (the
-// composite runner owns hook execution). The HTTP sub-runner must not
-// overwrite that field with an empty result when it has no hook of its own to
-// run — otherwise Resolve*BodyPayload/PathParams/Headers/QueryParams never see
-// the composite-injected values and "from":"pre_hook" envelopes never resolve.
+// ── Regression: composite sub-run PreHookVars ───────────────────────────────
+// A composite run injects pre-hook vars into Plan.PreHookVars and leaves
+// Plan.GlobalPreHook nil (the composite runner owns hook execution). The HTTP
+// sub-runner must not overwrite that field with an empty result when it has no
+// hook of its own to run — otherwise Resolve*BodyPayload/PathParams/Headers/
+// QueryParams never see the composite-injected values and "from":"pre_hook"
+// envelopes never resolve.
 func TestExecuteHTTPRun_CompositeInjectedPreHookVars_ResolveInBodyPayload(t *testing.T) {
 	t.Parallel()
 

@@ -520,6 +520,59 @@ func TestExecute_TwoSubRuns_BothSuccess(t *testing.T) {
 	require.Len(t, result.Routes, 2)
 }
 
+func TestExecute_GRPCSubRun_Success(t *testing.T) {
+	t.Parallel()
+	registry := infraexec.NewRegistry()
+	registry.Register("grpc", &stubRunner{
+		result: domexec.Result{
+			Status:    domanalytics.RunStatusCompleted,
+			SLAPassed: 1,
+			Routes: []domexec.RouteResult{
+				{Method: "GRPC", Path: "/svc/Method", Requests: 30, Failures: 0},
+			},
+		},
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		SubRuns: []domexec.SubRun{
+			{Name: "grpc-arm", Kind: "grpc", TargetURL: "grpc://example.com:50051", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GRPC", Path: "/svc/Method"}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, "grpc-arm::/svc/Method", result.Routes[0].Path)
+	assert.Equal(t, 30, result.Routes[0].Requests)
+}
+
+func TestExecute_GRPCSubRun_Failure_MarksCompositeFailed(t *testing.T) {
+	t.Parallel()
+	registry := infraexec.NewRegistry()
+	registry.Register("grpc", &stubRunner{
+		result: domexec.Result{
+			Status: domanalytics.RunStatusFailed,
+			Routes: []domexec.RouteResult{
+				{Method: "GRPC", Path: "/svc/Method", Requests: 10, Failures: 5},
+			},
+		},
+	})
+	runner := New(registry)
+
+	plan := domexec.Plan{
+		Kind: domexec.KindComposite,
+		SubRuns: []domexec.SubRun{
+			{Name: "grpc-arm", Kind: "grpc", TargetURL: "grpc://example.com:50051", LoadValue: 1, DurationSeconds: 1, Routes: []domexec.RouteDefinition{{Method: "GRPC", Path: "/svc/Method"}}},
+		},
+	}
+	result, err := runner.Execute(context.Background(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, domanalytics.RunStatusFailed, result.Status)
+	assert.Equal(t, 5, result.Routes[0].Failures)
+}
+
 func TestExecute_SubRunWithStartDelay(t *testing.T) {
 	t.Parallel()
 	registry := infraexec.NewRegistry()

@@ -7,6 +7,7 @@ from .entities import (
     RunEntity,
     RunProgressEntity,
     ScheduledRunEntity,
+    SubRunProgressEntity,
 )
 from .load_test_config import (
     BODY_CONTENT_TYPE_OPTIONS,

@@ -180,6 +180,20 @@ sub-runs sharing a name will have their metrics merged together.
   the shared global hooks — exactly as it will be submitted.
 - Composite runs can be **single** or **scheduled** like any other run.
 
+### Scheduled composite runs
+
+Scheduled composite runs store the full `sub_runs` configuration as JSON alongside
+the cron expression. When the scheduler ticks, it rehydrates the sub-runs and
+dispatches them through the same composite runner pipeline.
+
+> **Migration note:** The `SubRun` struct fields are serialised as JSON. If new
+> fields are added to `SubRunRequest` in a future release, existing scheduled
+> composite runs will use zero-value defaults for those fields on the next tick
+> (Go's `json.Unmarshal` default). No data loss occurs, but re-saving a scheduled
+> run created before the field was added will preserve only the fields known at
+> save time. Plan explicit migration if a new field is required rather than
+> optional.
+
 ---
 
 ## Troubleshooting

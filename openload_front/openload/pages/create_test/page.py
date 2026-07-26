@@ -72,14 +72,26 @@ def create_test() -> rx.Component:
             # ── Composite info banner (below divider, above tabs) ───────────
             rx.cond(
                 LoadTestState.is_composite,
-                rx.callout(
-                    text=(
-                        "Composite run — edit each sub-run below. "
-                        "Click sub-run tabs to switch between them. "
-                        "All sub-runs are submitted together when you click Run."
+                rx.vstack(
+                    rx.callout(
+                        text=(
+                            "Composite run — edit each sub-run below. "
+                            "Click sub-run tabs to switch between them. "
+                            "All sub-runs are submitted together when you click Run."
+                        ),
+                        icon="layers",
+                        color_scheme="blue",
                     ),
-                    icon="layers",
-                    color_scheme="blue",
+                    rx.cond(
+                        LoadTestState.composite_import_warning != "",
+                        rx.callout(
+                            text=LoadTestState.composite_import_warning,
+                            icon="triangle-alert",
+                            color_scheme="amber",
+                        ),
+                    ),
+                    width="100%",
+                    spacing="2",
                 ),
             ),
             # ── Composite sub-run tab bar + timeline ───────────────────────

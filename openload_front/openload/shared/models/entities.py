@@ -174,6 +174,19 @@ class AggregatedErrorEntity(BaseModel):
     latest_timestamp: str = ""
 
 
+class SubRunProgressEntity(BaseModel):
+    """Live progress for a single sub-run arm within a composite run."""
+
+    name: str = ""
+    run_id: str = ""
+    status: str = ""
+    elapsed_sec: int = 0
+    duration_sec: int = 0
+    total_requests: int = 0
+    total_failures: int = 0
+    model_config = ConfigDict(extra="ignore")
+
+
 class RunProgressEntity(BaseModel):
     """Live progress snapshot for a running test."""
 
@@ -188,6 +201,7 @@ class RunProgressEntity(BaseModel):
     # An empty list means the backend explicitly reported zero error events.
     error_events: list[ErrorEventEntity] | None = None
     history: list[HistoryDataEntity] | None = None
+    sub_run_progress: list[SubRunProgressEntity] = Field(default_factory=list)
     model_config = ConfigDict(extra="ignore")
 
     @field_validator("status", mode="before")

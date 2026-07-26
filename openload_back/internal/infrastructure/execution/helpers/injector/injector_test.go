@@ -1475,9 +1475,9 @@ func TestBuildRequestBody_BinaryEnvelope(t *testing.T) {
 }
 
 // TestBuildRequestBody_TextEnvelope_ResolvesPreHookValuesEnvelope is the
-// regression guard for the HTTP body_payload half of
-// docs/BUG_composite_prehookvars_clobber.md: once a "from":"pre_hook" field is
-// resolved by ResolvePreHookBodyPayload into {"values":[...],"strategy":...},
+// regression guard for the HTTP body_payload half of composite pre-hook var
+// resolution: once a "from":"pre_hook" field is resolved by
+// ResolvePreHookBodyPayload into {"values":[...],"strategy":...},
 // BuildRequestBody must pick a concrete value from it (as the WebSocket runner's
 // ExtractMessageText does) instead of stringifying the raw envelope map.
 func TestBuildRequestBody_TextEnvelope_ResolvesPreHookValuesEnvelope(t *testing.T) {

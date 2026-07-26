@@ -146,4 +146,21 @@ type RunProgressResponse struct {
 	History       []domexec.HistorySnapshotPoint `json:"history"`
 	Routes        []domexec.RouteSnapshotStat    `json:"routes"`
 	ErrorEvents   []domexec.ErrorEvent           `json:"error_events,omitempty"`
+
+	// Composite runs: per-sub-run progress breakdown.
+	SubRunProgress []SubRunProgressItem `json:"sub_run_progress,omitempty"`
+}
+
+// SubRunProgressItem holds live progress for a single sub-run arm.
+type SubRunProgressItem struct {
+	Name          string                         `json:"name"`
+	RunID         string                         `json:"run_id"`
+	Status        string                         `json:"status"`
+	ElapsedSec    int                            `json:"elapsed_sec"`
+	DurationSec   int                            `json:"duration_sec"`
+	TotalRequests int                            `json:"total_requests"`
+	TotalFailures int                            `json:"total_failures"`
+	History       []domexec.HistorySnapshotPoint `json:"history,omitempty"`
+	Routes        []domexec.RouteSnapshotStat    `json:"routes,omitempty"`
+	ErrorEvents   []domexec.ErrorEvent           `json:"error_events,omitempty"`
 }
