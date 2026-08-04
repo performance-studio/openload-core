@@ -165,3 +165,32 @@ func TestDialWebSocket_TransportReusedAcrossDials(t *testing.T) {
 		conn.Close(websocket.StatusNormalClosure, "")
 	}
 }
+
+// -- sharded reservoir sizing -------------------------------------------------
+
+// TestShardReservoirSizes_MergedCapacityMeetsDocumentedFigure guards the split
+// between the documented (merged) reservoir sizes and the per-shard capacities
+// actually allocated. Metrics live in accumulatorShards independent shards that
+// mergeRoutes/mergeHistory concatenate, so each shard holds 1/N of the samples;
+// if that division ever rounds the merged total below the documented figure, the
+// result would silently report fewer samples than it claims.
+func TestShardReservoirSizes_MergedCapacityMeetsDocumentedFigure(t *testing.T) {
+	t.Parallel()
+	assert.GreaterOrEqual(t, shardHistoryReservoirSize*accumulatorShards, historyReservoirSize)
+	assert.GreaterOrEqual(t, shardRouteReservoirSize*accumulatorShards, routeReservoirSize)
+	assert.Positive(t, shardHistoryReservoirSize)
+	assert.Positive(t, shardRouteReservoirSize)
+}
+
+// TestNewHistoryAccumulator_DoesNotPreallocate pins the lazy-growth property the
+// per-bucket footprint depends on: a run allocates accumulatorShards × duration
+// buckets, the vast majority of which stay near-empty, so reserving each
+// reservoir's full capacity up front cost hundreds of MB of heap that the RPS
+// autoscaler read back as generator memory pressure.
+func TestNewHistoryAccumulator_DoesNotPreallocate(t *testing.T) {
+	t.Parallel()
+	b := newHistoryAccumulator(1)
+	assert.Equal(t, 0, cap(b.ResponseTimes.Data()), "reservoir must grow on demand")
+	assert.Equal(t, 0, cap(b.FailResponseTimes.Data()))
+	assert.Empty(t, b.ResponseTimes.Data())
+}

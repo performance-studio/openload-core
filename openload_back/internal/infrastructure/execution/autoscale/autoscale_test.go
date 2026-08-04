@@ -3,6 +3,8 @@ package autoscale
 import (
 	"context"
 	"math"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"sync"
 	"testing"
@@ -168,12 +170,28 @@ func TestRun_DefaultsIntervalAndReturnsOnCancelledContext(t *testing.T) {
 
 // -- MemorySampler ------------------------------------------------------------
 
+// cpuTicker returns a read func whose cumulative CPU counters advance by
+// gcDelta / totalDelta seconds on every call, so successive Pressure calls see a
+// steady windowed GC fraction of gcDelta/totalDelta.
+func cpuTicker(heap uint64, gcDelta, totalDelta float64) func() memReadout {
+	var mu sync.Mutex
+	var gc, total float64
+	return func() memReadout {
+		mu.Lock()
+		defer mu.Unlock()
+		gc += gcDelta
+		total += totalDelta
+		return memReadout{heapAlloc: heap, gcCPUSecs: gc, totalCPUSecs: total}
+	}
+}
+
 func TestMemorySampler_HeapRatioDominates(t *testing.T) {
 	t.Parallel()
 	m := &MemorySampler{
 		limitBytes: 1000,
-		read:       func() memReadout { return memReadout{heapAlloc: 800, gcCPUFraction: 0.0} },
+		read:       cpuTicker(800, 0, 1),
 	}
+	m.Pressure() // prime the CPU window
 	assert.InDelta(t, 0.8, m.Pressure(), 1e-9)
 }
 
@@ -181,8 +199,9 @@ func TestMemorySampler_GCCPUFractionDominates(t *testing.T) {
 	t.Parallel()
 	m := &MemorySampler{
 		limitBytes: 1000,
-		read:       func() memReadout { return memReadout{heapAlloc: 100, gcCPUFraction: 0.25} },
+		read:       cpuTicker(100, 0.25, 1),
 	}
+	m.Pressure() // prime the CPU window
 	// heap ratio 0.1 vs cpu ratio 0.25/0.5 = 0.5 → 0.5 wins.
 	assert.InDelta(t, 0.5, m.Pressure(), 1e-9)
 }
@@ -191,9 +210,55 @@ func TestMemorySampler_ZeroLimitUsesOnlyGCSignal(t *testing.T) {
 	t.Parallel()
 	m := &MemorySampler{
 		limitBytes: 0,
-		read:       func() memReadout { return memReadout{heapAlloc: 1 << 40, gcCPUFraction: 0.1} },
+		read:       cpuTicker(1<<40, 0.1, 1),
 	}
+	m.Pressure() // prime the CPU window
 	assert.InDelta(t, 0.2, m.Pressure(), 1e-9, "huge heap ignored when limit is 0")
+}
+
+func TestMemorySampler_FirstCallHasNoGCSignal(t *testing.T) {
+	t.Parallel()
+	m := &MemorySampler{
+		limitBytes: 1000,
+		read:       cpuTicker(100, 0.5, 1),
+	}
+	// Nothing to difference against yet, so only the heap term contributes.
+	assert.InDelta(t, 0.1, m.Pressure(), 1e-9)
+}
+
+// The regression this whole change exists for: a long-lived process whose
+// cumulative GC fraction is high but whose *current* GC activity is nil must
+// report no CPU pressure. The old cumulative MemStats.GCCPUFraction reported the
+// lifetime average forever and could never fall back to zero.
+func TestMemorySampler_IdleAfterHeavyHistoryReportsNoGCPressure(t *testing.T) {
+	t.Parallel()
+	gc, total := 400.0, 500.0 // 80% of all CPU ever burned was GC
+	m := &MemorySampler{
+		limitBytes: 1000,
+		read: func() memReadout {
+			total += 10 // 10s of CPU elapses, none of it GC
+			return memReadout{heapAlloc: 100, gcCPUSecs: gc, totalCPUSecs: total}
+		},
+	}
+	m.Pressure() // prime the CPU window
+	assert.InDelta(t, 0.1, m.Pressure(), 1e-9, "only the heap term should remain")
+}
+
+func TestMemorySampler_PressureIsConcurrencySafe(t *testing.T) {
+	t.Parallel()
+	m := &MemorySampler{limitBytes: 1000, read: cpuTicker(500, 0.1, 1)}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				_ = m.Pressure()
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestNewMemorySampler_DefaultReadPathRuns(t *testing.T) {
@@ -217,11 +282,56 @@ func TestDetectMemoryLimit_ReturnsConfiguredLimit(t *testing.T) {
 	assert.Equal(t, uint64(2<<30), DetectMemoryLimit())
 }
 
-func TestDetectMemoryLimit_FallsBackWhenUnset(t *testing.T) {
-	// Not parallel: mutates the process-wide soft memory limit.
+func TestDetectMemoryLimit_UsesCgroupWhenGoLimitUnset(t *testing.T) {
+	// Not parallel: mutates the process-wide soft memory limit and the
+	// package-level cgroup path list.
 	prev := debug.SetMemoryLimit(-1)
 	defer debug.SetMemoryLimit(prev)
-
 	debug.SetMemoryLimit(math.MaxInt64) // "unset"
+
+	path := filepath.Join(t.TempDir(), "memory.max")
+	require.NoError(t, os.WriteFile(path, []byte("8589934592\n"), 0o600))
+
+	prevPaths := cgroupMemoryLimitPaths
+	cgroupMemoryLimitPaths = []string{path}
+	defer func() { cgroupMemoryLimitPaths = prevPaths }()
+
+	// 8 GiB container → 3/4 of it as the heap budget, not the 4 GiB default.
+	assert.Equal(t, uint64(6<<30), DetectMemoryLimit())
+}
+
+func TestDetectMemoryLimit_FallsBackWhenNothingIsConfigured(t *testing.T) {
+	// Not parallel: mutates the process-wide soft memory limit and the
+	// package-level cgroup path list.
+	prev := debug.SetMemoryLimit(-1)
+	defer debug.SetMemoryLimit(prev)
+	debug.SetMemoryLimit(math.MaxInt64) // "unset"
+
+	prevPaths := cgroupMemoryLimitPaths
+	cgroupMemoryLimitPaths = []string{filepath.Join(t.TempDir(), "absent")}
+	defer func() { cgroupMemoryLimitPaths = prevPaths }()
+
 	assert.Equal(t, defaultMemoryLimitBytes, DetectMemoryLimit())
+}
+
+func TestCgroupMemoryLimit_IgnoresUnlimitedSentinels(t *testing.T) {
+	// Not parallel: mutates the package-level cgroup path list.
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"v2-max":      "max\n",
+		"v1-sentinel": "9223372036854771712\n",
+		"empty":       "\n",
+		"unparseable": "not-a-number\n",
+		"zero":        "0\n",
+	} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+		prevPaths := cgroupMemoryLimitPaths
+		cgroupMemoryLimitPaths = []string{path}
+		_, ok := cgroupMemoryLimit()
+		cgroupMemoryLimitPaths = prevPaths
+
+		assert.False(t, ok, "%s should not be read as a real limit", name)
+	}
 }

@@ -18,9 +18,17 @@ type Reservoir struct {
 	maxSize int
 }
 
-// NewReservoir allocates a Reservoir with the given maximum capacity.
+// NewReservoir returns a Reservoir that samples at most maxSize observations.
+//
+// The backing slice grows on demand rather than being reserved up front. A run
+// holds one reservoir per metric per shard per history-second, so the count runs
+// into the tens of thousands, and most never fill: every Fail* reservoir of a
+// clean run stays empty, and a low-traffic sub-run's buckets hold a handful of
+// samples each. Reserving maxSize for all of them cost hundreds of MB of heap,
+// which the RPS autoscaler then read back as generator memory pressure and
+// throttled the offered load for.
 func NewReservoir(maxSize int) *Reservoir {
-	return &Reservoir{data: make([]float64, 0, maxSize), maxSize: maxSize}
+	return &Reservoir{maxSize: maxSize}
 }
 
 // Add records one observation into the reservoir.

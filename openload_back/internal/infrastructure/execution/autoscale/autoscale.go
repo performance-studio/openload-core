@@ -17,8 +17,12 @@ package autoscale
 import (
 	"context"
 	"math"
-	"runtime"
+	"os"
 	"runtime/debug"
+	"runtime/metrics"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -152,22 +156,51 @@ func Run(ctx context.Context, ctrl *Controller, sampler Sampler, interval time.D
 // the generator is memory-thrashing and cannot produce trustworthy load.
 const gcCPUFractionFullPressure = 0.5
 
-// defaultMemoryLimitBytes is the soft heap limit assumed when GOMEMLIMIT is
-// unset, so memory pressure remains a meaningful ratio.
+// defaultMemoryLimitBytes is the last-resort soft heap limit, used only when
+// neither GOMEMLIMIT nor a cgroup memory limit can be read.
 const defaultMemoryLimitBytes uint64 = 4 << 30 // 4 GiB
 
+// cgroupHeapFraction is the share of a detected container memory limit treated
+// as the heap budget. The remainder covers goroutine stacks, the runtime's own
+// bookkeeping and non-Go allocations, none of which the heap-ratio signal sees.
+const cgroupHeapFraction = 3.0 / 4.0
+
+// Metrics read every sampling interval. These come from runtime/metrics rather
+// than runtime.ReadMemStats, which stops the world — an unacceptable cost once
+// per interval on a generator carrying a multi-GB heap and tens of thousands of
+// goroutines.
+const (
+	heapObjectsMetric = "/memory/classes/heap/objects:bytes"
+	gcCPUMetric       = "/cpu/classes/gc/total:cpu-seconds"
+	totalCPUMetric    = "/cpu/classes/total:cpu-seconds"
+)
+
 type memReadout struct {
-	heapAlloc     uint64
-	gcCPUFraction float64
+	heapAlloc uint64
+	// Cumulative process-lifetime CPU seconds. Pressure differentiates these
+	// between calls; it never uses their absolute values.
+	gcCPUSecs    float64
+	totalCPUSecs float64
 }
 
 // MemorySampler reports pressure as the greater of two portable signals: live
-// heap relative to a soft limit, and GC CPU fraction relative to a saturation
-// threshold. Both come from runtime.MemStats, so it works on every platform
-// without cgo or /proc access.
+// heap relative to a soft limit, and the GC's share of CPU over the last
+// sampling interval relative to a saturation threshold. Both come from
+// runtime/metrics, so it works on every platform without cgo.
+//
+// The GC signal is deliberately a *windowed rate*. It previously used
+// runtime.MemStats.GCCPUFraction, which is cumulative over the whole process
+// lifetime: on a long-lived generator that has already served hundreds of runs,
+// any current burst of GC activity is averaged into insignificance and the
+// signal reads ~0 no matter how hard the process is thrashing.
 type MemorySampler struct {
 	limitBytes uint64
 	read       func() memReadout
+
+	mu           sync.Mutex
+	prevGCSecs   float64
+	prevTotalSec float64
+	primed       bool
 }
 
 // NewMemorySampler returns a MemorySampler measuring heap usage against
@@ -177,30 +210,110 @@ func NewMemorySampler(limitBytes uint64) *MemorySampler {
 	return &MemorySampler{limitBytes: limitBytes, read: readRuntimeMem}
 }
 
-// Pressure returns max(heapAlloc/limit, gcCPUFraction/saturation).
+// Pressure returns max(heapAlloc/limit, intervalGCCPUFraction/saturation).
+//
+// The GC term is zero on the first call, which has no previous sample to
+// difference against.
 func (m *MemorySampler) Pressure() float64 {
+	// The sample is taken under the lock so that concurrent callers cannot
+	// interleave a read with another's counter update and difference against the
+	// wrong baseline. metrics.Read costs microseconds and runs once per interval.
+	m.mu.Lock()
 	r := m.read()
+	deltaGC := r.gcCPUSecs - m.prevGCSecs
+	deltaTotal := r.totalCPUSecs - m.prevTotalSec
+	primed := m.primed
+	m.prevGCSecs = r.gcCPUSecs
+	m.prevTotalSec = r.totalCPUSecs
+	m.primed = true
+	m.mu.Unlock()
+
 	var memRatio float64
 	if m.limitBytes > 0 {
 		memRatio = float64(r.heapAlloc) / float64(m.limitBytes)
 	}
-	cpuRatio := r.gcCPUFraction / gcCPUFractionFullPressure
+
+	var cpuRatio float64
+	if primed && deltaTotal > 0 && deltaGC > 0 {
+		cpuRatio = (deltaGC / deltaTotal) / gcCPUFractionFullPressure
+	}
+
 	return math.Max(memRatio, cpuRatio)
 }
 
 func readRuntimeMem() memReadout {
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
-	return memReadout{heapAlloc: ms.HeapAlloc, gcCPUFraction: ms.GCCPUFraction}
+	samples := []metrics.Sample{
+		{Name: heapObjectsMetric},
+		{Name: gcCPUMetric},
+		{Name: totalCPUMetric},
+	}
+	metrics.Read(samples)
+
+	var out memReadout
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		out.heapAlloc = samples[0].Value.Uint64()
+	}
+	if samples[1].Value.Kind() == metrics.KindFloat64 {
+		out.gcCPUSecs = samples[1].Value.Float64()
+	}
+	if samples[2].Value.Kind() == metrics.KindFloat64 {
+		out.totalCPUSecs = samples[2].Value.Float64()
+	}
+	return out
 }
 
-// DetectMemoryLimit returns the process soft memory limit from GOMEMLIMIT /
-// debug.SetMemoryLimit when one is configured, or defaultMemoryLimitBytes when
-// no limit is set (Go reports an unset limit as math.MaxInt64).
+// DetectMemoryLimit returns the heap budget to measure pressure against, in
+// descending order of authority:
+//
+//  1. GOMEMLIMIT / debug.SetMemoryLimit, when one is configured;
+//  2. cgroupHeapFraction of the container's cgroup memory limit;
+//  3. defaultMemoryLimitBytes.
+//
+// The cgroup step matters: relying on GOMEMLIMIT alone means an operator who
+// never sets it gets a hardcoded 4 GiB regardless of the container's real limit.
+// An 8 GiB pod then reports 0.75 pressure at a perfectly healthy 3 GB heap and
+// the controller throttles the load it was asked to generate.
 func DetectMemoryLimit() uint64 {
-	lim := debug.SetMemoryLimit(-1)
-	if lim > 0 && lim < math.MaxInt64 {
+	if lim := debug.SetMemoryLimit(-1); lim > 0 && lim < math.MaxInt64 {
 		return uint64(lim)
 	}
+	if lim, ok := cgroupMemoryLimit(); ok {
+		return uint64(float64(lim) * cgroupHeapFraction)
+	}
 	return defaultMemoryLimitBytes
+}
+
+// cgroupMemoryLimitPaths lists the cgroup v2 and v1 memory-limit files, in that
+// order. Both report "no limit" in their own way: v2 with the literal "max",
+// v1 with a sentinel close to MaxInt64.
+var cgroupMemoryLimitPaths = []string{
+	"/sys/fs/cgroup/memory.max",
+	"/sys/fs/cgroup/memory/memory.limit_in_bytes",
+}
+
+// cgroupMemoryLimit reads the container's memory limit in bytes. It returns
+// false when no limit is configured or the files are unreadable (non-Linux
+// hosts, cgroup namespace not mounted).
+func cgroupMemoryLimit() (uint64, bool) {
+	for _, path := range cgroupMemoryLimitPaths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		text := strings.TrimSpace(string(raw))
+		if text == "" || text == "max" {
+			continue
+		}
+		lim, err := strconv.ParseUint(text, 10, 64)
+		if err != nil || lim == 0 {
+			continue
+		}
+		// v1 encodes "unlimited" as a huge sentinel (typically PageSize-aligned
+		// MaxInt64). Anything at or above 2^60 is not a real container budget.
+		if lim >= 1<<60 {
+			continue
+		}
+		return lim, true
+	}
+	return 0, false
 }

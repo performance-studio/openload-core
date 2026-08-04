@@ -58,9 +58,23 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 }
 
 // Reservoir sizes mirror the HTTP runner — cap memory and sort cost regardless of run length.
+// These are the sample counts of the *merged* result: one route, or one history second.
 const routeReservoirSize = 10_000
 const historyReservoirSize = 500
 const maxStoredErrors = 10_000
+
+// Per-shard reservoir capacities. Unlike the HTTP runner, this runner splits
+// metrics across accumulatorShards independent accumulators and concatenates
+// them in mergeRoutes/mergeHistory, so one shard only needs its 1/N share of the
+// figures above. Sizing every shard at the full figure kept accumulatorShards
+// times more samples than the result ever reports and cost accumulatorShards
+// times the heap — with 16 shards that was ~345 MB of history buckets per
+// WebSocket sub-run, charged even to a 48-connection sub-run, because a bucket
+// is allocated per shard per second of the run.
+//
+// Rounded up so the merged capacity is never below the figure above.
+const shardRouteReservoirSize = (routeReservoirSize + accumulatorShards - 1) / accumulatorShards
+const shardHistoryReservoirSize = (historyReservoirSize + accumulatorShards - 1) / accumulatorShards
 
 type routeAccumulator struct {
 	Method             string
@@ -90,15 +104,15 @@ func newRouteAccumulator(method, path string, sla domexec.RouteSLA) *routeAccumu
 		Method:             method,
 		Path:               path,
 		SLA:                sla,
-		ResponseTimes:      infraexec.NewReservoir(routeReservoirSize),
-		PassResponseTimes:  infraexec.NewReservoir(routeReservoirSize),
-		FailResponseTimes:  infraexec.NewReservoir(routeReservoirSize),
-		HandshakeTimes:     infraexec.NewReservoir(routeReservoirSize),
-		PassHandshakeTimes: infraexec.NewReservoir(routeReservoirSize),
-		FailHandshakeTimes: infraexec.NewReservoir(routeReservoirSize),
-		MessageTimes:       infraexec.NewReservoir(routeReservoirSize),
-		PassMessageTimes:   infraexec.NewReservoir(routeReservoirSize),
-		FailMessageTimes:   infraexec.NewReservoir(routeReservoirSize),
+		ResponseTimes:      infraexec.NewReservoir(shardRouteReservoirSize),
+		PassResponseTimes:  infraexec.NewReservoir(shardRouteReservoirSize),
+		FailResponseTimes:  infraexec.NewReservoir(shardRouteReservoirSize),
+		HandshakeTimes:     infraexec.NewReservoir(shardRouteReservoirSize),
+		PassHandshakeTimes: infraexec.NewReservoir(shardRouteReservoirSize),
+		FailHandshakeTimes: infraexec.NewReservoir(shardRouteReservoirSize),
+		MessageTimes:       infraexec.NewReservoir(shardRouteReservoirSize),
+		PassMessageTimes:   infraexec.NewReservoir(shardRouteReservoirSize),
+		FailMessageTimes:   infraexec.NewReservoir(shardRouteReservoirSize),
 	}
 }
 
@@ -125,15 +139,15 @@ type historyAccumulator struct {
 func newHistoryAccumulator(ts int) *historyAccumulator {
 	return &historyAccumulator{
 		Timestamp:          ts,
-		ResponseTimes:      infraexec.NewReservoir(historyReservoirSize),
-		PassResponseTimes:  infraexec.NewReservoir(historyReservoirSize),
-		FailResponseTimes:  infraexec.NewReservoir(historyReservoirSize),
-		HandshakeTimes:     infraexec.NewReservoir(historyReservoirSize),
-		PassHandshakeTimes: infraexec.NewReservoir(historyReservoirSize),
-		FailHandshakeTimes: infraexec.NewReservoir(historyReservoirSize),
-		MessageTimes:       infraexec.NewReservoir(historyReservoirSize),
-		PassMessageTimes:   infraexec.NewReservoir(historyReservoirSize),
-		FailMessageTimes:   infraexec.NewReservoir(historyReservoirSize),
+		ResponseTimes:      infraexec.NewReservoir(shardHistoryReservoirSize),
+		PassResponseTimes:  infraexec.NewReservoir(shardHistoryReservoirSize),
+		FailResponseTimes:  infraexec.NewReservoir(shardHistoryReservoirSize),
+		HandshakeTimes:     infraexec.NewReservoir(shardHistoryReservoirSize),
+		PassHandshakeTimes: infraexec.NewReservoir(shardHistoryReservoirSize),
+		FailHandshakeTimes: infraexec.NewReservoir(shardHistoryReservoirSize),
+		MessageTimes:       infraexec.NewReservoir(shardHistoryReservoirSize),
+		PassMessageTimes:   infraexec.NewReservoir(shardHistoryReservoirSize),
+		FailMessageTimes:   infraexec.NewReservoir(shardHistoryReservoirSize),
 	}
 }
 
