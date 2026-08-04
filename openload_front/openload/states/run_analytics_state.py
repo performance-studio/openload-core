@@ -17,7 +17,7 @@ from ..core.services.analytics_service import (
     get_run,
 )
 from ..shared.constants.run_status import TERMINAL_STATUSES
-from ..shared.models import RequestStatEntity, RunEntity, SubRunProgressEntity
+from ..shared.models import RequestStatEntity, RunEntity
 from ..shared.utils.formatting import format_json
 
 
@@ -96,7 +96,6 @@ class RunAnalyticsState(rx.State):
     error_page: int = 0  # Current page in the failure log (0-indexed, 25 per page)
     error_logs_page: int = 0  # Current page for aggregated error logs pagination
     _error_refresh_running: bool = False
-    sub_run_progress: list[SubRunProgressEntity] = []  # Composite: per-sub-run live progress
 
     @rx.var
     def query_run_id(self) -> str:
@@ -220,9 +219,6 @@ class RunAnalyticsState(rx.State):
                         self.error_events_total = error_events_total_live
                     if request_stats is not None:
                         self.request_stats = request_stats
-                    # Composite: per-sub-run live progress.
-                    if getattr(data, "sub_run_progress", None) is not None:
-                        self.sub_run_progress = data.sub_run_progress
 
                     # Update live counters; accurate aggregate stats (min/max/avg/median)
                     # come from the final DB reload below — don't compute them from the snapshot.
@@ -462,11 +458,6 @@ class RunAnalyticsState(rx.State):
         if self.run_data is not None and self.run_data.kind.lower() == "websocket":
             return True
         return any((s.type or "").upper() == "WS" for s in (self.request_stats or []))
-
-    @rx.var
-    def is_composite_run(self) -> bool:
-        """True when the loaded run is a composite run (multiple sub-runs)."""
-        return self.run_data is not None and self.run_data.kind.lower() == "composite"
 
     @rx.var
     def has_websocket_stats(self) -> bool:
@@ -762,10 +753,6 @@ class RunAnalyticsState(rx.State):
             if raw_history:
                 self.analytics_chart_data = get_analytics_chart_data(raw_history)
 
-            # Composite: refresh per-sub-run live progress too.
-            if getattr(data, "sub_run_progress", None) is not None:
-                self.sub_run_progress = data.sub_run_progress
-
             if self.run_data is not None:
                 new_total = getattr(data, "total_requests", self.run_data.total_requests)
                 new_failures = getattr(data, "total_failures", self.run_data.failures)
@@ -1051,7 +1038,6 @@ class RunAnalyticsState(rx.State):
         self.scenario_role_filter = ""
         self.response_time_result_filter = "all"
         self.response_time_metric_mode = "auto"
-        self.sub_run_progress = []
 
         self.back_url = self._extract_back_url()
 

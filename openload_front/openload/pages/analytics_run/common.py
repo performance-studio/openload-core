@@ -369,57 +369,6 @@ def run_info_grid() -> rx.Component:
                 spacing="2",
                 width="100%",
             ),
-            # ── Sub-run breakdown (composite runs only, live view) ─────────
-            # Live: per-sub-run progress bars. Once the run finishes the
-            # per-route stats table below already covers each sub-run, so a
-            # redundant plain list is not rendered.
-            rx.cond(
-                RunAnalyticsState.is_composite_run & RunAnalyticsState.is_run_live,
-                rx.vstack(
-                    rx.divider(),
-                    rx.text("Sub-Run Breakdown", size="3", weight="bold"),
-                    rx.cond(
-                        RunAnalyticsState.sub_run_progress.length() > 0,
-                        rx.foreach(
-                            RunAnalyticsState.sub_run_progress,
-                            lambda sr: rx.vstack(
-                                rx.hstack(
-                                    rx.text(sr.name, size="2", weight="bold"),
-                                    rx.text(sr.elapsed_sec, size="1", color=rx.color("gray", 10)),
-                                    rx.text(" / ", size="1", color=rx.color("gray", 10)),
-                                    rx.text(sr.duration_sec, size="1", color=rx.color("gray", 10)),
-                                    rx.text("s", size="1", color=rx.color("gray", 10)),
-                                    spacing="1",
-                                ),
-                                rx.hstack(
-                                    rx.text(sr.total_requests, size="1"),
-                                    rx.text(" req, ", size="1", color=rx.color("gray", 10)),
-                                    rx.text(sr.total_failures, size="1"),
-                                    rx.text(" fail", size="1", color=rx.color("gray", 10)),
-                                    spacing="1",
-                                ),
-                                rx.progress(
-                                    value=rx.cond(
-                                        sr.duration_sec > 0,
-                                        (sr.elapsed_sec * 100) / sr.duration_sec,
-                                        0,
-                                    ),
-                                    size="1",
-                                    width="100%",
-                                ),
-                                spacing="1",
-                                padding_y="0.25rem",
-                            ),
-                        ),
-                        rx.text(
-                            "Waiting for sub-run progress…",
-                            size="2",
-                            color=rx.color("gray", 10),
-                        ),
-                    ),
-                    width="100%",
-                ),
-            ),
             spacing="4",
             width="100%",
         ),
