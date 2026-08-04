@@ -3,8 +3,8 @@ package handlers
 import (
 	"strconv"
 
-	appproj "openload-backend/internal/application/project"
 	"github.com/gofiber/fiber/v3"
+	appproj "openload-backend/internal/application/project"
 )
 
 type ProjectHandler struct {

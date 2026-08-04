@@ -70,7 +70,7 @@ func (s *stubProjRepoHSched) ListProjectsPaginated(page, pageSize int) ([]dompro
 	return nil, 0, nil
 }
 func (s *stubProjRepoHSched) GetProject(iid string) (*domproject.Project, error) { return nil, nil }
-func (s *stubProjRepoHSched) CreateProject(p *domproject.Project) error           { return nil }
+func (s *stubProjRepoHSched) CreateProject(p *domproject.Project) error          { return nil }
 func (s *stubProjRepoHSched) UpdateProject(iid string, u *domproject.Project) (*domproject.Project, error) {
 	return nil, nil
 }
@@ -98,20 +98,20 @@ func (m *mockAnalyticsRepoH) ListRuns() ([]domanalytics.Run, error) { return nil
 func (m *mockAnalyticsRepoH) ListRunsPaginated(f domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
 	return &domanalytics.PaginatedRuns{}, nil
 }
-func (m *mockAnalyticsRepoH) GetRun(id string) (*domanalytics.Run, error)             { return nil, nil }
-func (m *mockAnalyticsRepoH) ListRunsByIDs(ids []string) ([]domanalytics.Run, error)   { return nil, nil }
-func (m *mockAnalyticsRepoH) ListRunIDsInRange(from, to string) ([]string, error)      { return nil, nil }
+func (m *mockAnalyticsRepoH) GetRun(id string) (*domanalytics.Run, error)            { return nil, nil }
+func (m *mockAnalyticsRepoH) ListRunsByIDs(ids []string) ([]domanalytics.Run, error) { return nil, nil }
+func (m *mockAnalyticsRepoH) ListRunIDsInRange(from, to string) ([]string, error)    { return nil, nil }
 func (m *mockAnalyticsRepoH) GetRunRequestStats(id string) ([]domanalytics.RequestStat, error) {
 	return nil, nil
 }
 func (m *mockAnalyticsRepoH) GetRequestStatsByPrimaryIDs(ids []uint) (map[uint][]domanalytics.RequestStat, error) {
 	return map[uint][]domanalytics.RequestStat{}, nil
 }
-func (m *mockAnalyticsRepoH) CreateRun(r *domanalytics.Run) error              { return nil }
-func (m *mockAnalyticsRepoH) UpdateRun(r *domanalytics.Run) error              { return nil }
+func (m *mockAnalyticsRepoH) CreateRun(r *domanalytics.Run) error                 { return nil }
+func (m *mockAnalyticsRepoH) UpdateRun(r *domanalytics.Run) error                 { return nil }
 func (m *mockAnalyticsRepoH) CreateRequestStats([]domanalytics.RequestStat) error { return nil }
-func (m *mockAnalyticsRepoH) CountRuns() (int64, error)                        { return 0, nil }
-func (m *mockAnalyticsRepoH) DeleteRun(id string) error                        { return nil }
+func (m *mockAnalyticsRepoH) CountRuns() (int64, error)                           { return 0, nil }
+func (m *mockAnalyticsRepoH) DeleteRun(id string) error                           { return nil }
 func (m *mockAnalyticsRepoH) DeleteRunsByScheduledRunID(id string) ([]string, error) {
 	return nil, nil
 }
@@ -154,8 +154,8 @@ func (s *stubAnalyticsTSRepoH) GetRunErrorEventsPaginated(id string, offset, lim
 	return nil, nil
 }
 func (s *stubAnalyticsTSRepoH) GetRunErrorEventsCount(id string) (int, error) { return 0, nil }
-func (s *stubAnalyticsTSRepoH) DeleteRunData(id string) error                  { return nil }
-func (s *stubAnalyticsTSRepoH) DeleteRunDataBatch(ids []string) error          { return nil }
+func (s *stubAnalyticsTSRepoH) DeleteRunData(id string) error                 { return nil }
+func (s *stubAnalyticsTSRepoH) DeleteRunDataBatch(ids []string) error         { return nil }
 
 // -- test app factory ---------------------------------------------------------
 

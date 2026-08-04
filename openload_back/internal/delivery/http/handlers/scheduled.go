@@ -13,14 +13,14 @@ import (
 
 // ScheduledHandler handles scheduled run endpoints.
 type ScheduledHandler struct {
-	uc         *appscheduled.UseCase
+	uc          *appscheduled.UseCase
 	analyticsUC *appanalytics.Usecase
 }
 
 // NewScheduledHandler creates a new scheduled handler.
 func NewScheduledHandler(uc *appscheduled.UseCase, analyticsUC *appanalytics.Usecase) *ScheduledHandler {
 	return &ScheduledHandler{
-		uc:         uc,
+		uc:          uc,
 		analyticsUC: analyticsUC,
 	}
 }
