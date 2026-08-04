@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"errors"
+	nethttp "net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -133,6 +136,21 @@ func main() {
 
 	scheduler.Start()
 
+	// Runtime profiling on its own listener, opt-in via PPROF_ADDR. Without it
+	// there is no way to see where the load generator's own CPU goes, and a
+	// saturated generator looks exactly like a saturated target under test.
+	var pprofServer *nethttp.Server
+	if cfg.PprofEnabled() {
+		pprofServer = http.NewPprofServer(cfg.PprofAddr)
+		go func() {
+			if listenErr := pprofServer.ListenAndServe(); listenErr != nil &&
+				!errors.Is(listenErr, nethttp.ErrServerClosed) {
+				log.Errorw("pprof server stopped", "error", listenErr)
+			}
+		}()
+		log.Infow("pprof listening", "address", cfg.PprofAddr)
+	}
+
 	go func() {
 		if listenErr := server.Listen(cfg.Address); listenErr != nil {
 			log.Errorw("fiber server stopped", "error", listenErr)
@@ -147,6 +165,13 @@ func main() {
 
 	metricsCollector.Stop()
 	scheduler.Stop()
+	if pprofServer != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := pprofServer.Shutdown(shutdownCtx); err != nil {
+			log.Errorw("pprof shutdown error", "error", err)
+		}
+		cancel()
+	}
 	if err := server.ShutdownWithTimeout(5 * time.Second); err != nil {
 		log.Errorw("shutdown error", "error", err)
 	}

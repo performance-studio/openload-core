@@ -30,7 +30,15 @@ type Config struct {
 	// Runs whose archived_at is older than this are permanently deleted (S3 + postgres).
 	// 0 means keep forever (disabled). Independent of RetentionDays.
 	MaxRetentionDays int
+
+	// PprofAddr is the listen address of the runtime profiling server, e.g.
+	// ":6060". Empty (the default) disables profiling: the endpoints expose
+	// process internals and can dump the whole heap, so they are opt-in.
+	PprofAddr string
 }
+
+// PprofEnabled reports whether the runtime profiling server should be started.
+func (c Config) PprofEnabled() bool { return c.PprofAddr != "" }
 
 // S3Enabled reports whether all required S3 fields are present.
 func (c Config) S3Enabled() bool {
@@ -80,6 +88,8 @@ func Load() Config {
 
 		RetentionDays:    retentionDays,
 		MaxRetentionDays: maxRetentionDays,
+
+		PprofAddr: getEnv("PPROF_ADDR", ""),
 	}
 }
 
