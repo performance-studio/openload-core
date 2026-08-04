@@ -104,7 +104,7 @@ func TestBuildConfigJSON_ValidRoutes(t *testing.T) {
 
 	routes := json.RawMessage(`[{"method":"GET","path":"/health"}]`)
 	_, err := buildConfigJSON("http", "test", "http://example.com", "smoke", "workers",
-		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, routes, nil, nil, nil, nil, "")
+		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, routes, nil, nil, nil, nil, "", "")
 	require.NoError(t, err, "expected no error for valid routes")
 }
 
@@ -113,7 +113,7 @@ func TestBuildConfigJSON_InvalidRoutes_ReturnsError(t *testing.T) {
 
 	invalidRoutes := json.RawMessage(`not valid json`)
 	_, err := buildConfigJSON("http", "test", "http://example.com", "smoke", "workers",
-		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, invalidRoutes, nil, nil, nil, nil, "")
+		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, invalidRoutes, nil, nil, nil, nil, "", "")
 	require.Error(t, err, "expected error for invalid routes JSON")
 }
 
@@ -122,7 +122,7 @@ func TestBuildConfigJSON_InvalidScenarios_ReturnsError(t *testing.T) {
 
 	invalidScenarios := json.RawMessage(`{bad json}`)
 	_, err := buildConfigJSON("websocket", "test", "ws://example.com", "smoke", "workers",
-		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, nil, invalidScenarios, nil, nil, nil, "")
+		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, nil, invalidScenarios, nil, nil, nil, "", "")
 	require.Error(t, err, "expected error for invalid scenarios JSON")
 }
 
@@ -130,7 +130,7 @@ func TestBuildConfigJSON_NoRoutesOrScenarios(t *testing.T) {
 	t.Parallel()
 
 	data, err := buildConfigJSON("http", "test", "http://example.com", "smoke", "workers",
-		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, nil, nil, nil, nil, nil, "")
+		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 0, nil, nil, nil, nil, nil, "", "")
 	require.NoError(t, err)
 
 	var m map[string]interface{}
@@ -142,7 +142,7 @@ func TestBuildConfigJSON_WSFailurePercentage_Included(t *testing.T) {
 	t.Parallel()
 
 	data, err := buildConfigJSON("websocket", "test", "ws://example.com", "smoke", "workers",
-		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 20, nil, nil, nil, nil, nil, "")
+		LoadShapeRequest{LoadValue: 1, DurationSeconds: 10}, "proj", "svc", 20, nil, nil, nil, nil, nil, "", "")
 	require.NoError(t, err)
 
 	var m map[string]interface{}
@@ -173,6 +173,7 @@ func TestBuildConfigJSON_GlobalHooksAndSubRuns_Included(t *testing.T) {
 		globalPreHook,
 		globalPostHook,
 		subRuns,
+		"",
 		"",
 	)
 	require.NoError(t, err)
@@ -223,6 +224,7 @@ func TestBuildConfigJSON_DatasetID_Included(t *testing.T) {
 		nil,
 		nil,
 		"dataset-1",
+		"",
 	)
 	require.NoError(t, err)
 

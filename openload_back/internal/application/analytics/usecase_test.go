@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"strings"
 	"testing"
 
 	domanalytics "openload-backend/internal/domain/analytics"
@@ -117,6 +118,121 @@ func TestCreateRunDraft_CompositeStoresTotalDuration(t *testing.T) {
 	require.NotNil(t, run)
 	require.NotNil(t, repo.createdRun)
 	assert.Equal(t, 55, repo.createdRun.DurationSeconds)
+}
+
+func TestCreateRunDraft_PersistsDescription(t *testing.T) {
+	t.Parallel()
+
+	repo := &analyticsRepoStub{}
+	tsRepo := &timeSeriesRepoStub{}
+	runners := infraexec.NewRegistry()
+	contextManager := infraexec.NewRunContextManager()
+	progressRegistry := infraexec.NewProgressRegistry()
+	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil, domanalytics.NoopArchiver{})
+
+	request := CreateRunRequest{
+		Name:        "Checkout smoke",
+		Description: "  Smoke test for checkout flow  ",
+		Kind:        "http",
+		TargetURL:   "https://api.example.com",
+		LoadProfile: "smoke",
+		LoadMode:    "workers",
+		LoadShape: LoadShapeRequest{
+			LoadValue:       1,
+			RampUpSeconds:   10,
+			DurationSeconds: 60,
+		},
+		Routes: []RouteDefinitionRequest{
+			{
+				Method: "GET",
+				Path:   "/v1/health",
+				Weight: 100,
+				SuccessCriteria: RouteSuccessCriteriaRequest{
+					ExpectedStatusCode: 200,
+					P99LatencyMS:       199,
+				},
+			},
+		},
+	}
+
+	run, err := usecase.CreateRunDraft(request, nil)
+	require.NoError(t, err)
+	require.NotNil(t, repo.createdRun, "expected run to be persisted")
+	assert.Equal(t, "Smoke test for checkout flow", run.Description, "description should be trimmed")
+	assert.Equal(t, "Smoke test for checkout flow", repo.createdRun.Description)
+	assert.Contains(t, repo.createdRun.ConfigJSON, "Smoke test for checkout flow")
+}
+
+func TestCreateRunDraft_DescriptionWithinLimit_Accepted(t *testing.T) {
+	t.Parallel()
+
+	repo := &analyticsRepoStub{}
+	tsRepo := &timeSeriesRepoStub{}
+	runners := infraexec.NewRegistry()
+	contextManager := infraexec.NewRunContextManager()
+	progressRegistry := infraexec.NewProgressRegistry()
+	usecase := New(repo, tsRepo, runners, contextManager, progressRegistry, nil, domanalytics.NoopArchiver{})
+
+	request := CreateRunRequest{
+		Name:        "Checkout smoke",
+		Description: strings.Repeat("a", domanalytics.MaxDescriptionLength),
+		Kind:        "http",
+		TargetURL:   "https://api.example.com",
+		LoadProfile: "smoke",
+		LoadMode:    "workers",
+		LoadShape: LoadShapeRequest{
+			LoadValue:       1,
+			RampUpSeconds:   10,
+			DurationSeconds: 60,
+		},
+		Routes: []RouteDefinitionRequest{
+			{
+				Method: "GET",
+				Path:   "/v1/health",
+				Weight: 100,
+				SuccessCriteria: RouteSuccessCriteriaRequest{
+					ExpectedStatusCode: 200,
+					P99LatencyMS:       199,
+				},
+			},
+		},
+	}
+
+	_, err := usecase.CreateRunDraft(request, nil)
+	require.NoError(t, err, "description at exactly the limit should be accepted")
+}
+
+func TestValidateCreateRunRequest_DescriptionTooLong_Rejected(t *testing.T) {
+	t.Parallel()
+
+	request := CreateRunRequest{
+		Name:        "Checkout smoke",
+		Description: strings.Repeat("a", domanalytics.MaxDescriptionLength+1),
+		Kind:        "http",
+		TargetURL:   "https://api.example.com",
+		LoadProfile: "smoke",
+		LoadMode:    "workers",
+		LoadShape: LoadShapeRequest{
+			LoadValue:       1,
+			RampUpSeconds:   10,
+			DurationSeconds: 60,
+		},
+		Routes: []RouteDefinitionRequest{
+			{
+				Method: "GET",
+				Path:   "/v1/health",
+				Weight: 100,
+				SuccessCriteria: RouteSuccessCriteriaRequest{
+					ExpectedStatusCode: 200,
+					P99LatencyMS:       199,
+				},
+			},
+		},
+	}
+
+	err := validateCreateRunRequest(request)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "description must be at most")
 }
 
 func TestNormalizeRunStatus_CaseInsensitive(t *testing.T) {

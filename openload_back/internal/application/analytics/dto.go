@@ -9,6 +9,7 @@ import (
 
 type CreateRunRequest struct {
 	Name                       string                   `json:"name"`
+	Description                string                   `json:"description,omitempty"`
 	Kind                       string                   `json:"kind"`
 	TargetURL                  string                   `json:"target_url"`
 	LoadProfile                string                   `json:"load_profile"`

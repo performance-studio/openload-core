@@ -234,6 +234,37 @@ def run_info_grid() -> rx.Component:
                 spacing="6",
             ),
             rx.divider(),
+            # Test description (collapsed accordion; only when present)
+            rx.cond(
+                RunAnalyticsState.run_data.description != "",
+                rx.vstack(
+                    rx.accordion.root(
+                        rx.accordion.item(
+                            header=rx.hstack(
+                                rx.icon("file-text", size=16),
+                                rx.text("Description", size="3", weight="bold"),
+                                spacing="2",
+                                align="center",
+                                width="100%",
+                            ),
+                            content=rx.text(
+                                RunAnalyticsState.run_data.description,
+                                size="2",
+                                color=rx.color("gray", 11),
+                                white_space="pre-wrap",
+                            ),
+                            value="run-description",
+                        ),
+                        collapsible=True,
+                        variant="ghost",
+                        width="100%",
+                    ),
+                    rx.divider(),
+                    width="100%",
+                    spacing="0",
+                ),
+                rx.box(),
+            ),
             # Stats grid
             rx.grid(
                 rx.vstack(
@@ -338,14 +369,17 @@ def run_info_grid() -> rx.Component:
                 spacing="2",
                 width="100%",
             ),
-            # ── Sub-run breakdown (composite runs only) ────────────────────
+            # ── Sub-run breakdown (composite runs only, live view) ─────────
+            # Live: per-sub-run progress bars. Once the run finishes the
+            # per-route stats table below already covers each sub-run, so a
+            # redundant plain list is not rendered.
             rx.cond(
-                RunAnalyticsState.is_composite_run,
+                RunAnalyticsState.is_composite_run & RunAnalyticsState.is_run_live,
                 rx.vstack(
                     rx.divider(),
                     rx.text("Sub-Run Breakdown", size="3", weight="bold"),
                     rx.cond(
-                        RunAnalyticsState.is_run_live,
+                        RunAnalyticsState.sub_run_progress.length() > 0,
                         rx.foreach(
                             RunAnalyticsState.sub_run_progress,
                             lambda sr: rx.vstack(
@@ -377,18 +411,10 @@ def run_info_grid() -> rx.Component:
                                 padding_y="0.25rem",
                             ),
                         ),
-                        rx.foreach(
-                            RunAnalyticsState.sub_run_groups,
-                            lambda group: rx.hstack(
-                                rx.badge(
-                                    group["name"],
-                                    size="2",
-                                    color_scheme="amber",
-                                    variant="soft",
-                                ),
-                                spacing="2",
-                                padding_y="0.5rem",
-                            ),
+                        rx.text(
+                            "Waiting for sub-run progress…",
+                            size="2",
+                            color=rx.color("gray", 10),
                         ),
                     ),
                     width="100%",

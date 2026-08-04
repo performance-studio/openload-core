@@ -48,6 +48,7 @@ class ScheduledRunData(BaseModel):
     id: int = 0
     scheduled_run_id: str = ""
     name: str = ""
+    description: str = ""
     kind: str = ""
     target_url: str = ""
     load_profile: str = ""

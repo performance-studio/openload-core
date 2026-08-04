@@ -469,31 +469,6 @@ class RunAnalyticsState(rx.State):
         return self.run_data is not None and self.run_data.kind.lower() == "composite"
 
     @rx.var
-    def sub_run_groups(self) -> list[dict]:
-        """For composite runs, group request stats by sub-run name prefix.
-
-        Each item is a dict with:
-          - name: sub-run name extracted from the "name::/path" prefix
-          - stats: list of RequestStatEntity belonging to that sub-run
-        Non-composite runs return an empty list.
-        """
-        if not self.is_composite_run or not self.request_stats:
-            return []
-        groups: dict[str, list[RequestStatEntity]] = {}
-        ungrouped: list[RequestStatEntity] = []
-        for s in self.request_stats:
-            name = s.name or ""
-            if "::" in name:
-                prefix, _ = name.split("::", 1)
-                groups.setdefault(prefix, []).append(s)
-            else:
-                ungrouped.append(s)
-        result = [{"name": k, "stats": v} for k, v in groups.items()]
-        if ungrouped:
-            result.append({"name": "(other)", "stats": ungrouped})
-        return result
-
-    @rx.var
     def has_websocket_stats(self) -> bool:
         """True when any filtered route stat is a WebSocket route."""
         return any((s.type or "").upper() == "WS" for s in self.filtered_request_stats)
@@ -787,6 +762,10 @@ class RunAnalyticsState(rx.State):
             if raw_history:
                 self.analytics_chart_data = get_analytics_chart_data(raw_history)
 
+            # Composite: refresh per-sub-run live progress too.
+            if getattr(data, "sub_run_progress", None) is not None:
+                self.sub_run_progress = data.sub_run_progress
+
             if self.run_data is not None:
                 new_total = getattr(data, "total_requests", self.run_data.total_requests)
                 new_failures = getattr(data, "total_failures", self.run_data.failures)
@@ -1072,6 +1051,7 @@ class RunAnalyticsState(rx.State):
         self.scenario_role_filter = ""
         self.response_time_result_filter = "all"
         self.response_time_metric_mode = "auto"
+        self.sub_run_progress = []
 
         self.back_url = self._extract_back_url()
 

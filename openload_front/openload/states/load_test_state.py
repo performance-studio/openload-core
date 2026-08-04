@@ -57,6 +57,7 @@ logger = logging.getLogger(__name__)
 class LoadTestState(GrpcRouteState):
     active_tab: str = "http"
     test_name: str = ""
+    test_description: str = ""
     target_url: str = ""
     load_profile: str = "smoke"
     load_mode: str = "rps"
@@ -588,6 +589,10 @@ class LoadTestState(GrpcRouteState):
 
     def set_test_name(self, value: str) -> None:
         self.test_name = value
+
+    def set_test_description(self, value: str) -> None:
+        # Enforce the backend limit (512 chars) client-side too.
+        self.test_description = value[:512]
 
     def set_target_url(self, value: str) -> None:
         self.target_url = value
@@ -1425,6 +1430,7 @@ class LoadTestState(GrpcRouteState):
         """Reset all form state to defaults (called after successful submission)."""
         self.active_tab = "http"
         self.test_name = ""
+        self.test_description = ""
         self.target_url = ""
         self.is_composite = False
         self.composite_raw_config = {}
@@ -1465,6 +1471,7 @@ class LoadTestState(GrpcRouteState):
 
     def reset_http_form(self) -> None:
         self.test_name = ""
+        self.test_description = ""
         self.target_url = ""
         self.set_load_profile("smoke")
         self.http_routes = [default_route()]
@@ -1481,6 +1488,7 @@ class LoadTestState(GrpcRouteState):
 
     def reset_ws_form(self) -> None:
         self.test_name = ""
+        self.test_description = ""
         self.target_url = ""
         self.set_load_profile("smoke")
         self.ws_routes = [default_ws_route()]
@@ -1498,6 +1506,7 @@ class LoadTestState(GrpcRouteState):
 
     def reset_grpc_form(self) -> None:
         self.test_name = ""
+        self.test_description = ""
         self.target_url = ""
         self.set_load_profile("smoke")
         self.grpc_routes = [default_grpc_route()]
@@ -1762,6 +1771,7 @@ class LoadTestState(GrpcRouteState):
 
         payload: dict = {
             "name": self.test_name or "Untitled load test",
+            "description": self.test_description,
             "kind": "http",
             "target_url": self.target_url,
             "load_profile": self.load_profile,
@@ -1889,6 +1899,7 @@ class LoadTestState(GrpcRouteState):
 
         payload: dict = {
             "name": self.test_name or "Untitled load test",
+            "description": self.test_description,
             "kind": "websocket",
             "target_url": self.target_url,
             "load_profile": self.load_profile,
@@ -2004,6 +2015,7 @@ class LoadTestState(GrpcRouteState):
 
         result = {
             "name": self.test_name or "Untitled gRPC test",
+            "description": self.test_description,
             "kind": "grpc",
             "target_url": self.target_url,
             "load_profile": self.load_profile,
@@ -2028,7 +2040,12 @@ class LoadTestState(GrpcRouteState):
     def composite_payload(self) -> dict:
         """Build the full composite payload from current sub_runs and global hooks."""
         if not self.sub_runs:
-            return {"name": self.test_name or "Untitled composite test", "kind": "composite", "sub_runs": []}
+            return {
+                "name": self.test_name or "Untitled composite test",
+                "description": self.test_description,
+                "kind": "composite",
+                "sub_runs": [],
+            }
 
         safe_active_index = self.active_sub_run_index if self.active_sub_run_index < len(self.sub_runs) else 0
         sub_runs_data = []
@@ -2040,6 +2057,7 @@ class LoadTestState(GrpcRouteState):
 
         payload: dict = {
             "name": self.test_name or "Untitled composite test",
+            "description": self.test_description,
             "kind": "composite",
             "sub_runs": sub_runs_data,
             "project_iid": self.selected_project_iid,
@@ -2072,6 +2090,11 @@ class LoadTestState(GrpcRouteState):
         """Return '3 sub-runs' style label."""
         total = len(self.sub_runs)
         return f"{total} sub-run" if total == 1 else f"{total} sub-runs"
+
+    @rx.var
+    def test_description_counter(self) -> str:
+        """Return 'N / 512' style character counter for the description field."""
+        return f"{len(self.test_description)} / 512"
 
     @rx.var
     def timeline_segments(self) -> list[dict]:
@@ -2985,6 +3008,9 @@ class LoadTestState(GrpcRouteState):
 
             # Top-level fields (not per-sub-run)
             self.test_name = config.get("name", "")
+            # Imported configs may carry null or over-long descriptions — keep
+            # the same 512-char invariant as the create form.
+            self.test_description = str(config.get("description") or "")[:512]
             self.run_type = config.get("run_type", "single")
             self.cron_expression = config.get("cron_expression", "")
             cron_fields = self.cron_expression.strip().split()
@@ -3022,6 +3048,9 @@ class LoadTestState(GrpcRouteState):
             self.composite_import_warning = ""
 
         self.test_name = config.get("name", "")
+        # Imported configs may carry null or over-long descriptions — keep
+        # the same 512-char invariant as the create form.
+        self.test_description = str(config.get("description") or "")[:512]
         self.target_url = config.get("target_url", "")
         self.active_tab = config.get("kind", "http")
         self.load_profile = config.get("load_profile", "smoke")
@@ -3238,6 +3267,7 @@ class LoadTestState(GrpcRouteState):
             # scenarios, warmup and all other fields are loaded correctly.
             config = {
                 "name": run_data.get("name", ""),
+                "description": run_data.get("description", ""),
                 "kind": run_data.get("kind", "http"),
                 "target_url": run_data.get("target_url", ""),
                 "load_profile": run_data.get("load_profile", "smoke"),

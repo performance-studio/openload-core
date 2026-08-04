@@ -80,6 +80,7 @@ func (uc *UseCase) CreateScheduledRun(ctx context.Context, req *CreateScheduledR
 		req.GlobalPostHook,
 		req.SubRuns,
 		req.DatasetID,
+		req.Description,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal config: %w", err)
@@ -280,6 +281,7 @@ func (uc *UseCase) UpdateScheduledRun(ctx context.Context, scheduledRunID string
 		req.GlobalPostHook,
 		req.SubRuns,
 		req.DatasetID,
+		req.Description,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal config: %w", err)
@@ -404,10 +406,11 @@ func validateScheduledConfig(kind string, payload interface{}) error {
 // Routes and Scenarios are accepted as raw JSON to preserve all fields without loss.
 func buildConfigJSON(kind, name, targetURL, loadProfile, loadMode string,
 	loadShape LoadShapeRequest, projectIID, serviceIID string,
-	wsFail int, routes, scenarios, globalPreHook, globalPostHook, subRuns json.RawMessage, datasetID string) ([]byte, error) {
+	wsFail int, routes, scenarios, globalPreHook, globalPostHook, subRuns json.RawMessage, datasetID, description string) ([]byte, error) {
 
 	configMap := map[string]interface{}{
 		"name":         name,
+		"description":  description,
 		"kind":         kind,
 		"target_url":   targetURL,
 		"load_profile": loadProfile,
@@ -487,6 +490,12 @@ func entityToResponse(sr *domscheduled.ScheduledRun) *ScheduledRunResponse {
 	if sr.ConfigJSON != "" {
 		var rawConfig map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(sr.ConfigJSON), &rawConfig); err == nil {
+			if descRaw, ok := rawConfig["description"]; ok {
+				var desc string
+				if err := json.Unmarshal(descRaw, &desc); err == nil {
+					resp.Description = desc
+				}
+			}
 			if loadShapeRaw, ok := rawConfig["load_shape"]; ok {
 				var loadShape map[string]interface{}
 				if err := json.Unmarshal(loadShapeRaw, &loadShape); err == nil {

@@ -10,6 +10,7 @@ import (
 // validators, WS-specific fields, etc.) are lost during round-trip.
 type CreateScheduledRunRequest struct {
 	Name                       string          `json:"name"`
+	Description                string          `json:"description,omitempty"`
 	Kind                       string          `json:"kind"`
 	TargetURL                  string          `json:"target_url"`
 	LoadProfile                string          `json:"load_profile"`
@@ -43,6 +44,7 @@ type ScheduledRunResponse struct {
 	ID                         uint                     `json:"id"`
 	ScheduledRunID             string                   `json:"scheduled_run_id"`
 	Name                       string                   `json:"name"`
+	Description                string                   `json:"description,omitempty"`
 	Kind                       string                   `json:"kind"`
 	TargetURL                  string                   `json:"target_url"`
 	LoadProfile                string                   `json:"load_profile"`
@@ -85,6 +87,7 @@ type ToggleScheduledRunRequest struct {
 // UpdateScheduledRunRequest is the request to update a scheduled run.
 type UpdateScheduledRunRequest struct {
 	Name                       string          `json:"name"`
+	Description                string          `json:"description,omitempty"`
 	CronExpression             string          `json:"cron_expression"`
 	TargetURL                  string          `json:"target_url"`
 	LoadProfile                string          `json:"load_profile"`

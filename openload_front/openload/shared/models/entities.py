@@ -10,6 +10,7 @@ class RunEntity(BaseModel):
 
     run_id: str
     name: str
+    description: str = ""
     total_requests: int = 0
     failures: int = 0
     median_time: float = 0.0

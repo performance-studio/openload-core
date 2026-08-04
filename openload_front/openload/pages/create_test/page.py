@@ -69,6 +69,46 @@ def create_test() -> rx.Component:
                 align="center",
             ),
             rx.divider(),
+            # ── Test description (collapsed by default) ─────────────────────
+            rx.accordion.root(
+                rx.accordion.item(
+                    header=rx.hstack(
+                        rx.icon("file-text", size=16),
+                        rx.text("Description", size="3", weight="bold"),
+                        rx.spacer(),
+                        rx.badge(
+                            LoadTestState.test_description_counter,
+                            size="1",
+                            variant="soft",
+                            color_scheme="gray",
+                        ),
+                        spacing="2",
+                        align="center",
+                        width="100%",
+                    ),
+                    content=rx.vstack(
+                        rx.text(
+                            "Optional notes about this test — shown on the run details page.",
+                            size="2",
+                            color=rx.color("gray", 10),
+                        ),
+                        rx.text_area(
+                            placeholder="e.g., Smoke test of the checkout flow before the release…",
+                            value=LoadTestState.test_description,
+                            on_change=LoadTestState.set_test_description,
+                            max_length=512,
+                            width="100%",
+                            min_height="100px",
+                        ),
+                        spacing="3",
+                        width="100%",
+                    ),
+                    value="test-description",
+                ),
+                collapsible=True,
+                variant="ghost",
+                width="100%",
+            ),
             # ── Composite info banner (below divider, above tabs) ───────────
             rx.cond(
                 LoadTestState.is_composite,

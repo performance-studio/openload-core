@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3/log"
 
@@ -558,6 +559,7 @@ func (u *Usecase) CreateRunDraft(request CreateRunRequest, scheduledRunID *strin
 	run := &domanalytics.Run{
 		RunID:           buildRunID(),
 		Name:            buildRunName(request),
+		Description:     strings.TrimSpace(request.Description),
 		Status:          domanalytics.RunStatusQueued,
 		Kind:            strings.TrimSpace(request.Kind),
 		TargetURL:       strings.TrimSpace(request.TargetURL),
@@ -1118,6 +1120,13 @@ func ValidateCreateRunRequest(request CreateRunRequest) error {
 }
 
 func validateCreateRunRequest(request CreateRunRequest) error {
+	if utf8.RuneCountInString(request.Description) > domanalytics.MaxDescriptionLength {
+		return runValidationErrorf(
+			"description must be at most %d characters",
+			domanalytics.MaxDescriptionLength,
+		)
+	}
+
 	kind := strings.TrimSpace(request.Kind)
 	if kind == "" {
 		return runValidationErrorf("kind is required")
