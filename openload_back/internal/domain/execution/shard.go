@@ -87,23 +87,18 @@ func ApplyShard(plan Plan, shard Shard) Plan {
 	return out
 }
 
-// GlobalHooksForShard reports whether this shard should run the plan's global
-// pre/post hooks.
-//
-// Only shard 0 does. Hooks are one-shot setup and teardown for the run as a
-// whole ("seed the database", "drop the fixtures"); running them once per pod
-// would re-seed N times concurrently and, worse, let one pod's post-hook tear
-// down fixtures the others are still using.
-//
-// The consequence is that PreHookVars must reach the other shards over the
-// wire, since they no longer extract those variables themselves.
-func GlobalHooksForShard(shard Shard) bool {
-	return !shard.IsSharded() || shard.Index == 0
-}
-
 // StripGlobalHooks returns a copy of the plan with global hooks removed,
-// preserving the variables an earlier hook run extracted. Applied to every
-// shard except the one that owns the hooks.
+// preserving the variables an earlier hook run extracted.
+//
+// Applied to EVERY shard of a distributed run. Hooks are one-shot setup and
+// teardown for the run as a whole ("seed the database", "drop the fixtures"),
+// so the coordinator runs them once on the master before dispatching and hands
+// the extracted variables to every shard through this function.
+//
+// Delegating them to shard 0 instead does not work: all shards are dispatched
+// in one pass, so at dispatch time shard 0 has not run the hook yet and the
+// variables do not exist — the other shards would receive an empty
+// PreHookResult and every `from: pre_hook` reference would fail to resolve.
 func StripGlobalHooks(plan Plan, vars PreHookResult) Plan {
 	out := plan
 	out.GlobalPreHook = nil

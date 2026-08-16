@@ -118,9 +118,14 @@ func TestDistribute_SharesOneStartTimeSoRampsSuperimpose(t *testing.T) {
 	assert.False(t, sent[0].StartedAt.IsZero())
 }
 
-func TestDistribute_OnlyShardZeroKeepsGlobalHooks(t *testing.T) {
-	// Running the pre-hook on every pod would seed the fixtures N times
-	// concurrently; the post-hook would tear them down under the other shards.
+func TestDistribute_HooksRunOnceOnMasterAndVarsReachEveryShard(t *testing.T) {
+	// The bug this pins: all shards are dispatched in one pass, so delegating
+	// hooks to "shard 0" means shard 0 has not run them at dispatch time and
+	// PreHookVars is still empty — shards 1..N would get no variables and every
+	// `from: pre_hook` reference in the scenario would fail to resolve.
+	//
+	// The coordinator therefore runs hooks itself, before dispatch, and strips
+	// them from every shard while injecting what it extracted.
 	c, dispatch := newTestCoordinator(t, 2, 0.1)
 
 	plan := domexec.Plan{
@@ -133,17 +138,45 @@ func TestDistribute_OnlyShardZeroKeepsGlobalHooks(t *testing.T) {
 	masterPlan, _, err := c.Distribute(context.Background(), plan, 600)
 	require.NoError(t, err)
 
-	// Master is shard 0 and keeps the hooks.
-	assert.NotNil(t, masterPlan.GlobalPreHook)
+	// Not even the master re-runs them: leaving the hook on its own shard would
+	// seed a second time underneath shards already generating.
+	assert.Nil(t, masterPlan.GlobalPreHook, "master shard must not re-seed either")
+	assert.Nil(t, masterPlan.GlobalPostHook)
+	assert.Equal(t, domexec.PreHookResult{"chat_ids": "abc"}, masterPlan.PreHookVars)
 
-	for _, a := range dispatch.sentAssignments() {
+	sent := dispatch.sentAssignments()
+	require.Len(t, sent, 2)
+	for _, a := range sent {
 		var slice domexec.Plan
 		require.NoError(t, json.Unmarshal(a.PlanJSON, &slice))
 		assert.Nil(t, slice.GlobalPreHook, "worker shards must not re-seed")
 		assert.Nil(t, slice.GlobalPostHook)
 		assert.Equal(t, domexec.PreHookResult{"chat_ids": "abc"}, slice.PreHookVars,
-			"extracted variables still have to reach every shard")
+			"without these, every from:pre_hook path param resolves to nothing")
 	}
+}
+
+func TestDistribute_AbortOnFailurePreHookStopsTheRun(t *testing.T) {
+	// A pre-hook that seeds the fixtures is load-bearing: dispatching shards
+	// after it failed would measure a run against data that does not exist.
+	c, dispatch := newTestCoordinator(t, 2, 0.1)
+
+	plan := domexec.Plan{
+		RunID:     "r1",
+		LoadValue: 100,
+		GlobalPreHook: &domexec.GlobalHook{
+			Kind:           domexec.KindHTTP,
+			TargetURL:      "http://127.0.0.1:1", // nothing listening
+			TimeoutSeconds: 1,
+			AbortOnFailure: true,
+			Routes:         []domexec.RouteDefinition{{Method: "POST", Path: "/seed"}},
+		},
+	}
+
+	_, _, err := c.Distribute(context.Background(), plan, 600)
+
+	require.Error(t, err)
+	assert.Empty(t, dispatch.sentAssignments(), "nothing dispatched against missing fixtures")
 }
 
 func TestDistribute_UnreachableWorkerFailsItsShardImmediately(t *testing.T) {

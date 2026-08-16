@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	nethttp "net/http"
 	"slices"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	domexec "openload-backend/internal/domain/execution"
 	domfleet "openload-backend/internal/domain/fleet"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	httprunner "openload-backend/internal/infrastructure/execution/http"
 )
 
 // PressureSampler reports the master's own resource pressure in [0, 1+].
@@ -267,6 +269,28 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 		return plan, nil, nil
 	}
 
+	// Global hooks run ONCE, on the master, before anything is dispatched.
+	//
+	// They cannot be delegated to shard 0. Every shard is dispatched in the
+	// same loop below, so at dispatch time shard 0 has not run the hook yet and
+	// PreHookVars is still empty — shards 1..N would receive stripped hooks and
+	// no variables, and every `from: pre_hook` path param in the scenario would
+	// fail to resolve. Hoisting also removes the barrier that "shard 0 seeds,
+	// everyone else waits" would otherwise need.
+	//
+	// This is setup, not load, so it does not violate MASTER_LOAD_SHARE=0.
+	if plan.GlobalPreHook != nil {
+		vars, hookErr := c.runGlobalHook(ctx, *plan.GlobalPreHook, plan.PreHookVars)
+		if hookErr != nil && plan.GlobalPreHook.AbortOnFailure {
+			return domexec.Plan{}, nil, fmt.Errorf("global pre-hook failed: %w", hookErr)
+		}
+		if len(vars) > 0 {
+			plan.PreHookVars = vars
+		}
+		log.Infow("fleet: global pre-hook executed on master",
+			"run_id", plan.RunID, "vars", len(plan.PreHookVars))
+	}
+
 	startedAt := c.now()
 	run := &distributedRun{
 		runID:      plan.RunID,
@@ -291,9 +315,10 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 		slice := domexec.ApplyShard(plan, domexec.Shard{
 			Index: shardIndex, Count: shardPlan.ShardCount, WorkerID: worker.ID,
 		})
-		if !domexec.GlobalHooksForShard(slice.Shard) {
-			slice = domexec.StripGlobalHooks(slice, plan.PreHookVars)
-		}
+		// Every shard gets hooks stripped and the master's extracted variables
+		// injected — no shard re-runs the setup, all of them can resolve
+		// `from: pre_hook` references.
+		slice = domexec.StripGlobalHooks(slice, plan.PreHookVars)
 
 		planJSON, marshalErr := json.Marshal(slice)
 		if marshalErr != nil {
@@ -354,6 +379,10 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 		masterPlan = domexec.ApplyShard(plan, domexec.Shard{
 			Index: shardPlan.MasterShardIndex, Count: run.shardCount,
 		})
+		// Stripped for the same reason as the workers: the hook already ran
+		// above, and leaving it here would seed the fixtures a second time
+		// underneath shards that are already generating against them.
+		masterPlan = domexec.StripGlobalHooks(masterPlan, plan.PreHookVars)
 	} else {
 		// The master is not generating load; it still owns the run's lifecycle.
 		masterPlan = domexec.Plan{}
@@ -364,6 +393,32 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 		run:         run,
 		shardPlan:   shardPlan,
 	}, nil
+}
+
+// runGlobalHook executes a one-shot setup/teardown phase on the master and
+// returns any variables it extracted.
+//
+// Uses the same executor as the single-process path (httprunner.ExecuteGlobalHook),
+// so a hook behaves identically whether or not the run is distributed — the
+// alternative, a second implementation here, would drift.
+func (c *Coordinator) runGlobalHook(ctx context.Context, hook domexec.GlobalHook, vars domexec.PreHookResult) (domexec.PreHookResult, error) {
+	timeout := time.Duration(hook.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return httprunner.ExecuteGlobalHook(ctx, &nethttp.Client{Timeout: timeout}, hook, vars)
+}
+
+// RunPostHook executes the run's teardown on the master, after every shard has
+// reported. Non-fatal by contract: a failed cleanup must not turn a completed
+// run into a failed one.
+func (h *RunHandle) RunPostHook(ctx context.Context, plan domexec.Plan) {
+	if plan.GlobalPostHook == nil {
+		return
+	}
+	if _, err := h.coordinator.runGlobalHook(ctx, *plan.GlobalPostHook, plan.PreHookVars); err != nil {
+		log.Warnw("fleet: global post-hook failed", "run_id", plan.RunID, "error", err)
+	}
 }
 
 // recordShard persists a dispatched assignment, best-effort.

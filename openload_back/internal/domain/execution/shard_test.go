@@ -145,13 +145,6 @@ func TestApplyShard_RecordsShardIdentity(t *testing.T) {
 	assert.True(t, got.Shard.IsSharded())
 }
 
-func TestGlobalHooksForShard_OnlyShardZeroOwnsThem(t *testing.T) {
-	assert.True(t, GlobalHooksForShard(Shard{}), "single-process run keeps its hooks")
-	assert.True(t, GlobalHooksForShard(Shard{Index: 0, Count: 4}))
-	assert.False(t, GlobalHooksForShard(Shard{Index: 1, Count: 4}))
-	assert.False(t, GlobalHooksForShard(Shard{Index: 3, Count: 4}))
-}
-
 func TestStripGlobalHooks_DropsHooksButCarriesVars(t *testing.T) {
 	plan := Plan{
 		GlobalPreHook:  &GlobalHook{Kind: KindHTTP},

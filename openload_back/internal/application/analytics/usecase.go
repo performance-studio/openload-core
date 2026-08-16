@@ -815,6 +815,15 @@ func (u *Usecase) execute(ctx context.Context, runner domexec.Runner, plan domex
 	}
 
 	merged, missing, err := handle.Wait(ctx)
+
+	// Teardown runs on the master once every shard has reported, for the same
+	// reason setup does: one pod's post-hook must not drop fixtures the others
+	// are still using. Deliberately on a fresh context — ctx may already be
+	// cancelled (user stop, deadline), and cleanup still has to happen.
+	postCtx, postCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	handle.RunPostHook(postCtx, plan)
+	postCancel()
+
 	if err != nil {
 		return domexec.Result{}, err
 	}
