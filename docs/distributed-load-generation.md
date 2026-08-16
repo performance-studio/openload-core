@@ -3,11 +3,10 @@
 > **Status:** Implemented (2026-08-16, rev 5) — branch `feat/distributed-load-generation`.
 > Phases 0–2 complete, including the frontend. Phase 3 optional/unstarted.
 >
-> ⚠️ **Not yet deployed or measured against a real cluster.** On the current
-> stand the generator is CPU-bound, not port-bound (x1.5 hit 9001m of a 9000m
-> limit at 36 682 sockets against 55 295 available ports), so the fleet removes
-> a ceiling that has not been reached yet. It will not raise max N there until
-> there is more CPU than the 3×3 cores the quota affords.
+> ⚠️ Not yet deployed against a real cluster — but the premise is now
+> **measured, not assumed**: at x1.5 the generator exhausts its ephemeral port
+> range 100%, while using 30% of its CPU limit. See "The ceiling is ports,
+> measured" below. The fleet is the right fix.
 
 ## Why
 
@@ -19,6 +18,35 @@ unbounded lever: **N pods ⇒ N × port space**.
 Quick wins today (no code): the port-range sysctl above, a privileged initContainer
 with `tcp_tw_reuse=1`, verify `RLIMIT_NOFILE` / `nf_conntrack`, and enable HTTP/2 if
 the target supports it (makes HTTP port-neutral, freeing the whole budget for WS).
+
+### The ceiling is ports, measured (run 579, 2026-08-16)
+
+An earlier revision of this doc claimed the generator was CPU-bound and that the
+fleet therefore would not help. That was inferred from `kubectl top` alone and
+is **wrong**. Profiled properly:
+
+| signal | measurement | reading |
+|---|---|---|
+| ephemeral ports | peak **63 518 of 63 488** (`2048 65535`) | **100% — exhausted** |
+| CPU, average | 2.73 cores of a 9-core limit | 30% — not the constraint |
+| CPU, composition | `net.(*netFD).connect` = **93%** of samples | the CPU burn *is* the port scan |
+| CFS throttling | 26.9% of periods, bursty | downstream of the connect storms |
+
+The port timeline pins at 100% from t≈510s and stays there. TIME_WAIT is the
+dominant consumer — up to **54 000 of the 63 500** — because every socket
+rotation (`conn_lifetime_s` 81 s) leaves a port unusable for `tcp_fin_timeout`
+60 s. So the binding resource is *connection churn*, not concurrent sockets.
+
+High CPU was the symptom: with the range exhausted, every `connect()` scans it
+for a free port, which is why 93% of cycles sit in one syscall while real
+WebSocket work is ~6%.
+
+⚠️ `tcp_tw_reuse` is **2** on the stand, which means "loopback only" — it is
+*not* recycling TIME_WAIT for outbound traffic to the target. Setting it to `1`
+is the single cheapest lever available and could reclaim most of those 54 000
+ports. It is an unsafe sysctl in Kubernetes (needs kubelet
+`--allowed-unsafe-sysctls` or a privileged initContainer), which is why the
+fleet — N pods × 63 488 ports, no privileges — is the portable answer.
 
 ---
 
@@ -223,9 +251,12 @@ explicitly out of scope for this feature.
 
 ## Roadmap
 
-- **Phase 0 — done.** Port-range sysctl on master and workers, pod limits.
-  (`tcp_tw_reuse` initContainer not added: it needs privileged mode, and the
-  widened range already covers the measured ceiling.)
+- **Phase 0 — partly done.** Port-range sysctl on master and workers, pod
+  limits. ⚠️ `tcp_tw_reuse` was skipped on the reasoning that "the widened
+  range already covers the measured ceiling" — run 579 disproves that: the
+  range is exhausted 100%, and `tcp_tw_reuse=2` (loopback only) is leaving
+  ~54 000 TIME_WAIT ports unrecyclable. Worth doing, needs an unsafe-sysctl
+  allowlist.
 - **Phase 1 — done.** `OPENLOAD_ROLE` switch, internal endpoints, CPU sampler.
   (The h2 toggle is **not** done — see Not built below.)
 - **Phase 2 — done.** `Plan.Shard` + planner, `StartShard`, digests,
