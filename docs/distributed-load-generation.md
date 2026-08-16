@@ -3,10 +3,16 @@
 > **Status:** Implemented (2026-08-16, rev 5) — branch `feat/distributed-load-generation`.
 > Phases 0–2 complete, including the frontend. Phase 3 optional/unstarted.
 >
-> ⚠️ Not yet deployed against a real cluster — but the premise is now
-> **measured, not assumed**: at x1.5 the generator exhausts its ephemeral port
-> range 100%, while using 30% of its CPU limit. See "The ceiling is ports,
-> measured" below. The fleet is the right fix.
+> ✅ **Deployed and validated** on sputnik-load-testing, 2026-08-16.
+> 1 master (coordinator-only, 3 cores) + 3 workers (3 cores each).
+>
+> | | single pod | fleet (3 workers) |
+> |---|---|---|
+> | max N, clean | **1.35** | **2.0** |
+> | x1.5 | 37 551–64 966 failures | **0** failures / 1 000 677 requests |
+> | x2.0 | never reached | **completed, 111/111 SLA, 57 failures (0.005%)** |
+> | ports per pod at x1.5 | 100% (exhausted) | 40% |
+> | ports per pod at x2.0 | — | 54% |
 
 ## Why
 

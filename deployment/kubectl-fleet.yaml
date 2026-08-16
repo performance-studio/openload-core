@@ -91,6 +91,15 @@ spec:
   # Total after: 49/50.
   replicas: 3
   progressDeadlineSeconds: 7200
+  # maxSurge 0: a rolling update that spins up an extra pod first needs 3 cores
+  # the quota does not have, so the rollout silently sticks on the old pods.
+  # Replace in place instead — there is no availability to protect here, a
+  # worker only matters while it holds a shard.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: openload-worker
