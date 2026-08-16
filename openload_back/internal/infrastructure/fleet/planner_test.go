@@ -81,7 +81,10 @@ func TestPlanShards_NeverCreatesEmptyShards(t *testing.T) {
 	assert.LessOrEqual(t, len(got.Workers), 3)
 }
 
-func TestPlanShards_SmallestSubRunBoundsShardCount(t *testing.T) {
+func TestPlanShards_TinySubRunDoesNotCollapseTheFleet(t *testing.T) {
+	// A composite whose biggest arm is 24 500 VUs must spread across the whole
+	// fleet even though it also contains a 2-VU arm. Bounding by the SMALLEST
+	// arm put the entire run on one pod — observed on the first real dispatch.
 	plan := domexec.Plan{
 		Kind:    domexec.KindComposite,
 		SubRuns: []domexec.SubRun{{LoadValue: 24500}, {LoadValue: 2}},
@@ -90,7 +93,7 @@ func TestPlanShards_SmallestSubRunBoundsShardCount(t *testing.T) {
 	got, err := PlanShards(plan, makeWorkers(8), 8, 0.5, 0.1, 0.95)
 
 	require.NoError(t, err)
-	assert.Equal(t, 2, got.ShardCount, "a 2-VU sub-run cannot span more than 2 shards")
+	assert.Equal(t, 9, got.ShardCount, "master + 8 workers, not capped by the 2-VU arm")
 }
 
 func TestPlanShards_ShardCountMatchesDispatchedShards(t *testing.T) {

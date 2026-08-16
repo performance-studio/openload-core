@@ -109,21 +109,30 @@ func StripGlobalHooks(plan Plan, vars PreHookResult) Plan {
 	return out
 }
 
-// MaxShardsFor caps shard count so that no shard ends up with zero load.
+// MaxShardsFor caps shard count so that no shard ends up completely idle.
 //
-// A shard with nothing to do is worse than useless: it still registers, still
-// heartbeats, and still reports a Result that merges in as a zero-request arm,
-// making the run look like it had a dead pod. Below one unit of load per shard
-// the fleet simply uses fewer shards.
+// The bound is the LARGEST load dimension in the plan, not the smallest.
+//
+// splitValue hands the remainder to the lowest-numbered shards, so shard i
+// receives at least 1 from a dimension exactly when i < that dimension's value.
+// A shard is therefore idle only when i is beyond *every* dimension — i.e. when
+// the count exceeds the maximum.
+//
+// Using the smallest instead (the original, wrong version) let one trivial
+// sub-run dictate the whole fleet: a composite whose biggest arm is 24 500 VUs
+// but which also contains a 1-rps read collapsed to a single shard, and the
+// entire run landed on one pod. Small sub-runs are meant to end up on a subset
+// of shards with the rest getting 0 for that arm, which is exactly what
+// splitValue already does.
 func MaxShardsFor(plan Plan) int {
-	smallest := plan.LoadValue
+	largest := plan.LoadValue
 	for _, sub := range plan.SubRuns {
-		if sub.LoadValue > 0 && (smallest <= 0 || sub.LoadValue < smallest) {
-			smallest = sub.LoadValue
+		if sub.LoadValue > largest {
+			largest = sub.LoadValue
 		}
 	}
-	if smallest < 1 {
+	if largest < 1 {
 		return 1
 	}
-	return smallest
+	return largest
 }

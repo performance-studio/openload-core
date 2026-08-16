@@ -167,24 +167,40 @@ func TestStripGlobalHooks_NilVarsKeepExisting(t *testing.T) {
 	assert.Equal(t, PreHookResult{"x": "1"}, got.PreHookVars)
 }
 
-func TestMaxShardsFor_CapsAtSmallestLoadDimension(t *testing.T) {
-	// A shard with zero load still registers, heartbeats and reports an empty
-	// Result, which reads as a dead pod. Use fewer shards instead.
+func TestMaxShardsFor_BoundIsTheLargestDimension(t *testing.T) {
+	// A shard is idle only when its index is beyond EVERY dimension, so the
+	// bound is the maximum, not the minimum.
 	assert.Equal(t, 3, MaxShardsFor(Plan{LoadValue: 3}))
 	assert.Equal(t, 1, MaxShardsFor(Plan{LoadValue: 0}))
-	assert.Equal(t, 2, MaxShardsFor(Plan{
-		Kind:    KindComposite,
-		SubRuns: []SubRun{{LoadValue: 24500}, {LoadValue: 2}},
-	}))
-}
-
-func TestMaxShardsFor_IgnoresZeroLoadSubRuns(t *testing.T) {
-	// A sub-run configured at 0 is disabled, not a constraint on fleet width.
-	got := MaxShardsFor(Plan{
+	// Top-level LoadValue counts too — it is just another dimension.
+	assert.Equal(t, 100, MaxShardsFor(Plan{
 		Kind:      KindComposite,
 		LoadValue: 100,
 		SubRuns:   []SubRun{{LoadValue: 0}, {LoadValue: 40}},
-	})
+	}))
+	// A composite carries load in its arms, so the biggest arm wins there.
+	assert.Equal(t, 40, MaxShardsFor(Plan{
+		Kind:      KindComposite,
+		LoadValue: 1,
+		SubRuns:   []SubRun{{LoadValue: 0}, {LoadValue: 40}},
+	}))
+}
 
-	assert.Equal(t, 40, got)
+func TestMaxShardsFor_TinySubRunDoesNotCollapseTheFleet(t *testing.T) {
+	// The bug this pins: a composite whose biggest arm is 24 500 VUs but which
+	// also contains a 1-rps read collapsed to ONE shard, putting the whole run
+	// on a single pod. Small arms are meant to land on a subset of shards.
+	plan := Plan{
+		Kind:    KindComposite,
+		SubRuns: []SubRun{{LoadValue: 24500}, {LoadValue: 1}, {LoadValue: 2}},
+	}
+
+	assert.Equal(t, 24500, MaxShardsFor(plan))
+
+	// And the tiny arm still sums to exactly what was asked, across 3 shards.
+	total := 0
+	for i := 0; i < 3; i++ {
+		total += ApplyShard(plan, Shard{Index: i, Count: 3}).SubRuns[1].LoadValue
+	}
+	assert.Equal(t, 1, total)
 }

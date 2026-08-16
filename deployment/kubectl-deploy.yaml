@@ -255,7 +255,10 @@ spec:
               cpu: 200m
               memory: 2Gi
             limits:
-              cpu: 1100m
+              # 400m, not 1100m: this is what ClickHouse actually ran on for
+              # weeks. The higher value was drift, and a full-file apply
+              # silently spent 700m of the quota the worker fleet needs.
+              cpu: 400m
               memory: 6Gi
           readinessProbe:
             exec:
@@ -387,7 +390,7 @@ spec:
               export GIT_SSL_NO_VERIFY=1
               git config --global http.sslVerify false
               rm -rf /tmp/openload
-              git clone --depth 1 --branch feat/composite-runs https://github.com/performance-studio/openload.git /tmp/openload
+              git clone --depth 1 --branch feat/distributed-load-generation https://github.com/performance-studio/openload.git /tmp/openload
               cd /tmp/openload/openload_back
               go mod download
               go build -o /tmp/openload-backend ./cmd/main
@@ -595,7 +598,7 @@ spec:
               export SSL_NO_VERIFY=1
               export REFLEX_USE_SYSTEM_BUN=1
               rm -rf /tmp/openload
-              git clone --depth 1 --branch feat/composite-runs https://github.com/performance-studio/openload.git /tmp/openload
+              git clone --depth 1 --branch feat/distributed-load-generation https://github.com/performance-studio/openload.git /tmp/openload
               cd /tmp/openload/openload_front
               export PIP_DISABLE_PIP_VERSION_CHECK=1
               pip install --no-cache-dir --trusted-host pypi.org --trusted-host files.pythonhosted.org --trusted-host pypi.python.org -r requirements.txt
@@ -622,10 +625,13 @@ spec:
               value: "1"
           resources:
             requests:
-              cpu: 500m
+              # Must not exceed the limit below.
+              cpu: 200m
               memory: 1Gi
             limits:
-              cpu: 1500m
+              # 300m, not 1500m — same story as ClickHouse above. The frontend
+              # serves one dashboard; it is not the thing under test.
+              cpu: 300m
               memory: 3Gi
 ---
 apiVersion: v1
