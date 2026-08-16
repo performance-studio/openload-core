@@ -5,6 +5,7 @@ import (
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	domdataset "openload-backend/internal/domain/dataset"
+	domfleet "openload-backend/internal/domain/fleet"
 	domproj "openload-backend/internal/domain/project"
 	domscheduled "openload-backend/internal/domain/scheduled"
 	domseq "openload-backend/internal/domain/sequence"
@@ -25,6 +26,7 @@ func Migrate(db *gorm.DB) error {
 		&domseq.Sequence{},
 		&domdataset.Dataset{},
 		&infraapimetrics.APIRequestLog{},
+		&domfleet.ShardRecord{},
 	); err != nil {
 		return err
 	}
@@ -59,6 +61,12 @@ func Migrate(db *gorm.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_api_request_logs_status_code ON api_request_logs(status_code)`,
 		// scheduled_runs.is_active — polled every tick by the scheduler
 		`CREATE INDEX IF NOT EXISTS idx_scheduled_runs_is_active ON scheduled_runs(is_active)`,
+		// shard_records — (run_id, shard_index) is the upsert conflict target,
+		// so it must be UNIQUE or a retried dispatch inserts a duplicate row and
+		// the run looks permanently short one result.
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_shard_records_run_shard ON shard_records(run_id, shard_index)`,
+		// boot-time reaper scan: running shards past their deadline
+		`CREATE INDEX IF NOT EXISTS idx_shard_records_status_deadline ON shard_records(status, deadline_at)`,
 	}
 	for _, ddl := range indexes {
 		if err := db.Exec(ddl).Error; err != nil {

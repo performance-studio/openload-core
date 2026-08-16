@@ -33,9 +33,18 @@ func (h *WorkerHandler) StartShard(c fiber.Ctx) error {
 		})
 	}
 
+	if !h.agent.AcceptAssignment(assignment) {
+		// Conflict, not a generic error: this worker is already running a
+		// different shard. The master needs to tell "refused" apart from
+		// "accepted" so it can fail the shard now rather than wait out the run
+		// deadline for a result no one is producing.
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error": "worker is already running another shard",
+		})
+	}
+
 	// Accepted, not OK: execution is asynchronous, and the master must not
 	// block its dispatch loop on a shard that runs for ten minutes.
-	h.agent.AcceptAssignment(assignment)
 	return c.SendStatus(fiber.StatusAccepted)
 }
 

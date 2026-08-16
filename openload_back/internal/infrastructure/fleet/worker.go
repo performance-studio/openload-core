@@ -229,16 +229,20 @@ func (a *Agent) heartbeatRequest() domfleet.HeartbeatRequest {
 	return req
 }
 
-// startShard begins executing an assignment, ignoring duplicates.
-func (a *Agent) startShard(assignment domfleet.ShardAssignment) {
+// startShard begins executing an assignment.
+//
+// Returns false when this worker is already running a shard. A repeat of the
+// same assignment is a benign retry; a different one means the master thinks
+// this worker is free when it is not, and refusing keeps one shard per worker —
+// the invariant the whole port budget rests on. The caller turns a refusal into
+// a distinguishable status so the master can fail that shard immediately rather
+// than wait on a worker that never accepted it.
+func (a *Agent) startShard(assignment domfleet.ShardAssignment) bool {
 	a.mu.Lock()
 	if a.current != nil {
-		// Already busy. A repeat of the same assignment is a benign retry; a
-		// different one means the master thinks this worker is free, which it
-		// is not — refusing keeps one shard per worker, the invariant the port
-		// budget depends on.
+		busyWith := a.current.runID
 		a.mu.Unlock()
-		return
+		return busyWith == assignment.RunID
 	}
 
 	var plan domexec.Plan
@@ -248,7 +252,7 @@ func (a *Agent) startShard(assignment domfleet.ShardAssignment) {
 		a.reportResult(assignment, domfleet.ShardFailed, domexec.Result{
 			Status: domanalytics.RunStatusFailed,
 		}, err.Error())
-		return
+		return true
 	}
 
 	deadline := time.Duration(assignment.DeadlineSec) * time.Second
@@ -276,6 +280,7 @@ func (a *Agent) startShard(assignment domfleet.ShardAssignment) {
 		defer cancel()
 		a.runShard(ctx, assignment, plan)
 	}()
+	return true
 }
 
 func (a *Agent) runShard(ctx context.Context, assignment domfleet.ShardAssignment, plan domexec.Plan) {
@@ -412,8 +417,10 @@ func (a *Agent) reportResult(assignment domfleet.ShardAssignment, status string,
 
 // AcceptAssignment starts a shard pushed directly by the master, bypassing the
 // poll interval so dispatch latency does not become ramp skew between shards.
-func (a *Agent) AcceptAssignment(assignment domfleet.ShardAssignment) {
-	a.startShard(assignment)
+//
+// Returns false when this worker is already busy with a different run.
+func (a *Agent) AcceptAssignment(assignment domfleet.ShardAssignment) bool {
+	return a.startShard(assignment)
 }
 
 // CancelRun stops the shard for runID, if this worker is running it.

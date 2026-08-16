@@ -15,6 +15,7 @@ from ..core.services.analytics_service import (
     get_history_data,
     get_request_stats,
     get_run,
+    get_run_shards,
 )
 from ..shared.constants.run_status import TERMINAL_STATUSES
 from ..shared.models import RequestStatEntity, RunEntity
@@ -64,12 +65,27 @@ def _enrich_event(e: dict) -> dict:
     }
 
 
+# Shard outcome -> badge colour. A shard that never reported reads "failed",
+# and that is the row an operator is looking for.
+_SHARD_STATUS_COLORS = {
+    "completed": "green",
+    "running": "blue",
+    "failed": "red",
+    "aborted": "orange",
+}
+
+
 class RunAnalyticsState(rx.State):
     _current_run_id: str = ""
     run_data: RunEntity | None = None
     request_stats: list[RequestStatEntity] = []
     error_events: list[dict[str, Any]] = []
     analytics_chart_data: list[dict[str, Any]] = []
+    # Per-shard breakdown of a distributed run; empty for single-process runs.
+    # This is the attribution the merged run destroys: merging unions every
+    # shard's samples to compute true run percentiles, which is correct and
+    # also erases the answer to "which pod dragged it".
+    run_shards: list[dict[str, Any]] = []
     _loading: bool = False
     _is_polling: bool = False
     _poll_generation: int = 0
@@ -123,7 +139,37 @@ class RunAnalyticsState(rx.State):
             self.selected_route = main_routes[0].name
         self._fetch_error_page(0)
         self.analytics_chart_data = get_analytics_chart_data(get_history_data(run_id))
+        self._load_shards(run_id)
         self._loading = False
+
+    @rx.var
+    def shard_count_label(self) -> str:
+        n = len(self.run_shards)
+        return f"{n} shards" if n != 1 else "1 shard"
+
+    def _load_shards(self, run_id: str) -> None:
+        """Load the per-shard breakdown; empty for a single-process run."""
+        raw = get_run_shards(run_id)
+        # Colour and labels are precomputed here because Reflex Vars cannot do
+        # arithmetic comparisons inline in the template.
+        shards: list[dict] = []
+        for rec in raw:
+            if not isinstance(rec, dict):
+                continue
+            status = str(rec.get("status", ""))
+            worker = str(rec.get("worker_id", "")) or "master"
+            shards.append(
+                {
+                    **rec,
+                    "worker_label": worker,
+                    "color": _SHARD_STATUS_COLORS.get(status, "gray"),
+                    "p50_label": f"{float(rec.get('p50_ms', 0)):.0f} ms",
+                    "p95_label": f"{float(rec.get('p95_ms', 0)):.0f} ms",
+                    "p99_label": f"{float(rec.get('p99_ms', 0)):.0f} ms",
+                }
+            )
+        shards.sort(key=lambda s: s.get("shard_index", 0))
+        self.run_shards = shards
 
     def _fetch_error_page(self, page: int) -> None:
         """Fetch exactly one page (25 events) from the server and update state."""

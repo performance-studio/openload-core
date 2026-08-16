@@ -36,7 +36,10 @@ func (h *FleetHandler) Register(c fiber.Ctx) error {
 		})
 	}
 
-	h.coordinator.Registry().Register(req)
+	// Through the coordinator, not the registry directly: a worker that
+	// re-registers mid-shard has abandoned that shard, and the run holding it
+	// has to be told rather than left waiting on a result nobody owes.
+	h.coordinator.RegisterWorker(req)
 
 	return c.JSON(domfleet.RegisterResponse{
 		Accepted:         true,

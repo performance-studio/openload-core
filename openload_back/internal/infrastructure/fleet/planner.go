@@ -30,14 +30,29 @@ func (p ShardPlan) MasterRuns() bool { return p.MasterShardIndex >= 0 }
 //  3. Workers are taken in registry order, so repeated planning of the same
 //     fleet is deterministic.
 //
-// Returns ErrNoCapacity only when there is nowhere at all to run: no workers
-// and a master that has excluded itself. A run with no workers and a healthy
-// master is not an error — it is exactly the single-process behaviour that
-// predates the fleet.
-func PlanShards(plan domexec.Plan, workers []domfleet.Worker, share, pressure, ceiling float64) (ShardPlan, error) {
+// registered is how many workers exist at all, live or busy. It is what
+// separates the two very different meanings of "no workers available":
+//
+//   - registered == 0 — no live workers at all: either a lone-master
+//     deployment, or a fleet whose workers have all died. Running the whole
+//     plan in-process is the right answer to both. It is the behaviour that
+//     predates the fleet, and degraded-but-running beats refusing every run
+//     because the workers are gone.
+//   - registered > 0 but all busy — another run holds the fleet. Falling back
+//     to a full in-process run here would put 100% of a second run's load on
+//     the master, silently violating the share cap and overloading a pod that
+//     was never sized for it. Refuse instead.
+//
+// Returns ErrNoCapacity when there is nowhere to run: every worker busy, or no
+// workers and a master that has excluded itself.
+func PlanShards(plan domexec.Plan, workers []domfleet.Worker, registered int, share, pressure, ceiling float64) (ShardPlan, error) {
 	masterEligible := share > 0 && pressure < ceiling
 
 	if len(workers) == 0 {
+		if registered > 0 {
+			// The fleet exists but is fully committed to another run.
+			return ShardPlan{}, domfleet.ErrNoCapacity
+		}
 		if !masterEligible {
 			return ShardPlan{}, domfleet.ErrNoCapacity
 		}

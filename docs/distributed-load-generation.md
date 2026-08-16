@@ -1,9 +1,13 @@
 # Distributed Load Generation — Master/Worker Fleet
 
-> **Status:** Implemented (2026-08-16, rev 4) — branch `feat/distributed-load-generation`.
-> Phases 0–2 are in the tree; Phase 3 remains optional/unstarted.
-> Frontend panels are **not** built — the fleet is observable through
-> `GET /api/v1/app-info` → `.fleet` in the meantime.
+> **Status:** Implemented (2026-08-16, rev 5) — branch `feat/distributed-load-generation`.
+> Phases 0–2 complete, including the frontend. Phase 3 optional/unstarted.
+>
+> ⚠️ **Not yet deployed or measured against a real cluster.** On the current
+> stand the generator is CPU-bound, not port-bound (x1.5 hit 9001m of a 9000m
+> limit at 36 682 sockets against 55 295 available ports), so the fleet removes
+> a ceiling that has not been reached yet. It will not raise max N there until
+> there is more CPU than the 3×3 cores the quota affords.
 
 ## Why
 
@@ -58,11 +62,14 @@ flowchart LR
   the run.
 - A restarted master answers unknown heartbeats with `Known: false`, and the
   worker re-registers rather than heartbeating into a void.
-- ⚠️ **Partially implemented:** a restarted master does *not* mark the orphaned
-  run dead or clean its ClickHouse data. Run state is in-memory, so after a
-  restart it no longer knows which runs were distributed. No load keeps
-  running (the workers abort themselves), but the run row stays `RUNNING`.
-  Closing this needs persisted shard assignments.
+- A restarted master reaps runs it no longer remembers: shard assignments are
+  persisted to `shard_records`, and at boot any run with a shard still marked
+  running **past its deadline** is marked FAILED and its ClickHouse data
+  dropped. The deadline filter is the safety catch — a run still inside its
+  deadline may legitimately be in flight, and reaping it would kill a healthy
+  run that merely outlived a restart.
+- The run row is marked FAILED rather than deleted: someone launched it and
+  deserves to see that it died, not to find it silently missing.
 
 ### Worker loss policy
 
@@ -111,6 +118,15 @@ docker compose up --scale openload-worker=4 openload-worker   # local
 plan in-process exactly as before; a master with the listener but no workers is
 a fleet of one and behaves identically. Nothing about an existing single-pod
 deployment changes until workers are added.
+
+### Concurrency: one run at a time per fleet
+
+A second run started while the fleet is busy is **refused** (`ErrNoCapacity`),
+not silently run on the master. The distinction the planner makes is between
+"no workers registered" (a lone-master deployment — run it in-process, as
+before the fleet) and "workers exist but all busy" (refuse). Without it, a
+second concurrent run would put 100% of its load on a pod sized for a quarter
+of it, breaking the share cap invisibly.
 
 ### Configuration sketch (original design draft, superseded by the files above)
 
@@ -193,8 +209,11 @@ extra workers only if it cannot use h2/pooling.
 | `infrastructure/execution/autoscale` | `CPUSampler` (cgroup v1/v2) + `CombinedSampler`; master backs off at 95% of CPU **or** RAM. | done |
 | `infrastructure/scheduler` | Untouched — scheduled runs already route through `executeRun`, so they distribute for free. | n/a |
 | `infrastructure/execution/{websocket,http}` | Untouched — sharding is plan-level by design. | n/a |
-| `infrastructure/apimetrics` | `shard_id` / `worker_id` columns. | **not done** |
-| Frontend | distribution panel, per-shard grid, worker table. | **not done** |
+| `domain/fleet/shard_record.go` + `postgres/shard_repo.go` | Persisted shard assignments and per-shard outcomes; boot-time reaping of orphaned runs. | done |
+| `GET /runs/{id}/shards` | Per-shard breakdown API. | done |
+| `infrastructure/apimetrics` | `shard_id` / `worker_id` columns. | **superseded** — see Per-shard analytics |
+| Frontend | `app_info` worker table, `analytics_run` shard grid. | done |
+| Frontend | `create_test` distribution panel. | **not done** |
 | Deployment | `deployment/kubectl-fleet.yaml` + compose `openload-worker`; sysctls; anti-affinity. | done |
 
 Per-pod ceiling stays ≈64 k until the goroutine-per-VU WS runner is rewritten —
@@ -208,29 +227,35 @@ explicitly out of scope for this feature.
   (`tcp_tw_reuse` initContainer not added: it needs privileged mode, and the
   widened range already covers the measured ceiling.)
 - **Phase 1 — done.** `OPENLOAD_ROLE` switch, internal endpoints, CPU sampler.
-  (apimetrics `shard_id`/`worker_id` columns and the h2 toggle are **not**
-  done — see Not built below.)
-- **Phase 2 — done except the frontend.** `Plan.Shard` + planner, `StartShard`,
-  digests, master-loss policy, worker-loss reaping, `/app-info` fleet section.
+  (The h2 toggle is **not** done — see Not built below.)
+- **Phase 2 — done.** `Plan.Shard` + planner, `StartShard`, digests,
+  master-loss policy, worker-loss reaping, restart reaping via persisted shard
+  records, `/app-info` fleet section, per-shard analytics, frontend panels.
 - **Phase 3 — not started.** HPA mid-run scaling, DaemonSet pinning, master HA.
+
+### Per-shard analytics
+
+`GET /api/v1/runs/{run_id}/shards` returns the per-shard breakdown — which
+shard ran where, how much it generated, its p50/p95/p99 and its failure reason.
+`{"distributed": false, "shards": []}` for a single-process run.
+
+This deliberately does **not** live in `apimetrics`, despite the draft's
+mapping row saying so: that table logs calls to OpenLoad's *own* API (the UI's
+traffic), where a `shard_id` would always be empty because workers never call
+it. The attribution that matters belongs to the run, so it lives on
+`shard_records` alongside the assignment.
+
+Why it needs storing at all: the merge unions every shard's raw samples and
+recomputes true run percentiles. That is correct, and it erases the answer to
+"which pod dragged it" — the question you have precisely when one shard lags.
 
 ### Not built (deliberate, needs a decision)
 
-- **Frontend panels.** `create_test` distribution panel, `analytics_run`
-  per-shard grid, `app_info` worker table. The backend serves everything they
-  need; nobody has designed the screens.
-- **`shard_id` / `worker_id` in apimetrics.** Per-shard *analytics* breakdown
-  would need these columns and a schema migration. The merged run is correct
-  without them; what you lose is the ability to ask "which pod was slow" after
-  the fact rather than live.
+- **`create_test` distribution panel.** The run page and app dashboard both
+  show the fleet; choosing shard counts up front is a different feature and
+  the planner sizes itself automatically today.
 - **HTTP/2 toggle.** Depends on open question 2 (does the target support h2),
   which is unanswered.
-- **Dead-run reaping across a master restart.** A restarted master marks
-  nothing dead: run state is in-memory, so after a restart it no longer knows
-  which runs were distributed. Workers still abort themselves on
-  `MASTER_TIMEOUT`, so no load is left running — but the run row stays
-  `RUNNING` until something else moves it. Fixing it properly means persisting
-  shard assignments, which is a database change.
 
 ## What was measured, not assumed
 

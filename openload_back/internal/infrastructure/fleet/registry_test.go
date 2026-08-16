@@ -13,7 +13,7 @@ import (
 func TestRegistry_RegisterThenHeartbeat(t *testing.T) {
 	reg := NewWorkerRegistry(30 * time.Second)
 
-	worker := reg.Register(domfleet.RegisterRequest{WorkerID: "w1", Address: "http://a", Hostname: "pod-1"})
+	worker, _ := reg.Register(domfleet.RegisterRequest{WorkerID: "w1", Address: "http://a", Hostname: "pod-1"})
 
 	assert.Equal(t, domfleet.WorkerIdle, worker.Status)
 	require.NoError(t, reg.Heartbeat(domfleet.HeartbeatRequest{

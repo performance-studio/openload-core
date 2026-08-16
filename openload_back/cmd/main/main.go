@@ -113,6 +113,7 @@ func main() {
 				PressureCeiling: cfg.MasterPressureCeiling,
 				MasterTimeout:   cfg.MasterTimeout,
 				Heartbeat:       cfg.WorkerHeartbeat,
+				Shards:          infrapgres.NewShardRepository(db),
 			},
 		)
 		coordinator.Start()
@@ -127,6 +128,11 @@ func main() {
 	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager, progressRegistry, datasetRepo, archiver)
 	if coordinator != nil {
 		analyticsUsecase = analyticsUsecase.WithCoordinator(coordinator)
+		// Clean up after a previous master process that died mid-run. Its
+		// workers already aborted themselves on MASTER_TIMEOUT, so nothing is
+		// still generating; what is left is a run row stuck at RUNNING and a
+		// partial history behind it.
+		analyticsUsecase.ReapOrphanedFleetRuns()
 	}
 	scheduledUsecase := appscheduled.NewUseCase(scheduledRepo, projectRepo, analyticsUsecase)
 	sequenceUsecase := appseq.NewUseCase(sequenceRepo, projectRepo)

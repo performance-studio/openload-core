@@ -14,6 +14,7 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	domfleet "openload-backend/internal/domain/fleet"
+	infraexec "openload-backend/internal/infrastructure/execution"
 )
 
 // PressureSampler reports the master's own resource pressure in [0, 1+].
@@ -116,6 +117,8 @@ type Coordinator struct {
 	timeout   time.Duration
 	heartbeat time.Duration
 
+	shards domfleet.ShardRepository
+
 	mu   sync.RWMutex
 	runs map[string]*distributedRun
 
@@ -133,6 +136,11 @@ type CoordinatorConfig struct {
 	PressureCeiling float64
 	MasterTimeout   time.Duration
 	Heartbeat       time.Duration
+
+	// Shards persists dispatched assignments so a restarted master can reap
+	// runs it no longer remembers. Optional: nil keeps the fleet fully
+	// in-memory, at the cost of orphaned runs surviving a restart as RUNNING.
+	Shards domfleet.ShardRepository
 }
 
 func NewCoordinator(reg *WorkerRegistry, dispatch Dispatcher, sampler PressureSampler, cfg CoordinatorConfig) *Coordinator {
@@ -144,6 +152,7 @@ func NewCoordinator(reg *WorkerRegistry, dispatch Dispatcher, sampler PressureSa
 		ceiling:       cfg.PressureCeiling,
 		timeout:       cfg.MasterTimeout,
 		heartbeat:     cfg.Heartbeat,
+		shards:        cfg.Shards,
 		runs:          make(map[string]*distributedRun),
 		pendingCancel: make(map[string]map[string]struct{}),
 		stop:          make(chan struct{}),
@@ -209,7 +218,36 @@ func (c *Coordinator) Pressure() float64 {
 
 // Plan decides the shard layout for a run without dispatching anything.
 func (c *Coordinator) Plan(plan domexec.Plan) (ShardPlan, error) {
-	return PlanShards(plan, c.registry.Available(), c.loadShare, c.Pressure(), c.ceiling)
+	return PlanShards(plan, c.registry.Available(), c.registry.Registered(),
+		c.loadShare, c.Pressure(), c.ceiling)
+}
+
+// RegisterWorker records a worker and fails any shard it abandoned by
+// re-registering.
+//
+// A restarted pod comes back under the same ID and heartbeats normally, so the
+// stale-worker reaper never fires for it — without this the run it was holding
+// would wait for a result nobody owes, all the way to its deadline.
+func (c *Coordinator) RegisterWorker(req domfleet.RegisterRequest) *domfleet.Worker {
+	worker, orphan := c.registry.Register(req)
+	if orphan.RunID == "" {
+		return worker
+	}
+
+	c.mu.RLock()
+	run, ok := c.runs[orphan.RunID]
+	c.mu.RUnlock()
+	if !ok {
+		return worker
+	}
+
+	log.Warnw("fleet: worker re-registered mid-shard, failing its shard",
+		"worker_id", req.WorkerID, "run_id", orphan.RunID, "shard", orphan.ShardIndex)
+	run.recordResult(orphan.ShardIndex, domfleet.ShardFailed, domexec.Result{
+		Status: domanalytics.RunStatusFailed,
+	})
+	run.abandon()
+	return worker
 }
 
 // Distribute plans and dispatches a run across the fleet, returning the plan
@@ -271,22 +309,38 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 			DeadlineSec: deadlineSec,
 		}
 
-		if err := c.dispatch.StartShard(ctx, worker, assignment); err != nil {
-			// A worker that cannot be reached at dispatch time is treated as a
-			// failed shard immediately rather than waited on: the run will
-			// report failed, which beats a run that hangs to its deadline and
-			// then reports numbers from a fraction of the requested load.
-			log.Errorw("fleet dispatch failed", "worker_id", worker.ID, "run_id", plan.RunID, "error", err)
+		// Claim BEFORE dispatching. Available() and dispatch are separate
+		// steps, so two runs planned concurrently would otherwise both send to
+		// the same idle worker; the worker refuses the second, but the master
+		// would have counted it dispatched and then waited for a result that
+		// never comes.
+		if !c.registry.TryClaim(worker.ID, plan.RunID, shardIndex) {
+			log.Warnw("fleet: worker taken between planning and dispatch",
+				"worker_id", worker.ID, "run_id", plan.RunID)
 			run.recordResult(shardIndex, domfleet.ShardFailed, domexec.Result{
 				Status: domanalytics.RunStatusFailed,
 			})
 			continue
 		}
 
-		c.registry.Assign(worker.ID, plan.RunID, shardIndex)
+		if err := c.dispatch.StartShard(ctx, worker, assignment); err != nil {
+			// A worker that cannot be reached at dispatch time is treated as a
+			// failed shard immediately rather than waited on: the run will
+			// report failed, which beats a run that hangs to its deadline and
+			// then reports numbers from a fraction of the requested load.
+			log.Errorw("fleet dispatch failed", "worker_id", worker.ID, "run_id", plan.RunID, "error", err)
+			c.registry.Release(worker.ID)
+			run.recordResult(shardIndex, domfleet.ShardFailed, domexec.Result{
+				Status: domanalytics.RunStatusFailed,
+			})
+			continue
+		}
+
 		run.mu.Lock()
 		run.workerIDs[shardIndex] = worker.ID
 		run.mu.Unlock()
+		c.recordShard(plan.RunID, shardIndex, run.shardCount, worker.ID,
+			domfleet.ShardRunning, startedAt, deadlineSec)
 		dispatched++
 	}
 
@@ -312,6 +366,70 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 	}, nil
 }
 
+// recordShard persists a dispatched assignment, best-effort.
+//
+// A failure here is logged, not fatal: losing the record costs the ability to
+// reap this run after a restart, whereas aborting the dispatch would cost the
+// run itself. The cheaper failure wins.
+func (c *Coordinator) recordShard(runID string, shardIndex, shardCount int, workerID, status string, startedAt time.Time, deadlineSec int) {
+	if c.shards == nil {
+		return
+	}
+	deadlineAt := startedAt.Add(time.Duration(deadlineSec) * time.Second)
+	if deadlineSec <= 0 {
+		// The master's own shard has no dispatch deadline — it is bounded by
+		// the run context. Leave the deadline in the past so a record that
+		// somehow survives as "running" is reapable rather than immortal.
+		deadlineAt = startedAt
+	}
+	err := c.shards.RecordShard(domfleet.ShardRecord{
+		RunID:        runID,
+		ShardIndex:   shardIndex,
+		ShardCount:   shardCount,
+		WorkerID:     workerID,
+		Status:       status,
+		DispatchedAt: startedAt,
+		DeadlineAt:   deadlineAt,
+	})
+	if err != nil {
+		log.Warnw("fleet: could not persist shard record",
+			"run_id", runID, "shard", shardIndex, "error", err)
+	}
+}
+
+// ReapOrphanedRuns finds distributed runs abandoned by a previous master
+// process and hands them to onOrphan for cleanup.
+//
+// Called once at boot. Only shards past their deadline are considered: a run
+// still inside its deadline may legitimately be in flight, and reaping it would
+// kill a healthy run that merely outlived a master restart.
+//
+// The workers themselves need no involvement — they abort on MASTER_TIMEOUT
+// long before any run deadline, so by the time a run shows up here nothing is
+// still generating load for it.
+func (c *Coordinator) ReapOrphanedRuns(onOrphan func(runID string) error) {
+	if c.shards == nil {
+		return
+	}
+
+	runIDs, err := c.shards.UnfinishedRunIDs(c.now())
+	if err != nil {
+		log.Errorw("fleet: could not scan for orphaned runs", "error", err)
+		return
+	}
+
+	for _, runID := range runIDs {
+		log.Warnw("fleet: reaping run orphaned by a master restart", "run_id", runID)
+		if err := onOrphan(runID); err != nil {
+			log.Errorw("fleet: could not reap orphaned run", "run_id", runID, "error", err)
+			continue
+		}
+		if err := c.shards.DeleteShards(runID); err != nil {
+			log.Warnw("fleet: could not clear shard records", "run_id", runID, "error", err)
+		}
+	}
+}
+
 // RunHandle is the master's view of one in-flight distributed run.
 type RunHandle struct {
 	coordinator *Coordinator
@@ -331,6 +449,11 @@ func (h *RunHandle) RecordMasterResult(status string, result domexec.Result) {
 		return
 	}
 	h.run.recordResult(h.shardPlan.MasterShardIndex, status, result)
+	// The master's shard gets a record too, so the per-shard view accounts for
+	// the whole run rather than showing a gap where shard 0 should be.
+	h.coordinator.recordShard(h.run.runID, h.shardPlan.MasterShardIndex,
+		h.run.shardCount, "", status, h.run.startedAt, 0)
+	h.coordinator.recordOutcome(h.run.runID, h.shardPlan.MasterShardIndex, status, "", result)
 }
 
 // RecordMasterSnapshot files the master's own live snapshot for the merged
@@ -422,7 +545,53 @@ func (c *Coordinator) SubmitResult(res domfleet.ShardResult) error {
 
 	run.recordResult(res.ShardIndex, res.Status, result)
 	c.registry.Release(res.WorkerID)
+	c.recordOutcome(res.RunID, res.ShardIndex, res.Status, res.Error, result)
 	return nil
+}
+
+// recordOutcome persists a finished shard's summary, best-effort.
+//
+// This is the per-shard attribution the merge itself destroys: merging unions
+// every shard's samples to compute true run percentiles, after which there is
+// no way to ask which pod was slow.
+func (c *Coordinator) recordOutcome(runID string, shardIndex int, status, errMsg string, result domexec.Result) {
+	if c.shards == nil {
+		return
+	}
+
+	outcome := domfleet.ShardOutcome{Status: status, Error: errMsg}
+	var samples []float64
+	for _, route := range result.Routes {
+		outcome.Requests += route.Requests
+		outcome.Failures += route.Failures
+		samples = append(samples, preferredSamples(route)...)
+	}
+	// infraexec.Percentile, not a local implementation: per-shard numbers get
+	// compared against the run's own percentiles, and two different rounding
+	// conventions would make a shard look faster or slower than the run it is
+	// part of for no reason. Note it takes percent (0-100), not a fraction.
+	outcome.P50MS = infraexec.Percentile(samples, 50)
+	outcome.P95MS = infraexec.Percentile(samples, 95)
+	outcome.P99MS = infraexec.Percentile(samples, 99)
+
+	if err := c.shards.RecordShardOutcome(runID, shardIndex, outcome); err != nil {
+		log.Warnw("fleet: could not persist shard outcome",
+			"run_id", runID, "shard", shardIndex, "error", err)
+	}
+}
+
+// preferredSamples picks the latency series that best represents a route,
+// mirroring infraexec.PreferredLatencyTimes: for WebSocket the message times
+// are the real application latency, and response times are mostly handshakes.
+func preferredSamples(route domexec.RouteResult) []float64 {
+	switch {
+	case len(route.MessageTimesMS) > 0:
+		return route.MessageTimesMS
+	case len(route.HandshakeTimesMS) > 0:
+		return route.HandshakeTimesMS
+	default:
+		return route.ResponseTimesMS
+	}
 }
 
 // Cancel stops a run across the fleet.
@@ -485,6 +654,38 @@ func (c *Coordinator) Forget(runID string) {
 	for _, worker := range c.registry.WorkersForRun(runID) {
 		c.registry.Release(worker.ID)
 	}
+
+	// Shard records are NOT deleted here. They double as the run's per-shard
+	// analytics, which outlive the run itself; the boot-time reaper filters on
+	// (status, deadline) through an index, so leaving finished rows in place
+	// does not slow it down. They are removed with the run in DeleteRun.
+	//
+	// Any shard still marked running at this point never reported — dispatch
+	// failed, or its worker vanished. Mark them so the boot reaper does not
+	// later mistake a finished run for an abandoned one.
+	if c.shards != nil {
+		for _, rec := range c.shardsStillRunning(runID) {
+			if err := c.shards.MarkShardStatus(runID, rec.ShardIndex, domfleet.ShardFailed); err != nil {
+				log.Warnw("fleet: could not close out shard record",
+					"run_id", runID, "shard", rec.ShardIndex, "error", err)
+			}
+		}
+	}
+}
+
+func (c *Coordinator) shardsStillRunning(runID string) []domfleet.ShardRecord {
+	recs, err := c.shards.ShardsForRun(runID)
+	if err != nil {
+		log.Warnw("fleet: could not read shard records", "run_id", runID, "error", err)
+		return nil
+	}
+	var out []domfleet.ShardRecord
+	for _, rec := range recs {
+		if rec.Status == domfleet.ShardRunning {
+			out = append(out, rec)
+		}
+	}
+	return out
 }
 
 // SnapshotFor returns the merged live snapshot of a distributed run, for the
@@ -509,6 +710,35 @@ func (c *Coordinator) ActiveRuns() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// ShardsForRun returns the per-shard breakdown of a run: which shard ran where,
+// how much it generated, and how slow it was.
+//
+// This is what the merged run cannot tell you. The merge unions every shard's
+// samples to compute true percentiles for the run, which is correct and also
+// erases the answer to "which pod dragged it".
+func (c *Coordinator) ShardsForRun(runID string) ([]domfleet.ShardRecord, error) {
+	if c.shards == nil {
+		return nil, domfleet.ErrRunNotDistributed
+	}
+	recs, err := c.shards.ShardsForRun(runID)
+	if err != nil {
+		return nil, err
+	}
+	if len(recs) == 0 {
+		return nil, domfleet.ErrRunNotDistributed
+	}
+	return recs, nil
+}
+
+// DeleteShardsForRun drops a run's shard records, called when the run itself is
+// deleted.
+func (c *Coordinator) DeleteShardsForRun(runID string) error {
+	if c.shards == nil {
+		return nil
+	}
+	return c.shards.DeleteShards(runID)
 }
 
 // Registry exposes the worker registry for the fleet API and /app-info.

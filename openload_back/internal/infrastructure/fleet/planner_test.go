@@ -21,7 +21,7 @@ func makeWorkers(n int) []domfleet.Worker {
 func TestPlanShards_LoneMasterRunsWholePlan(t *testing.T) {
 	// No workers and a healthy master is not a degraded state — it is the
 	// single-process behaviour that predates the fleet.
-	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, nil, 0.5, 0.1, 0.95)
+	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, nil, 0, 0.5, 0.1, 0.95)
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.ShardCount)
@@ -30,14 +30,14 @@ func TestPlanShards_LoneMasterRunsWholePlan(t *testing.T) {
 }
 
 func TestPlanShards_NoWorkersAndPressuredMasterIsAnError(t *testing.T) {
-	_, err := PlanShards(domexec.Plan{LoadValue: 1000}, nil, 0.5, 0.99, 0.95)
+	_, err := PlanShards(domexec.Plan{LoadValue: 1000}, nil, 0, 0.5, 0.99, 0.95)
 
 	assert.ErrorIs(t, err, domfleet.ErrNoCapacity)
 }
 
 func TestPlanShards_MasterJoinsWhenItsShareFits(t *testing.T) {
 	// 1 master + 3 workers = 4 shards, master takes 1/4 = 0.25 <= 0.5.
-	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, makeWorkers(3), 0.5, 0.1, 0.95)
+	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, makeWorkers(3), 3, 0.5, 0.1, 0.95)
 
 	require.NoError(t, err)
 	assert.True(t, got.MasterRuns())
@@ -48,7 +48,7 @@ func TestPlanShards_MasterJoinsWhenItsShareFits(t *testing.T) {
 func TestPlanShards_MasterStepsAsideWhenItWouldExceedItsShare(t *testing.T) {
 	// 1 master + 1 worker would put half the load on the master. At share=0.4
 	// that is too much, so the master coordinates only.
-	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, makeWorkers(1), 0.4, 0.1, 0.95)
+	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, makeWorkers(1), 1, 0.4, 0.1, 0.95)
 
 	require.NoError(t, err)
 	assert.False(t, got.MasterRuns())
@@ -57,7 +57,7 @@ func TestPlanShards_MasterStepsAsideWhenItWouldExceedItsShare(t *testing.T) {
 }
 
 func TestPlanShards_MasterStepsAsideUnderPressure(t *testing.T) {
-	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, makeWorkers(4), 0.5, 0.96, 0.95)
+	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, makeWorkers(4), 4, 0.5, 0.96, 0.95)
 
 	require.NoError(t, err)
 	assert.False(t, got.MasterRuns(), "a saturated master must keep serving the API")
@@ -65,7 +65,7 @@ func TestPlanShards_MasterStepsAsideUnderPressure(t *testing.T) {
 }
 
 func TestPlanShards_ZeroShareKeepsMasterOut(t *testing.T) {
-	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, makeWorkers(2), 0, 0.1, 0.95)
+	got, err := PlanShards(domexec.Plan{LoadValue: 1000}, makeWorkers(2), 2, 0, 0.1, 0.95)
 
 	require.NoError(t, err)
 	assert.False(t, got.MasterRuns())
@@ -74,7 +74,7 @@ func TestPlanShards_ZeroShareKeepsMasterOut(t *testing.T) {
 
 func TestPlanShards_NeverCreatesEmptyShards(t *testing.T) {
 	// 8 workers but only 3 units of load: 5 shards would report as dead pods.
-	got, err := PlanShards(domexec.Plan{LoadValue: 3}, makeWorkers(8), 0.5, 0.1, 0.95)
+	got, err := PlanShards(domexec.Plan{LoadValue: 3}, makeWorkers(8), 8, 0.5, 0.1, 0.95)
 
 	require.NoError(t, err)
 	assert.Equal(t, 3, got.ShardCount)
@@ -87,7 +87,7 @@ func TestPlanShards_SmallestSubRunBoundsShardCount(t *testing.T) {
 		SubRuns: []domexec.SubRun{{LoadValue: 24500}, {LoadValue: 2}},
 	}
 
-	got, err := PlanShards(plan, makeWorkers(8), 0.5, 0.1, 0.95)
+	got, err := PlanShards(plan, makeWorkers(8), 8, 0.5, 0.1, 0.95)
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, got.ShardCount, "a 2-VU sub-run cannot span more than 2 shards")
@@ -100,7 +100,7 @@ func TestPlanShards_ShardCountMatchesDispatchedShards(t *testing.T) {
 	for _, workerCount := range []int{0, 1, 2, 3, 7} {
 		for _, load := range []int{1, 2, 5, 1000} {
 			plan := domexec.Plan{LoadValue: load}
-			got, err := PlanShards(plan, makeWorkers(workerCount), 0.5, 0.1, 0.95)
+			got, err := PlanShards(plan, makeWorkers(workerCount), workerCount, 0.5, 0.1, 0.95)
 			if err != nil {
 				continue
 			}
@@ -118,7 +118,7 @@ func TestPlanShards_SharesSumToRequestedLoad(t *testing.T) {
 	// End-to-end property: whatever the planner decides, applying it to every
 	// shard must reproduce the requested load exactly.
 	plan := domexec.Plan{LoadValue: 24500, MaxConcurrency: 800}
-	got, err := PlanShards(plan, makeWorkers(5), 0.5, 0.1, 0.95)
+	got, err := PlanShards(plan, makeWorkers(5), 5, 0.5, 0.1, 0.95)
 	require.NoError(t, err)
 
 	totalLoad, totalConc := 0, 0

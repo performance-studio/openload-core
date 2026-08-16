@@ -33,23 +33,37 @@ func NewWorkerRegistry(timeout time.Duration) *WorkerRegistry {
 // the address in place rather than creating a duplicate: a restarted pod keeps
 // its identity but usually lands on a new IP, and treating it as a second
 // worker would over-count fleet capacity.
-func (r *WorkerRegistry) Register(req domfleet.RegisterRequest) *domfleet.Worker {
+//
+// The second return value is the run the worker was assigned to before
+// re-registering, empty when there was none. That assignment is now orphaned —
+// the worker restarted and no longer knows it owed a result — so the caller
+// must fail that shard rather than let the run wait for it.
+func (r *WorkerRegistry) Register(req domfleet.RegisterRequest) (*domfleet.Worker, orphanedShard) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	now := r.now()
 	if existing, ok := r.workers[req.WorkerID]; ok {
+		var orphan orphanedShard
+		if existing.RunID != "" {
+			orphan = orphanedShard{RunID: existing.RunID, ShardIndex: existing.ShardIndex}
+		}
+
 		existing.Address = req.Address
 		existing.Hostname = req.Hostname
 		existing.LastHeartbeat = now
-		if existing.Status == domfleet.WorkerLost {
-			existing.Status = domfleet.WorkerIdle
-			// A worker that comes back has no shard: whatever it was running
-			// was aborted on its side when the master went quiet.
-			existing.RunID = ""
-		}
+		// Re-registration means the worker restarted or lost the master: either
+		// way whatever shard it held is gone. Clearing the assignment here is
+		// what lets the caller fail the orphaned shard, instead of the run
+		// waiting on a result the worker no longer knows it owed.
+		existing.Status = domfleet.WorkerIdle
+		existing.RunID = ""
+		existing.ShardIndex = 0
+		existing.VUCount = 0
+		existing.Requests = 0
+		existing.Failures = 0
 		clone := *existing
-		return &clone
+		return &clone, orphan
 	}
 
 	worker := &domfleet.Worker{
@@ -62,7 +76,30 @@ func (r *WorkerRegistry) Register(req domfleet.RegisterRequest) *domfleet.Worker
 	}
 	r.workers[req.WorkerID] = worker
 	clone := *worker
-	return &clone
+	return &clone, orphanedShard{}
+}
+
+// orphanedShard names an assignment abandoned by a worker re-registration.
+type orphanedShard struct {
+	RunID      string
+	ShardIndex int
+}
+
+// Registered counts every known worker, busy or idle, live or lost. The planner
+// uses it to tell a lone-master deployment apart from a fleet that is merely
+// fully committed.
+func (r *WorkerRegistry) Registered() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	now := r.now()
+	n := 0
+	for _, worker := range r.workers {
+		if worker.Status != domfleet.WorkerLost && !worker.Stale(now, r.timeout) {
+			n++
+		}
+	}
+	return n
 }
 
 // Heartbeat records a worker's liveness and self-reported load.
@@ -100,6 +137,28 @@ func (r *WorkerRegistry) Assign(workerID, runID string, shardIndex int) {
 		worker.RunID = runID
 		worker.ShardIndex = shardIndex
 	}
+}
+
+// TryClaim atomically reserves an idle worker, returning false if it is already
+// taken or has gone stale.
+//
+// Needed because Available() and dispatch are separate steps: two runs planned
+// concurrently would otherwise both see the same idle worker, both dispatch to
+// it, and the loser would get a silent no-op — the worker refuses a second
+// shard, but the master would have counted it as dispatched and then waited for
+// a result that never comes.
+func (r *WorkerRegistry) TryClaim(workerID, runID string, shardIndex int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	worker, ok := r.workers[workerID]
+	if !ok || worker.Status != domfleet.WorkerIdle || worker.Stale(r.now(), r.timeout) {
+		return false
+	}
+	worker.Status = domfleet.WorkerBusy
+	worker.RunID = runID
+	worker.ShardIndex = shardIndex
+	return true
 }
 
 // Release returns a worker to the idle pool and clears its per-shard counters,

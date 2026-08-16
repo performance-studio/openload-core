@@ -13,6 +13,14 @@ logger = logging.getLogger(__name__)
 
 _REFRESH_INTERVAL_SEC = 1
 
+# Worker lifecycle → badge colour. "lost" is red rather than orange on purpose:
+# a lost worker means a shard is not being generated, which invalidates the run.
+_WORKER_STATUS_COLORS = {
+    "idle": "gray",
+    "busy": "green",
+    "lost": "red",
+}
+
 
 def _fmt_dt(iso: str) -> str:
     """Format an ISO 8601 timestamp to 'DD-Mon-YYYY HH:MM:SS'. Returns '' on empty."""
@@ -89,6 +97,20 @@ class AppInfoState(rx.State):
     proc_s3_active: bool = False
     proc_s3_latency_ms: int = 0
 
+    # Worker fleet (distributed load generation).
+    # fleet_enabled distinguishes "coordinating a fleet with no workers yet"
+    # from "not a distributed deployment" — identical if you only count workers.
+    fleet_enabled: bool = False
+    fleet_role: str = ""
+    fleet_live_workers: int = 0
+    fleet_busy_workers: int = 0
+    fleet_master_pressure: float = 0.0
+    fleet_master_share: float = 0.0
+    fleet_active_runs: list[str] = []
+    # [{id, hostname, status, run_id, shard_index, vu_count, requests, failures,
+    #   pressure, heartbeat_age_sec, color, heartbeat_label}, ...]
+    fleet_workers: list[dict] = []
+
     # Auto-refresh: on by default; user can pause it
     auto_refresh: bool = True
     # Backend-only generation counter — stops stale loops when re-enabled
@@ -114,6 +136,18 @@ class AppInfoState(rx.State):
         d = s // 86400
         h = (s % 86400) // 3600
         return f"{d}d {h}h"
+
+    @rx.var
+    def fleet_master_pressure_label(self) -> str:
+        return f"{self.fleet_master_pressure * 100:.0f}%"
+
+    @rx.var
+    def fleet_master_share_label(self) -> str:
+        # 0 means the master coordinates only — worth spelling out, because
+        # "0%" next to a busy fleet otherwise looks like a misconfiguration.
+        if self.fleet_master_share <= 0:
+            return "coord. only"
+        return f"{self.fleet_master_share * 100:.0f}%"
 
     @rx.var
     def proc_pg_max_open_display(self) -> str:
@@ -181,6 +215,43 @@ class AppInfoState(rx.State):
         self.proc_s3_latency_ms = int(proc.get("s3_latency_ms", 0))
 
         self.services = data.get("services", [])
+        self._apply_fleet(data.get("fleet") or {})
+
+    def _apply_fleet(self, fleet: dict) -> None:
+        """Unpack the worker-fleet section."""
+        self.fleet_enabled = bool(fleet.get("enabled", False))
+        self.fleet_role = fleet.get("role", "")
+        self.fleet_live_workers = int(fleet.get("live_workers", 0))
+        self.fleet_busy_workers = int(fleet.get("busy_workers", 0))
+        self.fleet_master_pressure = float(fleet.get("master_pressure", 0))
+        self.fleet_master_share = float(fleet.get("master_load_share", 0))
+
+        active = fleet.get("active_runs") or []
+        self.fleet_active_runs = [str(r) for r in active] if isinstance(active, list) else []
+
+        raw = fleet.get("workers") or []
+        if not isinstance(raw, list):
+            self.fleet_workers = []
+            return
+
+        # Badge colour and the heartbeat label are computed here rather than in
+        # the template: Reflex Vars cannot do arithmetic comparisons inline, and
+        # a stale worker is exactly what an operator scans this table for.
+        workers: list[dict] = []
+        for w in raw:
+            if not isinstance(w, dict):
+                continue
+            status = str(w.get("status", ""))
+            age = float(w.get("heartbeat_age_sec", 0))
+            workers.append(
+                {
+                    **w,
+                    "color": _WORKER_STATUS_COLORS.get(status, "gray"),
+                    "heartbeat_label": f"{age:.0f}s ago",
+                    "pressure_label": f"{float(w.get('pressure', 0)) * 100:.0f}%",
+                }
+            )
+        self.fleet_workers = workers
 
     # ── Public events ────────────────────────────────────────────────────────
 

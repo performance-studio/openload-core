@@ -106,6 +106,46 @@ func (u *Usecase) WithCoordinator(c *infrafleet.Coordinator) *Usecase {
 	return u
 }
 
+// ReapOrphanedFleetRuns marks runs abandoned by a previous master process as
+// failed and drops their partial time-series data. Called once at boot.
+//
+// The run row is marked FAILED rather than deleted: someone launched it and
+// deserves to see that it died, not to find it silently missing. The ClickHouse
+// data goes, because a partial history from a run that never finished is worse
+// than none — it looks like a complete run that simply stopped early.
+func (u *Usecase) ReapOrphanedFleetRuns() {
+	if u.coordinator == nil {
+		return
+	}
+
+	u.coordinator.ReapOrphanedRuns(func(runID string) error {
+		run, err := u.repo.GetRun(runID)
+		if err != nil {
+			return err
+		}
+		// Anything already terminal was finished by someone else; leave it be.
+		if run.Status != domanalytics.RunStatusRunning && run.Status != domanalytics.RunStatusQueued {
+			return nil
+		}
+
+		if err := u.tsRepo.DeleteRunData(runID); err != nil {
+			log.Warnw("reap: could not delete time-series data", "run_id", runID, "error", err)
+		}
+		u.updateRunStatus(run, domanalytics.RunStatusFailed)
+		log.Warnw("reap: run marked failed after master restart", "run_id", runID)
+		return nil
+	})
+}
+
+// GetRunShards returns the per-shard breakdown of a distributed run.
+// Returns ErrRunNotDistributed for a run that executed in a single process.
+func (u *Usecase) GetRunShards(runID string) ([]domfleet.ShardRecord, error) {
+	if u.coordinator == nil {
+		return nil, domfleet.ErrRunNotDistributed
+	}
+	return u.coordinator.ShardsForRun(runID)
+}
+
 // CancelOnFleet propagates a stop to any workers running this run.
 //
 // Cancelling the master's context alone would only stop the master's own
@@ -565,6 +605,14 @@ func (u *Usecase) GetRunErrorEventsPaginated(runID string, offset, limit int) (m
 }
 
 func (u *Usecase) DeleteRun(runID string) error {
+	if u.coordinator != nil {
+		// Shard records outlive the run's execution (they are its per-shard
+		// analytics), so they have to be cleared with the run itself or they
+		// leak forever.
+		if err := u.coordinator.DeleteShardsForRun(runID); err != nil {
+			log.Warnw("could not delete shard records", "run_id", runID, "error", err)
+		}
+	}
 	if err := u.tsRepo.DeleteRunData(runID); err != nil {
 		return err
 	}
