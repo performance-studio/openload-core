@@ -561,23 +561,11 @@ def _fleet_worker_row(w: rx.Var) -> rx.Component:
                 align="center",
             )
         ),
-        rx.table.cell(
-            rx.cond(
-                w["run_id"] != "",
-                rx.text(w["run_id"], size="1", font_family="monospace"),
-                rx.text("—", size="1", color=rx.color("gray", 9)),
-            )
-        ),
+        rx.table.cell(rx.text(w["run_label"], size="1", font_family="monospace")),
         rx.table.cell(rx.text(w["shard_index"], size="1")),
         rx.table.cell(rx.text(w["vu_count"], size="1")),
         rx.table.cell(rx.text(w["requests"], size="1")),
-        rx.table.cell(
-            rx.text(
-                w["failures"],
-                size="1",
-                color=rx.cond(w["failures"] > 0, rx.color("red", 11), rx.color("gray", 11)),
-            )
-        ),
+        rx.table.cell(rx.text(w["failures"], size="1", color=rx.color(w["failures_color"], 11))),
         rx.table.cell(rx.text(w["pressure_label"], size="1")),
         rx.table.cell(rx.text(w["heartbeat_label"], size="1", color=rx.color("gray", 10))),
     )

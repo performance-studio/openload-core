@@ -243,10 +243,17 @@ class AppInfoState(rx.State):
                 continue
             status = str(w.get("status", ""))
             age = float(w.get("heartbeat_age_sec", 0))
+            failures = int(w.get("failures", 0))
+            run_id = str(w.get("run_id", "") or "")
+            # Comparisons resolved here, not in the template: foreach items of a
+            # list[dict] are untyped Vars and `var > 0` raises TypeError at
+            # compile time, taking the whole frontend down with it.
             workers.append(
                 {
                     **w,
                     "color": _WORKER_STATUS_COLORS.get(status, "gray"),
+                    "failures_color": "red" if failures > 0 else "gray",
+                    "run_label": run_id or "—",
                     "heartbeat_label": f"{age:.0f}s ago",
                     "pressure_label": f"{float(w.get('pressure', 0)) * 100:.0f}%",
                 }

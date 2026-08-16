@@ -158,11 +158,20 @@ class RunAnalyticsState(rx.State):
                 continue
             status = str(rec.get("status", ""))
             worker = str(rec.get("worker_id", "")) or "master"
+            failures = int(rec.get("failures", 0))
+            error = str(rec.get("error", "") or "")
+            # Every comparison is resolved HERE, not in the template. Items of a
+            # list[dict] state var arrive in rx.foreach as untyped
+            # ObjectItemOperation, and `var > 0` raises TypeError at compile
+            # time — which crash-loops the whole frontend, because Reflex
+            # compiles every page at boot.
             shards.append(
                 {
                     **rec,
                     "worker_label": worker,
                     "color": _SHARD_STATUS_COLORS.get(status, "gray"),
+                    "failures_color": "red" if failures > 0 else "gray",
+                    "error_label": error or "—",
                     "p50_label": f"{float(rec.get('p50_ms', 0)):.0f} ms",
                     "p95_label": f"{float(rec.get('p95_ms', 0)):.0f} ms",
                     "p99_label": f"{float(rec.get('p99_ms', 0)):.0f} ms",

@@ -654,23 +654,11 @@ def _shard_row(shard: rx.Var) -> rx.Component:
         rx.table.cell(rx.text(shard["worker_label"], size="2", font_family="monospace")),
         rx.table.cell(rx.badge(shard["status"], color_scheme=shard["color"], variant="soft", size="1")),
         rx.table.cell(rx.text(shard["requests"], size="2")),
-        rx.table.cell(
-            rx.text(
-                shard["failures"],
-                size="2",
-                color=rx.cond(shard["failures"] > 0, rx.color("red", 11), rx.color("gray", 11)),
-            )
-        ),
+        rx.table.cell(rx.text(shard["failures"], size="2", color=rx.color(shard["failures_color"], 11))),
         rx.table.cell(rx.text(shard["p50_label"], size="2")),
         rx.table.cell(rx.text(shard["p95_label"], size="2")),
         rx.table.cell(rx.text(shard["p99_label"], size="2")),
-        rx.table.cell(
-            rx.cond(
-                shard["error"] != "",
-                rx.text(shard["error"], size="1", color=rx.color("red", 11)),
-                rx.text("—", size="1", color=rx.color("gray", 9)),
-            )
-        ),
+        rx.table.cell(rx.text(shard["error_label"], size="1", color=rx.color(shard["failures_color"], 11))),
     )
 
 
