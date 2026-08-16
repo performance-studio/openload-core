@@ -645,7 +645,19 @@ metadata:
     router.deis.io/domains: openload-frontend-perf
     router.deis.io/maintenance: "false"
     router.deis.io/nginx.proxyBuffers.enabled: "true"
-    router.deis.io/ssl.enforce: "false"
+    # ⚠️ "true" here, unlike the API services which are called by tools rather
+    # than browsers.
+    #
+    # The router terminates TLS and forwards plain HTTP, and the app does not
+    # trust X-Forwarded-Proto, so its trailing-slash redirect answers an
+    # https:// request with `location: http://...`. Following that downgrade is
+    # refused by any browser in HTTPS-only mode or with HSTS on the domain,
+    # which makes a direct link to /analytics (no trailing slash) look like the
+    # site is down while /analytics/ loads fine.
+    #
+    # With enforcement on, the router upgrades that hop back to https and the
+    # redirect chain terminates on https://.../analytics/ = 200.
+    router.deis.io/ssl.enforce: "true"
 spec:
   selector:
     app: openload-frontend
