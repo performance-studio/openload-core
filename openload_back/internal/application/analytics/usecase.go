@@ -18,8 +18,10 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domdataset "openload-backend/internal/domain/dataset"
 	domexec "openload-backend/internal/domain/execution"
+	domfleet "openload-backend/internal/domain/fleet"
 	infraexec "openload-backend/internal/infrastructure/execution"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
+	infrafleet "openload-backend/internal/infrastructure/fleet"
 )
 
 func setHasReport(run *domanalytics.Run, hasHistory bool) {
@@ -74,6 +76,11 @@ type Usecase struct {
 	datasetRepo      domdataset.Repository
 	archiver         domanalytics.RunArchiver
 	errorPageCache   *errorPageCache
+
+	// coordinator spreads runs across the worker fleet. Nil on a plain
+	// single-pod deployment, in which case every run takes the original
+	// in-process path untouched.
+	coordinator *infrafleet.Coordinator
 }
 
 func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager, progressRegistry *infraexec.ProgressRegistry, datasetRepo domdataset.Repository, archiver domanalytics.RunArchiver) *Usecase {
@@ -86,6 +93,27 @@ func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository,
 		datasetRepo:      datasetRepo,
 		archiver:         archiver,
 		errorPageCache:   newErrorPageCache(),
+	}
+}
+
+// WithCoordinator enables distributed execution. Wired at boot on the master
+// when a fleet is configured.
+//
+// Kept out of New so every existing caller — and every existing test —
+// continues to construct a non-distributed use case with no changes.
+func (u *Usecase) WithCoordinator(c *infrafleet.Coordinator) *Usecase {
+	u.coordinator = c
+	return u
+}
+
+// CancelOnFleet propagates a stop to any workers running this run.
+//
+// Cancelling the master's context alone would only stop the master's own
+// shard; the workers would keep generating against a run nobody is recording
+// until their deadline.
+func (u *Usecase) CancelOnFleet(runID string) {
+	if u.coordinator != nil {
+		u.coordinator.Cancel(runID)
 	}
 }
 
@@ -132,6 +160,25 @@ func (u *Usecase) GetRun(runID string) (*domanalytics.Run, error) {
 }
 
 func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
+	// Distributed runs report merged progress across every shard. Checked
+	// first: the master's local registry holds only its own slice, so falling
+	// through to it would under-report the run by the workers' whole share.
+	if u.coordinator != nil {
+		if merged, ok := u.coordinator.SnapshotFor(runID); ok {
+			return &RunProgressResponse{
+				RunID:         runID,
+				Status:        domanalytics.RunStatusRunning,
+				ElapsedSec:    merged.ElapsedSec,
+				DurationSec:   merged.DurationSec,
+				TotalRequests: merged.TotalRequests,
+				TotalFailures: merged.TotalFailures,
+				History:       downsampleHistory(merged.History, 300),
+				Routes:        merged.Routes,
+				ErrorEvents:   merged.RecentErrors,
+			}, nil
+		}
+	}
+
 	// Try to get live snapshot from active run (uses cache if within TTL).
 	// This works for streaming runners (HTTP, WebSocket).
 	// Runners that don't register a SnapshotProvider won't appear here.
@@ -654,7 +701,7 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 	u.contextManager.Store(run.RunID, cancel)
 	defer u.contextManager.Delete(run.RunID)
 
-	execResult, err := runner.Execute(ctx, plan)
+	execResult, err := u.execute(ctx, runner, plan, totalSeconds)
 	if err != nil {
 		u.updateRunStatus(run, domanalytics.RunStatusFailed)
 		return
@@ -671,6 +718,85 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 		u.updateRunStatus(run, domanalytics.RunStatusFailed)
 		return
 	}
+}
+
+// execute runs a plan, distributing it across the worker fleet when one is
+// configured and falling back to in-process execution otherwise.
+//
+// The fallback is not just a convenience: it is the same code path a
+// single-pod deployment has always taken, so the non-distributed case stays
+// the one exercised by every existing test.
+func (u *Usecase) execute(ctx context.Context, runner domexec.Runner, plan domexec.Plan, deadlineSec int) (domexec.Result, error) {
+	if u.coordinator == nil {
+		return runner.Execute(ctx, plan)
+	}
+
+	masterPlan, handle, err := u.coordinator.Distribute(ctx, plan, deadlineSec)
+	if err != nil {
+		// No capacity anywhere. Falling back to a full in-process run would
+		// silently generate the whole load on the one pod the planner just
+		// judged unable to take it, so this fails loudly instead.
+		log.Errorw("distribute run", "run_id", plan.RunID, "error", err)
+		return domexec.Result{}, err
+	}
+	if handle == nil {
+		// Lone master: nothing was distributed.
+		return runner.Execute(ctx, masterPlan)
+	}
+	defer handle.Release()
+
+	log.Infow("run distributed across fleet",
+		"run_id", plan.RunID, "shards", handle.ShardCount(), "master_generates", handle.MasterRuns())
+
+	// The master's shard, when it has one, goes through the ordinary runner —
+	// and its live snapshot is published to the coordinator so the merged
+	// progress view includes it.
+	if handle.MasterRuns() {
+		stopMirror := u.mirrorMasterSnapshots(plan.RunID, handle)
+		result, execErr := runner.Execute(ctx, masterPlan)
+		close(stopMirror)
+
+		status := domfleet.ShardCompleted
+		if execErr != nil {
+			status = domfleet.ShardFailed
+			result = domexec.Result{Status: domanalytics.RunStatusFailed}
+		} else if ctx.Err() != nil {
+			status = domfleet.ShardAborted
+		}
+		handle.RecordMasterResult(status, result)
+	}
+
+	merged, missing, err := handle.Wait(ctx)
+	if err != nil {
+		return domexec.Result{}, err
+	}
+	if len(missing) > 0 {
+		log.Errorw("run finished with missing shards",
+			"run_id", plan.RunID, "missing_shards", missing)
+	}
+	return merged, nil
+}
+
+// mirrorMasterSnapshots republishes the master's own live progress into the
+// coordinator once per second, so the merged progress endpoint reports the whole
+// run rather than only the workers' share. Returns a channel to close when done.
+func (u *Usecase) mirrorMasterSnapshots(runID string, handle *infrafleet.RunHandle) chan struct{} {
+	stop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if snap, ok := u.progressRegistry.GetSnapshot(runID); ok {
+					handle.RecordMasterSnapshot(snap)
+				}
+			}
+		}
+	}()
+	return stop
 }
 
 func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.Result) error {

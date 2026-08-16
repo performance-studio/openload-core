@@ -187,6 +187,11 @@ func (h *AnalyticsHandler) CancelRun(c fiber.Ctx) error {
 		)
 	}
 
+	// Stop the fleet first. The master's own context is cancelled below, but
+	// the workers hold their own contexts and would otherwise keep generating
+	// against a run nobody is recording.
+	h.usecase.CancelOnFleet(runID)
+
 	// Cancel the run execution
 	if !h.contextManager.Cancel(runID) {
 		return c.Status(fiber.StatusBadRequest).JSON(

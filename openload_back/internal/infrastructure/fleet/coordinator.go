@@ -1,0 +1,521 @@
+package fleet
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/gofiber/fiber/v3/log"
+
+	domanalytics "openload-backend/internal/domain/analytics"
+	domexec "openload-backend/internal/domain/execution"
+	domfleet "openload-backend/internal/domain/fleet"
+)
+
+// PressureSampler reports the master's own resource pressure in [0, 1+].
+// Satisfied by autoscale.CombinedSampler.
+type PressureSampler interface {
+	Pressure() float64
+}
+
+// distributedRun is the master's in-flight state for one distributed run.
+type distributedRun struct {
+	runID      string
+	shardCount int
+	startedAt  time.Time
+
+	mu        sync.Mutex
+	results   map[int]domexec.Result // by shard index
+	statuses  map[int]string
+	snapshots map[int]domexec.RunSnapshot
+	workerIDs map[int]string
+	done      chan struct{}
+	closeOnce sync.Once
+}
+
+func (d *distributedRun) recordResult(shardIndex int, status string, result domexec.Result) {
+	d.mu.Lock()
+	d.results[shardIndex] = result
+	d.statuses[shardIndex] = status
+	complete := len(d.results) >= d.shardCount
+	d.mu.Unlock()
+
+	if complete {
+		d.closeOnce.Do(func() { close(d.done) })
+	}
+}
+
+// abandon releases anything waiting on this run. Used when a shard's worker is
+// declared lost: without it the master would wait for a result that can never
+// arrive, right up to the run deadline.
+func (d *distributedRun) abandon() {
+	d.closeOnce.Do(func() { close(d.done) })
+}
+
+func (d *distributedRun) recordSnapshot(shardIndex int, snap domexec.RunSnapshot) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.snapshots[shardIndex] = snap
+}
+
+func (d *distributedRun) mergedSnapshot() domexec.RunSnapshot {
+	d.mu.Lock()
+	snaps := make([]domexec.RunSnapshot, 0, len(d.snapshots))
+	indexes := make([]int, 0, len(d.snapshots))
+	for idx := range d.snapshots {
+		indexes = append(indexes, idx)
+	}
+	slices.Sort(indexes)
+	for _, idx := range indexes {
+		snaps = append(snaps, d.snapshots[idx])
+	}
+	d.mu.Unlock()
+
+	return MergeSnapshots(snaps)
+}
+
+// collected returns the shard results gathered so far, in shard order, plus
+// whether any shard is missing.
+func (d *distributedRun) collected() ([]domexec.Result, []int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	out := make([]domexec.Result, 0, d.shardCount)
+	var missing []int
+	for i := 0; i < d.shardCount; i++ {
+		res, ok := d.results[i]
+		if !ok {
+			missing = append(missing, i)
+			continue
+		}
+		out = append(out, res)
+	}
+	return out, missing
+}
+
+// Dispatcher sends assignments to a worker. Split out so the coordinator can be
+// tested without HTTP.
+type Dispatcher interface {
+	StartShard(ctx context.Context, worker domfleet.Worker, assignment domfleet.ShardAssignment) error
+	CancelShard(ctx context.Context, worker domfleet.Worker, runID string) error
+}
+
+// Coordinator is the master half of the fleet: it plans shards, dispatches
+// them, merges what comes back, and decides what to do when a worker or the
+// master itself disappears.
+type Coordinator struct {
+	registry  *WorkerRegistry
+	dispatch  Dispatcher
+	sampler   PressureSampler
+	loadShare float64
+	ceiling   float64
+	timeout   time.Duration
+	heartbeat time.Duration
+
+	mu   sync.RWMutex
+	runs map[string]*distributedRun
+
+	// pendingCancel holds runs a user stopped. Cancellation rides the next
+	// heartbeat because the master keeps no open channel to workers.
+	pendingCancel map[string]map[string]struct{} // workerID -> runIDs
+
+	stop chan struct{}
+	wg   sync.WaitGroup
+	now  func() time.Time
+}
+
+type CoordinatorConfig struct {
+	LoadShare       float64
+	PressureCeiling float64
+	MasterTimeout   time.Duration
+	Heartbeat       time.Duration
+}
+
+func NewCoordinator(reg *WorkerRegistry, dispatch Dispatcher, sampler PressureSampler, cfg CoordinatorConfig) *Coordinator {
+	return &Coordinator{
+		registry:      reg,
+		dispatch:      dispatch,
+		sampler:       sampler,
+		loadShare:     cfg.LoadShare,
+		ceiling:       cfg.PressureCeiling,
+		timeout:       cfg.MasterTimeout,
+		heartbeat:     cfg.Heartbeat,
+		runs:          make(map[string]*distributedRun),
+		pendingCancel: make(map[string]map[string]struct{}),
+		stop:          make(chan struct{}),
+		now:           time.Now,
+	}
+}
+
+// Start begins the background reaper that expires silent workers.
+func (c *Coordinator) Start() {
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		ticker := time.NewTicker(c.timeout / 2)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-c.stop:
+				return
+			case <-ticker.C:
+				c.reap()
+			}
+		}
+	}()
+}
+
+func (c *Coordinator) Stop() {
+	close(c.stop)
+	c.wg.Wait()
+}
+
+// reap marks silent workers lost and unblocks any run waiting on their shards.
+func (c *Coordinator) reap() {
+	for _, worker := range c.registry.ExpireStale() {
+		log.Warnw("fleet worker lost", "worker_id", worker.ID, "run_id", worker.RunID)
+		if worker.RunID == "" {
+			continue
+		}
+		c.mu.RLock()
+		run, ok := c.runs[worker.RunID]
+		c.mu.RUnlock()
+		if !ok {
+			continue
+		}
+		// Record the shard as failed rather than waiting for a result that is
+		// never coming: the merge then reports the run as failed, which is
+		// honest — the requested load was not generated.
+		run.recordResult(worker.ShardIndex, domfleet.ShardFailed, domexec.Result{
+			Status: domanalytics.RunStatusFailed,
+		})
+		run.abandon()
+	}
+	// Workers lost for ten timeouts are gone for good, not restarting.
+	c.registry.Prune(10 * c.timeout)
+}
+
+// Pressure reports the master's own resource pressure, 0 when unsampled.
+func (c *Coordinator) Pressure() float64 {
+	if c.sampler == nil {
+		return 0
+	}
+	return c.sampler.Pressure()
+}
+
+// Plan decides the shard layout for a run without dispatching anything.
+func (c *Coordinator) Plan(plan domexec.Plan) (ShardPlan, error) {
+	return PlanShards(plan, c.registry.Available(), c.loadShare, c.Pressure(), c.ceiling)
+}
+
+// Distribute plans and dispatches a run across the fleet, returning the plan
+// the master itself should execute plus a handle for collecting the rest.
+//
+// The master's own shard is deliberately executed by the caller rather than
+// here: it goes through the same runner path as a single-process run, so the
+// non-distributed code path stays the one that is exercised in every test.
+func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlineSec int) (domexec.Plan, *RunHandle, error) {
+	shardPlan, err := c.Plan(plan)
+	if err != nil {
+		return domexec.Plan{}, nil, err
+	}
+
+	if shardPlan.ShardCount <= 1 && shardPlan.MasterRuns() {
+		// Nothing to distribute — run it exactly as before the fleet existed.
+		return plan, nil, nil
+	}
+
+	startedAt := c.now()
+	run := &distributedRun{
+		runID:      plan.RunID,
+		shardCount: shardPlan.ShardCount,
+		startedAt:  startedAt,
+		results:    make(map[int]domexec.Result),
+		statuses:   make(map[int]string),
+		snapshots:  make(map[int]domexec.RunSnapshot),
+		workerIDs:  make(map[int]string),
+		done:       make(chan struct{}),
+	}
+
+	c.mu.Lock()
+	c.runs[plan.RunID] = run
+	c.mu.Unlock()
+
+	// Global hooks belong to shard 0 alone; every other shard gets them
+	// stripped so the fixtures are seeded once, not once per pod.
+	dispatched := 0
+	for pos, worker := range shardPlan.Workers {
+		shardIndex := shardPlan.ShardIndexFor(pos)
+		slice := domexec.ApplyShard(plan, domexec.Shard{
+			Index: shardIndex, Count: shardPlan.ShardCount, WorkerID: worker.ID,
+		})
+		if !domexec.GlobalHooksForShard(slice.Shard) {
+			slice = domexec.StripGlobalHooks(slice, plan.PreHookVars)
+		}
+
+		planJSON, marshalErr := json.Marshal(slice)
+		if marshalErr != nil {
+			return domexec.Plan{}, nil, fmt.Errorf("marshal shard plan: %w", marshalErr)
+		}
+
+		assignment := domfleet.ShardAssignment{
+			RunID:       plan.RunID,
+			ShardIndex:  shardIndex,
+			ShardCount:  run.shardCount,
+			PlanJSON:    planJSON,
+			StartedAt:   startedAt,
+			DeadlineSec: deadlineSec,
+		}
+
+		if err := c.dispatch.StartShard(ctx, worker, assignment); err != nil {
+			// A worker that cannot be reached at dispatch time is treated as a
+			// failed shard immediately rather than waited on: the run will
+			// report failed, which beats a run that hangs to its deadline and
+			// then reports numbers from a fraction of the requested load.
+			log.Errorw("fleet dispatch failed", "worker_id", worker.ID, "run_id", plan.RunID, "error", err)
+			run.recordResult(shardIndex, domfleet.ShardFailed, domexec.Result{
+				Status: domanalytics.RunStatusFailed,
+			})
+			continue
+		}
+
+		c.registry.Assign(worker.ID, plan.RunID, shardIndex)
+		run.mu.Lock()
+		run.workerIDs[shardIndex] = worker.ID
+		run.mu.Unlock()
+		dispatched++
+	}
+
+	if dispatched == 0 && !shardPlan.MasterRuns() {
+		c.Forget(plan.RunID)
+		return domexec.Plan{}, nil, domfleet.ErrNoCapacity
+	}
+
+	masterPlan := plan
+	if shardPlan.MasterRuns() {
+		masterPlan = domexec.ApplyShard(plan, domexec.Shard{
+			Index: shardPlan.MasterShardIndex, Count: run.shardCount,
+		})
+	} else {
+		// The master is not generating load; it still owns the run's lifecycle.
+		masterPlan = domexec.Plan{}
+	}
+
+	return masterPlan, &RunHandle{
+		coordinator: c,
+		run:         run,
+		shardPlan:   shardPlan,
+	}, nil
+}
+
+// RunHandle is the master's view of one in-flight distributed run.
+type RunHandle struct {
+	coordinator *Coordinator
+	run         *distributedRun
+	shardPlan   ShardPlan
+}
+
+// MasterRuns reports whether the master generates load for this run.
+func (h *RunHandle) MasterRuns() bool { return h.shardPlan.MasterRuns() }
+
+// ShardCount is the number of shards the run was split into.
+func (h *RunHandle) ShardCount() int { return h.run.shardCount }
+
+// RecordMasterResult files the master's own shard result.
+func (h *RunHandle) RecordMasterResult(status string, result domexec.Result) {
+	if !h.shardPlan.MasterRuns() {
+		return
+	}
+	h.run.recordResult(h.shardPlan.MasterShardIndex, status, result)
+}
+
+// RecordMasterSnapshot files the master's own live snapshot for the merged
+// progress view.
+func (h *RunHandle) RecordMasterSnapshot(snap domexec.RunSnapshot) {
+	if !h.shardPlan.MasterRuns() {
+		return
+	}
+	h.run.recordSnapshot(h.shardPlan.MasterShardIndex, snap)
+}
+
+// Snapshot returns the merged live progress across all shards.
+func (h *RunHandle) Snapshot() domexec.RunSnapshot { return h.run.mergedSnapshot() }
+
+// Wait blocks until every shard has reported or ctx ends, then returns the
+// merged result.
+//
+// A context that ends first is not an error here: the shards that did report
+// are merged and returned alongside the list of those that did not, so a
+// partial run is still stored with an explicit record of what is missing
+// rather than being discarded.
+func (h *RunHandle) Wait(ctx context.Context) (domexec.Result, []int, error) {
+	select {
+	case <-h.run.done:
+	case <-ctx.Done():
+	}
+
+	results, missing := h.run.collected()
+	if len(results) == 0 {
+		return domexec.Result{}, missing, errors.New("no shard reported a result")
+	}
+
+	merged := MergeResults(results)
+	if len(missing) > 0 {
+		merged.Status = domanalytics.RunStatusFailed
+	}
+	return merged, missing, nil
+}
+
+// Release returns this run's workers to the idle pool and drops its state.
+func (h *RunHandle) Release() { h.coordinator.Forget(h.run.runID) }
+
+// SubmitDigest records a worker's periodic progress report.
+func (c *Coordinator) SubmitDigest(digest domfleet.Digest) error {
+	c.mu.RLock()
+	run, ok := c.runs[digest.RunID]
+	c.mu.RUnlock()
+	if !ok {
+		return domfleet.ErrShardUnknown
+	}
+
+	var snap domexec.RunSnapshot
+	if len(digest.SnapshotJSON) > 0 {
+		if err := json.Unmarshal(digest.SnapshotJSON, &snap); err != nil {
+			return fmt.Errorf("decode digest snapshot: %w", err)
+		}
+	}
+	snap.TotalRequests = digest.Requests
+	snap.TotalFailures = digest.Failures
+	if snap.ElapsedSec == 0 {
+		snap.ElapsedSec = digest.ElapsedSec
+	}
+	if snap.DurationSec == 0 {
+		snap.DurationSec = digest.DurationSec
+	}
+
+	run.recordSnapshot(digest.ShardIndex, snap)
+	return nil
+}
+
+// SubmitResult records a worker's final shard result.
+func (c *Coordinator) SubmitResult(res domfleet.ShardResult) error {
+	c.mu.RLock()
+	run, ok := c.runs[res.RunID]
+	c.mu.RUnlock()
+	if !ok {
+		return domfleet.ErrShardUnknown
+	}
+
+	var result domexec.Result
+	if len(res.ResultJSON) > 0 {
+		if err := json.Unmarshal(res.ResultJSON, &result); err != nil {
+			return fmt.Errorf("decode shard result: %w", err)
+		}
+	}
+	if res.Status != domfleet.ShardCompleted {
+		result.Status = domanalytics.RunStatusFailed
+	}
+
+	run.recordResult(res.ShardIndex, res.Status, result)
+	c.registry.Release(res.WorkerID)
+	return nil
+}
+
+// Cancel stops a run across the fleet.
+//
+// Each worker is pushed to directly for immediacy, and the stop is *also*
+// queued for its next heartbeat. Belt and braces on purpose: a user pressing
+// stop expects the load to end now, but a worker that is mid-restart or
+// briefly unreachable would miss the push, and an uncancelled worker keeps
+// hammering the target until the run's deadline.
+func (c *Coordinator) Cancel(runID string) {
+	workers := c.registry.WorkersForRun(runID)
+
+	c.mu.Lock()
+	for _, worker := range workers {
+		if c.pendingCancel[worker.ID] == nil {
+			c.pendingCancel[worker.ID] = make(map[string]struct{})
+		}
+		c.pendingCancel[worker.ID][runID] = struct{}{}
+	}
+	c.mu.Unlock()
+
+	for _, worker := range workers {
+		go func(w domfleet.Worker) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := c.dispatch.CancelShard(ctx, w, runID); err != nil {
+				// Not fatal: the queued copy still rides the next heartbeat.
+				log.Warnw("fleet: cancel push failed, will retry on heartbeat",
+					"worker_id", w.ID, "run_id", runID, "error", err)
+			}
+		}(worker)
+	}
+}
+
+// TakeCancel returns and clears a queued cancellation for a worker.
+func (c *Coordinator) TakeCancel(workerID string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for runID := range c.pendingCancel[workerID] {
+		delete(c.pendingCancel[workerID], runID)
+		if len(c.pendingCancel[workerID]) == 0 {
+			delete(c.pendingCancel, workerID)
+		}
+		return runID
+	}
+	return ""
+}
+
+// Forget drops a run's state and frees its workers.
+func (c *Coordinator) Forget(runID string) {
+	c.mu.Lock()
+	run, ok := c.runs[runID]
+	delete(c.runs, runID)
+	delete(c.pendingCancel, runID)
+	c.mu.Unlock()
+
+	if ok {
+		run.abandon()
+	}
+	for _, worker := range c.registry.WorkersForRun(runID) {
+		c.registry.Release(worker.ID)
+	}
+}
+
+// SnapshotFor returns the merged live snapshot of a distributed run, for the
+// progress endpoint.
+func (c *Coordinator) SnapshotFor(runID string) (domexec.RunSnapshot, bool) {
+	c.mu.RLock()
+	run, ok := c.runs[runID]
+	c.mu.RUnlock()
+	if !ok {
+		return domexec.RunSnapshot{}, false
+	}
+	return run.mergedSnapshot(), true
+}
+
+// ActiveRuns lists the distributed runs the master is currently tracking.
+func (c *Coordinator) ActiveRuns() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]string, 0, len(c.runs))
+	for runID := range c.runs {
+		out = append(out, runID)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Registry exposes the worker registry for the fleet API and /app-info.
+func (c *Coordinator) Registry() *WorkerRegistry { return c.registry }
+
+// HeartbeatInterval is the cadence workers are told to poll at.
+func (c *Coordinator) HeartbeatInterval() time.Duration { return c.heartbeat }
+
+// MasterTimeout is how long workers keep going without hearing from the master.
+func (c *Coordinator) MasterTimeout() time.Duration { return c.timeout }

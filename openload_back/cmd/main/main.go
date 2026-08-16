@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/log"
 
 	"openload-backend/config"
@@ -24,11 +25,13 @@ import (
 	domexec "openload-backend/internal/domain/execution"
 	infraapimetrics "openload-backend/internal/infrastructure/apimetrics"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	"openload-backend/internal/infrastructure/execution/autoscale"
 	compositerunner "openload-backend/internal/infrastructure/execution/composite"
 	grpcrunner "openload-backend/internal/infrastructure/execution/grpc"
 	httprunner "openload-backend/internal/infrastructure/execution/http"
 	seqrunner "openload-backend/internal/infrastructure/execution/sequence"
 	websocketrunner "openload-backend/internal/infrastructure/execution/websocket"
+	infrafleet "openload-backend/internal/infrastructure/fleet"
 	infraclickhouse "openload-backend/internal/infrastructure/persistence/clickhouse"
 	infrapgres "openload-backend/internal/infrastructure/persistence/postgres"
 	infrascheduler "openload-backend/internal/infrastructure/scheduler"
@@ -37,6 +40,14 @@ import (
 
 func main() {
 	cfg := config.Load()
+
+	// Same binary, two roles. A worker needs none of the wiring below — no
+	// database, no scheduler, no public API — so it branches before any of it
+	// is built rather than constructing and ignoring it.
+	if cfg.IsWorker() {
+		runWorker(cfg)
+		return
+	}
 
 	// PostgreSQL setup
 	db, err := database.Open(cfg.DatabaseURL)
@@ -89,9 +100,34 @@ func main() {
 		log.Infow("S3 archiver enabled", "bucket", cfg.S3Bucket, "region", cfg.S3Region)
 	}
 
+	// Worker fleet — opt-in via OPENLOAD_INTERNAL_ADDR. Without it the master
+	// is a fleet of one and every run executes in-process exactly as before.
+	var coordinator *infrafleet.Coordinator
+	if cfg.FleetEnabled() {
+		coordinator = infrafleet.NewCoordinator(
+			infrafleet.NewWorkerRegistry(cfg.MasterTimeout),
+			infrafleet.NewHTTPDispatcher(30*time.Second),
+			autoscale.NewResourceSampler(),
+			infrafleet.CoordinatorConfig{
+				LoadShare:       cfg.MasterLoadShare,
+				PressureCeiling: cfg.MasterPressureCeiling,
+				MasterTimeout:   cfg.MasterTimeout,
+				Heartbeat:       cfg.WorkerHeartbeat,
+			},
+		)
+		coordinator.Start()
+		log.Infow("worker fleet enabled",
+			"internal_address", cfg.InternalAddr,
+			"master_load_share", cfg.MasterLoadShare,
+			"master_pressure_ceiling", cfg.MasterPressureCeiling)
+	}
+
 	// Use cases
 	projectUsecase := appproj.New(projectRepo)
 	analyticsUsecase := appanalytics.New(analyticsRepo, historyRepo, runners, contextManager, progressRegistry, datasetRepo, archiver)
+	if coordinator != nil {
+		analyticsUsecase = analyticsUsecase.WithCoordinator(coordinator)
+	}
 	scheduledUsecase := appscheduled.NewUseCase(scheduledRepo, projectRepo, analyticsUsecase)
 	sequenceUsecase := appseq.NewUseCase(sequenceRepo, projectRepo)
 	datasetUsecase := appdataset.NewUseCase(datasetRepo, projectRepo)
@@ -129,6 +165,7 @@ func main() {
 		Scheduler:     scheduler,
 		Cfg:           cfg,
 		Collector:     metricsCollector,
+		Coordinator:   coordinator,
 	})
 
 	// HTTP server — metrics middleware inserted after built-ins, before routes
@@ -151,6 +188,20 @@ func main() {
 		log.Infow("pprof listening", "address", cfg.PprofAddr)
 	}
 
+	// Fleet coordination listens on its own port: it is a private control
+	// plane, and binding it separately is what keeps it off whatever the UI is
+	// exposed through.
+	var internalServer *fiber.App
+	if coordinator != nil {
+		internalServer = http.NewMasterInternalServer(handlers.NewFleetHandler(coordinator))
+		go func() {
+			if listenErr := internalServer.Listen(cfg.InternalAddr); listenErr != nil {
+				log.Errorw("fleet internal server stopped", "error", listenErr)
+			}
+		}()
+		log.Infow("fleet internal API listening", "address", cfg.InternalAddr)
+	}
+
 	go func() {
 		if listenErr := server.Listen(cfg.Address); listenErr != nil {
 			log.Errorw("fiber server stopped", "error", listenErr)
@@ -165,6 +216,14 @@ func main() {
 
 	metricsCollector.Stop()
 	scheduler.Stop()
+	if coordinator != nil {
+		coordinator.Stop()
+	}
+	if internalServer != nil {
+		if err := internalServer.ShutdownWithTimeout(5 * time.Second); err != nil {
+			log.Errorw("fleet internal server shutdown error", "error", err)
+		}
+	}
 	if pprofServer != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := pprofServer.Shutdown(shutdownCtx); err != nil {

@@ -1,6 +1,9 @@
 # Distributed Load Generation — Master/Worker Fleet
 
-> **Status:** Design draft (2026-08-16, rev 3) — branch `feat/distributed-load-generation`.
+> **Status:** Implemented (2026-08-16, rev 4) — branch `feat/distributed-load-generation`.
+> Phases 0–2 are in the tree; Phase 3 remains optional/unstarted.
+> Frontend panels are **not** built — the fleet is observable through
+> `GET /api/v1/app-info` → `.fleet` in the meantime.
 
 ## Why
 
@@ -51,10 +54,24 @@ flowchart LR
 ### Master loss policy
 
 - Workers keep generating and **polling** the master. After `MASTER_TIMEOUT` of
-  silence they abort their shard and delete local stale data — short blips don't
-  kill the run.
-- Restarted master detects a run whose workers all stopped while it was down →
-  marks the run dead and deletes its ClickHouse data.
+  silence they abort their shard and drop local state — short blips don't kill
+  the run.
+- A restarted master answers unknown heartbeats with `Known: false`, and the
+  worker re-registers rather than heartbeating into a void.
+- ⚠️ **Partially implemented:** a restarted master does *not* mark the orphaned
+  run dead or clean its ClickHouse data. Run state is in-memory, so after a
+  restart it no longer knows which runs were distributed. No load keeps
+  running (the workers abort themselves), but the run row stays `RUNNING`.
+  Closing this needs persisted shard assignments.
+
+### Worker loss policy
+
+Not in the original draft, and it turned out to matter more than master loss:
+without it the master waits for a result that can never arrive, right up to the
+run deadline. A worker silent past `MASTER_TIMEOUT` is marked lost, its shard is
+recorded as failed, and the run is unblocked immediately and reported failed —
+because a run that generated three quarters of its requested load is not a
+passing run at the requested load.
 
 ### Failure flow: master loss and recovery
 
@@ -75,7 +92,27 @@ sequenceDiagram
     MA-->>W: ready again (workers re-register)
 ```
 
-### Configuration sketch (one fleet YAML: 1 master + X workers)
+### Deployment (as shipped)
+
+Live manifests: `deployment/kubectl-fleet.yaml` (workers + fleet ConfigMap +
+internal Service), applied alongside the existing `deployment/kubectl-deploy.yaml`
+which stays the master. Local: `deployment/docker-compose.yaml` gained an
+`openload-worker` service.
+
+```bash
+kubectl -n sputnik-load-testing apply -f deployment/kubectl-fleet.yaml
+kubectl -n sputnik-load-testing scale deploy/openload-worker --replicas=8
+curl .../api/v1/app-info | jq .fleet     # confirm the fleet assembled
+
+docker compose up --scale openload-worker=4 openload-worker   # local
+```
+
+**The fleet is opt-in.** A master with no `OPENLOAD_INTERNAL_ADDR` runs every
+plan in-process exactly as before; a master with the listener but no workers is
+a fleet of one and behaves identically. Nothing about an existing single-pod
+deployment changes until workers are added.
+
+### Configuration sketch (original design draft, superseded by the files above)
 
 ```yaml
 # openload-fleet.yaml
@@ -142,19 +179,23 @@ extra workers only if it cannot use h2/pooling.
 
 ## Codebase mapping
 
-| Layer | Change |
-|---|---|
-| `domain/execution/plan.go` | Add `Shard { Index, Count, WorkerID }` to `Plan` (and `SubRun`). Protocol-agnostic. |
-| `cmd/main/main.go` | `OPENLOAD_ROLE` switch: worker wires runner registry + internal API only. Same binary, two roles. |
-| `delivery/http` (internal group) | Worker endpoints on the internal port: `register`, `heartbeat`, `StartShard`, digest push, `ShardResult`. |
-| `delivery/http` AppInfoHandler | `/app-info` worker-fleet section: workers, heartbeats, per-worker load/status. |
-| `application/analytics` | Master merges per-shard `Result`s via the existing `CreateHistory`; per-shard breakdown view. |
-| `infrastructure/apimetrics` | `shard_id` / `worker_id` columns; collector otherwise unchanged. |
-| `infrastructure/scheduler` | Scheduled runs hand plans to the shard planner instead of executing inline. |
-| `internal/execution/autoscale` | Master samples CPU **and RAM** (cgroup metrics) and backs off at 95% of either. |
-| `infrastructure/execution/{websocket,http}` | VU slice = shard share + `MaxConnsPerShard` guard; optional h2 toggle. |
-| Frontend | `create_test` distribution panel (auto worker count); `analytics_run` per-shard grid; `app_info` worker table. |
-| Deployment | Master Deployment (1) + worker Deployment (X) + ConfigMap + headless Service; sysctls; anti-affinity. |
+| Layer | Change | Status |
+|---|---|---|
+| `domain/execution/shard.go` | `Shard{Index,Count,WorkerID}` on `Plan`; `ApplyShard` divides every load dimension (top level + per sub-run); `MaxShardsFor`; hook ownership. | done |
+| `domain/fleet/` | Worker, ShardAssignment, Digest, ShardResult, register/heartbeat messages, sentinel errors. | done |
+| `config/config.go` | `OPENLOAD_ROLE`, `OPENLOAD_INTERNAL_ADDR`, `MASTER_URL`, load share, pressure ceiling, timeouts. | done |
+| `cmd/main/{main,worker}.go` | Role switch. A worker builds the runner registry and its listener — no DB, no scheduler, no public API. | done |
+| `infrastructure/fleet/` | Registry, planner, coordinator, agent, HTTP transport, result/snapshot merge. | done |
+| `delivery/http/internal_server.go` | Separate Fiber app per role on the internal port. No CORS/compression/cache — the response cache would serve a stale heartbeat. | done |
+| `delivery/http/handlers/{fleet,worker}.go` | `register`, `heartbeat`, digest, result (master); `StartShard`, `CancelShard`, status (worker). | done |
+| `delivery/http` AppInfoHandler | `/app-info` → `.fleet`: workers, heartbeat age, per-worker load/pressure/status. | done |
+| `application/analytics` | `execute()` distributes when a coordinator is wired; merged live progress; cancel propagates to workers. | done |
+| `infrastructure/execution/autoscale` | `CPUSampler` (cgroup v1/v2) + `CombinedSampler`; master backs off at 95% of CPU **or** RAM. | done |
+| `infrastructure/scheduler` | Untouched — scheduled runs already route through `executeRun`, so they distribute for free. | n/a |
+| `infrastructure/execution/{websocket,http}` | Untouched — sharding is plan-level by design. | n/a |
+| `infrastructure/apimetrics` | `shard_id` / `worker_id` columns. | **not done** |
+| Frontend | distribution panel, per-shard grid, worker table. | **not done** |
+| Deployment | `deployment/kubectl-fleet.yaml` + compose `openload-worker`; sysctls; anti-affinity. | done |
 
 Per-pod ceiling stays ≈64 k until the goroutine-per-VU WS runner is rewritten —
 explicitly out of scope for this feature.
@@ -163,15 +204,51 @@ explicitly out of scope for this feature.
 
 ## Roadmap
 
-- **Phase 0 (no code):** port-range sysctl + `tcp_tw_reuse` initContainer + pod
-  limits; verify ~60 k WS/pod.
-- **Phase 1 (small code):** `OPENLOAD_ROLE` switch + internal endpoints; apimetrics
-  `shard_id`/`worker_id`; h2 option; port-budget guard.
-- **Phase 2 (the feature):** `Plan.Shard` + planner, `StartShard`, digests,
-  master-loss policy, dead-run reaping, `/app-info` workers, frontend panels.
-  **Acceptance:** 200 k-WS ramp on 1 master + 4 workers → merged analytics,
-  responsive UI; killing the master ends in a clean dead run + ClickHouse cleanup.
-- **Phase 3 (optional):** HPA mid-run scaling, DaemonSet pinning, master HA.
+- **Phase 0 — done.** Port-range sysctl on master and workers, pod limits.
+  (`tcp_tw_reuse` initContainer not added: it needs privileged mode, and the
+  widened range already covers the measured ceiling.)
+- **Phase 1 — done.** `OPENLOAD_ROLE` switch, internal endpoints, CPU sampler.
+  (apimetrics `shard_id`/`worker_id` columns and the h2 toggle are **not**
+  done — see Not built below.)
+- **Phase 2 — done except the frontend.** `Plan.Shard` + planner, `StartShard`,
+  digests, master-loss policy, worker-loss reaping, `/app-info` fleet section.
+- **Phase 3 — not started.** HPA mid-run scaling, DaemonSet pinning, master HA.
+
+### Not built (deliberate, needs a decision)
+
+- **Frontend panels.** `create_test` distribution panel, `analytics_run`
+  per-shard grid, `app_info` worker table. The backend serves everything they
+  need; nobody has designed the screens.
+- **`shard_id` / `worker_id` in apimetrics.** Per-shard *analytics* breakdown
+  would need these columns and a schema migration. The merged run is correct
+  without them; what you lose is the ability to ask "which pod was slow" after
+  the fact rather than live.
+- **HTTP/2 toggle.** Depends on open question 2 (does the target support h2),
+  which is unanswered.
+- **Dead-run reaping across a master restart.** A restarted master marks
+  nothing dead: run state is in-memory, so after a restart it no longer knows
+  which runs were distributed. Workers still abort themselves on
+  `MASTER_TIMEOUT`, so no load is left running — but the run row stays
+  `RUNNING` until something else moves it. Fixing it properly means persisting
+  shard assignments, which is a database change.
+
+## What was measured, not assumed
+
+Two things in this design were verified against the implementation rather than
+reasoned about:
+
+- **Load conservation.** `PlanShards` + `ApplyShard` are property-tested to sum
+  back to exactly the requested load for every fleet size and every load value —
+  a run asked for 25 000 connections dials 25 000, not 24 999 or 25 004.
+- **Merged percentiles.** Shard results carry raw latency samples and the merge
+  recomputes from their union. Averaging per-shard percentiles was rejected: the
+  mean of four p99s is not the p99 of the union, and the error is largest
+  exactly when one pod is overloaded — the case you most need to see.
+
+A deadlock was found by the end-to-end test and fixed: the digest streamer keyed
+its exit off the shard context, which outlives a normally-finished shard, so
+results were held back until the run deadline instead of being reported in
+seconds.
 
 ---
 
@@ -189,12 +266,32 @@ explicitly out of scope for this feature.
 
 ## Open questions
 
-1. Target scale — max WS and HTTP RPS at the end of the ramp?
-2. Does the target support HTTP/2 (and TLS)?
-3. How is OpenLoad deployed today, and which nodes can host the worker fleet?
-4. Test through Service/Ingress or directly against pod IPs?
-5. One logical merged run (incl. scheduled runs)? — assumed yes.
-6. Expected ramp profiles / durations?
-7. Defaults: `MASTER_LOAD_SHARE` 0.5, the 95% ceiling, heartbeat and
-   `MASTER_TIMEOUT`, internal port?
+Answered by building it:
+
+5. **One logical merged run?** Yes, implemented that way. Scheduled runs go
+   through the same `executeRun` path and distribute identically.
+7. **Defaults.** Shipped as `MASTER_LOAD_SHARE=0.5`,
+   `MASTER_PRESSURE_CEILING=0.95`, `MASTER_TIMEOUT_SECONDS=30`,
+   `WORKER_HEARTBEAT_SECONDS=2`, internal port `9090`. All overridable via the
+   `openload-fleet-config` ConfigMap. A heartbeat >= the timeout is clamped
+   rather than rejected — that combination would declare every worker lost
+   between two beats.
+
+Still open, and they gate the next step:
+
+1. **Target scale — max WS and HTTP RPS at the end of the ramp?** Determines
+   the worker replica count. Current evidence from the chats-api ladder: one
+   generator pod saturates at ~9 000m CPU driving ~33 000 sockets, so ~4
+   workers per 100 k sockets.
+2. **Does the target support HTTP/2 (and TLS)?** Blocks the h2 toggle, which
+   would make HTTP port-neutral and free the whole port budget for WebSocket.
+3. **Which nodes can host the worker fleet?** The manifest uses soft
+   anti-affinity; if generator nodes are a fixed pool it should become a
+   `nodeSelector`, since node hardware varies enough to skew shards by ~2×.
+4. **Test through Service/Ingress or directly against pod IPs?** Through a
+   Service, every shard's traffic is NAT'd by the same conntrack table, which
+   can reimpose a shared ceiling the fleet exists to escape.
+6. **Expected ramp profiles / durations?** Ramp handling is implemented
+   (all shards ramp their slice over the full window from a shared
+   `started_at`), but nothing has been validated against a real long ramp.
 

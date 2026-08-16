@@ -1,0 +1,246 @@
+# Distributed load generation — worker fleet.
+#
+# Apply ALONGSIDE kubectl-deploy.yaml, which stays the master. This file adds
+# the worker Deployment plus the fleet settings the master needs.
+#
+# Why a fleet: one pod IP has ~28k ephemeral ports by default (55k with the
+# widened range below), and a WebSocket VU holds one for the whole run plus one
+# in TIME_WAIT after each reconnect. That is a hard per-pod ceiling no amount of
+# CPU can lift. N pods give N × the port space.
+#
+# Scaling the fleet is one line: `replicas` below, then apply. Workers register
+# themselves at boot, so no worker is configured individually.
+#
+#   kubectl -n sputnik-load-testing apply -f deployment/kubectl-fleet.yaml
+#   kubectl -n sputnik-load-testing scale deploy/openload-worker --replicas=8
+#
+# Verify the fleet is assembled before trusting a run:
+#   curl .../api/v1/app-info | jq .fleet
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openload-fleet-config
+  namespace: sputnik-load-testing
+data:
+  # Master's coordination listener. Set on the MASTER to enable the fleet;
+  # without it the master runs every plan in-process exactly as before.
+  OPENLOAD_INTERNAL_ADDR: ":9090"
+
+  # Fraction of a run the master may take for itself. The master is also the
+  # API server and the only database writer, so it must keep headroom: at 1.0 a
+  # heavy run starves the UI that reports on it.
+  #
+  # Read as a share of SHARDS, not of pods: with 3 workers the master would be
+  # 1 of 4 shards (0.25) and would join in; with 1 worker it would be 1 of 2
+  # (0.5) and at this setting it declines and coordinates only.
+  #
+  # ⚠️ On THIS stand the master is set to 0 directly in kubectl-deploy.yaml,
+  # because it was cut to 3 cores to fund the workers. This value is the
+  # product default, kept here for stands that have CPU to spare.
+  MASTER_LOAD_SHARE: "0.5"
+
+  # CPU-or-RAM pressure at which the master refuses to generate load at all,
+  # measured against its own cgroup quota. Above this it coordinates only.
+  MASTER_PRESSURE_CEILING: "0.95"
+
+  # How long a worker keeps generating without hearing from the master before
+  # aborting its shard and dropping local state.
+  #
+  # Long enough to ride out a master rolling-restart (a blip must not kill a
+  # 10-minute run); short enough that an orphaned worker stops hammering a
+  # target nobody is recording.
+  MASTER_TIMEOUT_SECONDS: "30"
+
+  # Worker poll interval. Also the dispatch fallback path — assignments are
+  # pushed directly, but a worker that missed the push picks it up here.
+  WORKER_HEARTBEAT_SECONDS: "2"
+
+  MASTER_URL: "http://openload-master-internal.sputnik-load-testing.svc.cluster.local:9090"
+---
+# Internal Service for the master's coordination API.
+#
+# Separate from the public openload-backend Service on purpose: this is a
+# private control plane. Anything that can reach it can enqueue shards and
+# forge results, so it is not exposed through whatever fronts the UI.
+apiVersion: v1
+kind: Service
+metadata:
+  name: openload-master-internal
+  namespace: sputnik-load-testing
+spec:
+  selector:
+    app: openload-backend
+  ports:
+    - name: internal
+      port: 9090
+      targetPort: 9090
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openload-worker
+  namespace: sputnik-load-testing
+spec:
+  # ← Fleet size. This is the only line to change when scaling.
+  #
+  # 3, not 4: sized to this stand's limits.cpu quota, which was 46/50 before
+  # the fleet. Cutting the master from 9 cores to 3 (it no longer generates)
+  # freed 6, and with the 4 already free that funds 3 x 3 cores.
+  # Total after: 49/50.
+  replicas: 3
+  progressDeadlineSeconds: 7200
+  selector:
+    matchLabels:
+      app: openload-worker
+  template:
+    metadata:
+      labels:
+        app: openload-worker
+    spec:
+      # Same reasoning as the master (see kubectl-deploy.yaml): the default
+      # 32768-60999 range is 28232 ports, and at ~18.7k sockets the generator
+      # spent 86% of its CPU in syscall.Connect scanning for a free one. This
+      # is a Kubernetes *safe* sysctl — no privileged mode, no node change.
+      securityContext:
+        sysctls:
+          - name: net.ipv4.ip_local_port_range
+            value: "10240 65535"
+      # Spread workers across nodes. Two generators on one node share that
+      # node's conntrack table and NIC, so co-locating them re-creates the
+      # single-pod ceiling the fleet exists to escape.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: openload-worker
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: openload-worker
+          image: golang:1.26-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              sed -i 's|https://|http://|g' /etc/apk/repositories
+              apk add --no-cache git ca-certificates tzdata curl
+              export GOPROXY=http://proxy.golang.org
+              export GOSUMDB=off
+              export GOINSECURE=*
+              export GIT_SSL_NO_VERIFY=1
+              git config --global http.sslVerify false
+              rm -rf /tmp/openload
+              git clone --depth 1 --branch feat/distributed-load-generation https://github.com/performance-studio/openload.git /tmp/openload
+              cd /tmp/openload/openload_back
+              go mod download
+              go build -o /tmp/openload-backend ./cmd/main
+              exec /tmp/openload-backend
+          ports:
+            - containerPort: 9090
+              name: internal
+          env:
+            - name: OPENLOAD_ROLE
+              value: worker
+            # The master dials workers by pod IP. A pod name would only resolve
+            # through a headless Service, and requiring one would make the fleet
+            # depend on a Service the operator might not have created.
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            # Stable identity across pod restarts, so a restarted worker updates
+            # its registry entry in place instead of being counted twice.
+            - name: OPENLOAD_WORKER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: MASTER_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: MASTER_URL
+            - name: OPENLOAD_INTERNAL_ADDR
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: OPENLOAD_INTERNAL_ADDR
+            - name: MASTER_TIMEOUT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: MASTER_TIMEOUT_SECONDS
+            - name: WORKER_HEARTBEAT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: WORKER_HEARTBEAT_SECONDS
+            - name: OPENLOAD_SSRF_ALLOWLIST
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_SSRF_ALLOWLIST
+            - name: OPENLOAD_SSRF_BLOCKLIST
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_SSRF_BLOCKLIST
+            # Below limits.cpu so syscall-handling threads have headroom and the
+            # cgroup is CFS-throttled less. With the two equal, ~66% of a
+            # generator's CPU being system time pushed demand past the quota
+            # inside a CFS period and 11.3% of periods were throttled.
+            - name: GOMAXPROCS
+              value: "2"
+            # Below limits.memory so the GC has a target before the kernel
+            # OOM-kills the pod. Also what the pressure sampler measures
+            # against — leaving it unset makes a healthy heap read as pressure
+            # and the worker throttles load it was asked to generate.
+            - name: GOMEMLIMIT
+              value: "4GiB"
+          # ⚠️ 3 cores is what this stand's quota affords (see replicas above),
+          # NOT a recommendation. A generator saturates ~9 cores at ~33k
+          # sockets, so each worker here is roughly a third of one full-size
+          # generator. Three of them ≈ one old single-pod generator in raw
+          # capacity — the gain is port space and node spread, not CPU.
+          #
+          # On a stand with quota, use 9/9 like the pre-fleet master did.
+          resources:
+            requests:
+              cpu: "3"
+              memory: 1Gi
+            limits:
+              cpu: "3"
+              memory: 6Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 10
+          # Deliberately lenient: a worker at full tilt with 50k sockets is slow
+          # to answer, and a tight liveness probe would restart the pod
+          # mid-run — destroying the shard AND the run it belongs to.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 10
+          volumeMounts:
+            - name: gomod-cache
+              mountPath: /go/pkg/mod
+            - name: go-build-cache
+              mountPath: /root/.cache/go-build
+      volumes:
+        - name: gomod-cache
+          emptyDir: {}
+        - name: go-build-cache
+          emptyDir: {}
