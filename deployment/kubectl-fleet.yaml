@@ -50,7 +50,18 @@ data:
   # Long enough to ride out a master rolling-restart (a blip must not kill a
   # 10-minute run); short enough that an orphaned worker stops hammering a
   # target nobody is recording.
-  MASTER_TIMEOUT_SECONDS: "30"
+  #
+  # ⚠️ Was 30s, and that was too tight — it cost a whole rung. On x2.5
+  # (run 588) the master went unresponsive to worker RPCs for 39s without
+  # restarting at all; one worker hit the timeout, aborted a perfectly healthy
+  # shard and re-registered, the master failed the run, and the other two
+  # workers — which had generated load for the full 10 minutes — got 404
+  # "run is no longer tracked" when delivering their results. The report said
+  # 0 requests for a run that had loaded the service the entire time.
+  #
+  # 180s is still far below any run deadline, so an orphaned worker is bounded,
+  # but it no longer confuses "master is busy" with "master is gone".
+  MASTER_TIMEOUT_SECONDS: "180"
 
   # Worker poll interval. Also the dispatch fallback path — assignments are
   # pushed directly, but a worker that missed the push picks it up here.

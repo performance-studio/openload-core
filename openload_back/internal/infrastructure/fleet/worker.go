@@ -128,7 +128,23 @@ func (a *Agent) loop() {
 		case <-ticker.C:
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), a.heartbeat)
+		// ⚠️ The deadline is deliberately NOT a.heartbeat.
+		//
+		// A worker at full tilt holds tens of thousands of sockets and its Go
+		// scheduler is busy; a 2s round trip to a master that is itself under
+		// load is ordinary, not a fault. Deadlining at the tick interval made
+		// every slow-but-healthy exchange count as "master unreachable", and
+		// enough of them in a row tripped the timeout below, which aborted a
+		// perfectly good shard.
+		//
+		// Half the master timeout keeps the failure detector honest — several
+		// consecutive real failures are still needed to trip it — while giving
+		// a loaded exchange room to finish.
+		deadline := a.timeout / 2
+		if deadline < a.heartbeat {
+			deadline = a.heartbeat
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), deadline)
 		ok := a.tick(ctx)
 		cancel()
 
@@ -156,10 +172,15 @@ func (a *Agent) loop() {
 // could not be reached.
 func (a *Agent) tick(ctx context.Context) bool {
 	if !a.isRegistered() {
+		// Announce what we are still running, so a master that already knows
+		// about this shard leaves it alone instead of orphaning it.
+		activeRun, activeShard := a.activeAssignment()
 		resp, err := a.master.Register(ctx, domfleet.RegisterRequest{
-			WorkerID: a.workerID,
-			Address:  a.address,
-			Hostname: a.hostname,
+			WorkerID:         a.workerID,
+			Address:          a.address,
+			Hostname:         a.hostname,
+			ActiveRunID:      activeRun,
+			ActiveShardIndex: activeShard,
 		})
 		if err != nil || !resp.Accepted {
 			return false
@@ -459,6 +480,18 @@ func (a *Agent) clearCurrent(runID string) {
 	if a.current != nil && a.current.runID == runID {
 		a.current = nil
 	}
+}
+
+// activeAssignment reports the shard this agent is generating right now, or
+// ("", 0) when idle. Sent with re-registration so the master can tell "I
+// restarted" from "I am alive, we just lost touch".
+func (a *Agent) activeAssignment() (string, int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.current == nil {
+		return "", 0
+	}
+	return a.current.runID, a.current.shardIndex
 }
 
 func (a *Agent) isRegistered() bool {

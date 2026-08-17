@@ -120,6 +120,25 @@ type RegisterRequest struct {
 	WorkerID string `json:"worker_id"`
 	Address  string `json:"address"`
 	Hostname string `json:"hostname"`
+
+	// What the worker is doing RIGHT NOW; empty when idle.
+	//
+	// A worker re-registers for two very different reasons, and the master
+	// cannot tell them apart from a bare announcement:
+	//
+	//   * it restarted, and the shard it held is genuinely lost;
+	//   * it is alive and still generating, but lost contact with the master
+	//     for longer than the timeout — a rolling restart, or simply a
+	//     saturated worker missing heartbeat deadlines.
+	//
+	// Treating the second case as the first fails a shard that is running
+	// fine, and since a run needs every shard, that discards the whole run.
+	// Observed on the x2.5 rung (run 588): a worker re-registered ~15 min in
+	// with a container restart count of 0, and the master dropped all three
+	// shards — the report said 0 requests for a run that had been generating
+	// load the whole time.
+	ActiveRunID      string `json:"active_run_id,omitempty"`
+	ActiveShardIndex int    `json:"active_shard_index,omitempty"`
 }
 
 // RegisterResponse confirms registration and hands back the master's cadence

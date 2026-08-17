@@ -44,18 +44,30 @@ func (r *WorkerRegistry) Register(req domfleet.RegisterRequest) (*domfleet.Worke
 
 	now := r.now()
 	if existing, ok := r.workers[req.WorkerID]; ok {
+		existing.Address = req.Address
+		existing.Hostname = req.Hostname
+		existing.LastHeartbeat = now
+
+		// The worker still holds the shard we think it holds: it never
+		// restarted, it just lost the master for a while. Keep the assignment
+		// and report no orphan — failing it here would discard a shard that is
+		// still producing, and with it the entire run (see RegisterRequest).
+		if req.ActiveRunID != "" &&
+			req.ActiveRunID == existing.RunID &&
+			req.ActiveShardIndex == existing.ShardIndex {
+			clone := *existing
+			return &clone, orphanedShard{}
+		}
+
 		var orphan orphanedShard
 		if existing.RunID != "" {
 			orphan = orphanedShard{RunID: existing.RunID, ShardIndex: existing.ShardIndex}
 		}
 
-		existing.Address = req.Address
-		existing.Hostname = req.Hostname
-		existing.LastHeartbeat = now
-		// Re-registration means the worker restarted or lost the master: either
-		// way whatever shard it held is gone. Clearing the assignment here is
-		// what lets the caller fail the orphaned shard, instead of the run
-		// waiting on a result the worker no longer knows it owed.
+		// Genuinely idle or working on something else: whatever it held is
+		// gone. Clearing the assignment is what lets the caller fail the
+		// orphaned shard, instead of the run waiting on a result the worker no
+		// longer knows it owed.
 		existing.Status = domfleet.WorkerIdle
 		existing.RunID = ""
 		existing.ShardIndex = 0
