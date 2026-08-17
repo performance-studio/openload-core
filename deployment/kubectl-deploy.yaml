@@ -421,6 +421,29 @@ spec:
             # Raise it to 0.5 on a stand with CPU to spare.
             - name: MASTER_LOAD_SHARE
               value: "0"
+            # ⚠️ The master needs the SAME cadence it hands to workers.
+            #
+            # These keys live in the fleet ConfigMap and used to be wired only
+            # into the worker Deployment, so the master kept its 30s default
+            # while workers were told 180s. The master's reaper is what
+            # actually decides a worker is gone, so raising it worker-side
+            # alone bought nothing: on the x2.5 rung (run 589) a worker was
+            # CFS-throttled 23% of its periods, its heartbeat slipped past the
+            # master's 30s, the master reaped it mid-shard, and the run was
+            # reported with 0 requests despite generating load throughout.
+            #
+            # Keep both sides reading the same keys — a split-brain timeout is
+            # invisible in config and only shows up as lost runs under load.
+            - name: MASTER_TIMEOUT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: MASTER_TIMEOUT_SECONDS
+            - name: WORKER_HEARTBEAT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: WORKER_HEARTBEAT_SECONDS
             # Pin GOMAXPROCS just below the CPU limit so syscall-handling
             # threads have headroom and the cgroup is CFS-throttled less under
             # heavy WebSocket load. Keep this BELOW limits.cpu: with the two
