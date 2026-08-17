@@ -96,11 +96,29 @@ metadata:
 spec:
   # ← Fleet size. This is the only line to change when scaling.
   #
-  # 3, not 4: sized to this stand's limits.cpu quota, which was 46/50 before
-  # the fleet. Cutting the master from 9 cores to 3 (it no longer generates)
-  # freed 6, and with the 4 already free that funds 3 x 3 cores.
-  # Total after: 49/50.
-  replicas: 3
+  # ⚠️ FEWER, BIGGER workers beat more, smaller ones for this workload.
+  # Revised 2026-08-17 after x2.5 (runs 588/589) was lost twice.
+  #
+  # It was 3 x 3 cores. The load itself was split exactly evenly — measured
+  # per-shard on the x2.5 plan: load_value [20824, 20789, 20787], a 1.00x
+  # spread — but the work arrives in BURSTS, because the idle pool rotates on
+  # a 71s connection lifetime and each reconnect costs connect + auth +
+  # subscribe. A 3-core pod could not absorb its own burst: two of three
+  # workers spent 20.9% and 23.2% of CFS periods throttled (1432s and 3011s).
+  #
+  # Throttling then starved the heartbeat goroutine, the master reaped a
+  # worker mid-shard, and the whole run was discarded — reported as 0
+  # requests despite having generated load for its full duration.
+  #
+  # Sizing is therefore driven by BURST HEADROOM, not by average demand.
+  # Two 5.5-core pods hold the same total (11 cores > the previous 9) while
+  # giving each pod nearly double the room to ride out its own reconnect wave.
+  #
+  # Ports are not the constraint at this size, which is what makes 2 viable:
+  # x3.0 is 73 500 sockets => 36 750 per pod, plus ~8 100 in TIME_WAIT, against
+  # the 55 295 the widened range below provides. Go past ~4 workers only if a
+  # rung needs more sockets than that, not for CPU.
+  replicas: 2
   progressDeadlineSeconds: 7200
   # maxSurge 0: a rolling update that spins up an extra pod first needs 3 cores
   # the quota does not have, so the rollout silently sticks on the old pods.
@@ -213,28 +231,42 @@ spec:
             # cgroup is CFS-throttled less. With the two equal, ~66% of a
             # generator's CPU being system time pushed demand past the quota
             # inside a CFS period and 11.3% of periods were throttled.
+            #
+            # ⚠️ Must track limits.cpu. At 2 it was ALSO capping useful work:
+            # GOMAXPROCS bounds how many goroutines run at once, so a worker
+            # could not use more than ~2 cores of Go time no matter what the
+            # cgroup allowed. Raised with the pods to 5.5 cores; 4 keeps the
+            # 1.5-core syscall headroom the note above is about.
             - name: GOMAXPROCS
-              value: "2"
+              value: "4"
             # Below limits.memory so the GC has a target before the kernel
             # OOM-kills the pod. Also what the pressure sampler measures
             # against — leaving it unset makes a healthy heap read as pressure
             # and the worker throttles load it was asked to generate.
             - name: GOMEMLIMIT
-              value: "4GiB"
-          # ⚠️ 3 cores is what this stand's quota affords (see replicas above),
-          # NOT a recommendation. A generator saturates ~9 cores at ~33k
-          # sockets, so each worker here is roughly a third of one full-size
-          # generator. Three of them ≈ one old single-pod generator in raw
-          # capacity — the gain is port space and node spread, not CPU.
+              value: "7GiB"
+          # 5.5 cores each = 11 total, funded by shrinking things that were
+          # sized by guess and measured since (see kubectl-deploy.yaml):
+          # the master 3 -> 1.5 (it coordinates only and peaked at 0.55),
+          # public-profile-grpc-mock 1.2 -> 0.8 (peaked at 0.18),
+          # redpanda-console 0.2 -> 0.1. Nothing was taken from the target.
           #
-          # On a stand with quota, use 9/9 like the pre-fleet master did.
+          # ⚠️ requests == limits on purpose. These pods are the measuring
+          # instrument: if the generator is descheduled or throttled, the
+          # target looks slower than it is and the whole run is a lie. Burstable
+          # QoS is fine for services, not for the thing holding the stopwatch.
+          #
+          # Sized for burst, not average: at x2.5 a 3-core pod wanted ~3.9
+          # cores during a reconnect wave (3.0 achieved / 23% throttled) and
+          # the throttling cost us the run. Watch nr_throttled in
+          # /sys/fs/cgroup/cpu.stat — under ~5% is healthy, 20%+ loses runs.
           resources:
             requests:
-              cpu: "3"
-              memory: 1Gi
+              cpu: "5500m"
+              memory: 2Gi
             limits:
-              cpu: "3"
-              memory: 6Gi
+              cpu: "5500m"
+              memory: 10Gi
           readinessProbe:
             httpGet:
               path: /health

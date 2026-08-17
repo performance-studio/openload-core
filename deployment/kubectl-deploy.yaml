@@ -515,18 +515,28 @@ spec:
           # API, the scheduler and the shard merge.
           #
           # The warning comes BACK the moment MASTER_LOAD_SHARE goes above 0:
-          # a 3-core generating master is exactly the bottleneck it describes.
-          # If you re-enable the master's share, restore 9 CPU with it.
+          # a generating master on this budget is exactly the bottleneck it
+          # describes. If you re-enable the master's share, restore 9 CPU.
+          #
+          # 3 -> 1.5 cores (2026-08-17), from measurement rather than guess:
+          # sampled through whole runs at x1.5 and x2.5 this pod sat at
+          # 91-550m, i.e. under a fifth of what it reserved, while the workers
+          # next to it were throttled 23% of their periods and losing runs.
+          # The 1.5 freed here goes straight into worker burst headroom.
+          #
+          # Coordinator-only work is genuinely small: dispatch, heartbeats,
+          # digests, and one merge at the end. It is NOT zero, though — the
+          # merge is the spiky part, so do not take this below ~1 core.
           #
           # Memory stays 8Gi: the merge holds every shard's raw latency arrays
           # at once, and at 2Gi this pod was OOMKilled mid-run, which showed up
           # as "service failures".
           resources:
             requests:
-              cpu: "2"
+              cpu: "1500m"
               memory: 1Gi
             limits:
-              cpu: "3"
+              cpu: "1500m"
               memory: 8Gi
           startupProbe:
             httpGet:
