@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	fiberzap "github.com/gofiber/contrib/v3/zap"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/log"
 
@@ -39,6 +40,13 @@ import (
 )
 
 func main() {
+	// Route ALL logs through zap so every line is structured JSON — not just
+	// the request logs emitted by the zap middleware. The default contrib
+	// config reports the real call site (scheduler.go, usecase.go, ...).
+	zapLogger := fiberzap.NewLogger()
+	log.SetLogger(zapLogger)
+	defer func() { _ = zapLogger.Sync() }()
+
 	cfg := config.Load()
 
 	// Same binary, two roles. A worker needs none of the wiring below — no
@@ -174,8 +182,8 @@ func main() {
 		Coordinator:   coordinator,
 	})
 
-	// HTTP server — metrics middleware inserted after built-ins, before routes
-	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler, appInfoHandler, metricsCollector.Middleware())
+	// HTTP server — metrics middleware inserted after built-ins, before routes.
+	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler, appInfoHandler, http.WithMiddleware(metricsCollector.Middleware()))
 
 	scheduler.Start()
 
@@ -201,7 +209,7 @@ func main() {
 	if coordinator != nil {
 		internalServer = http.NewMasterInternalServer(handlers.NewFleetHandler(coordinator))
 		go func() {
-			if listenErr := internalServer.Listen(cfg.InternalAddr); listenErr != nil {
+			if listenErr := internalServer.Listen(cfg.InternalAddr, fiber.ListenConfig{DisableStartupMessage: true}); listenErr != nil {
 				log.Errorw("fleet internal server stopped", "error", listenErr)
 			}
 		}()
@@ -209,7 +217,7 @@ func main() {
 	}
 
 	go func() {
-		if listenErr := server.Listen(cfg.Address); listenErr != nil {
+		if listenErr := server.Listen(cfg.Address, fiber.ListenConfig{DisableStartupMessage: true}); listenErr != nil {
 			log.Errorw("fiber server stopped", "error", listenErr)
 		}
 	}()

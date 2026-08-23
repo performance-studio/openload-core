@@ -4,8 +4,8 @@ services:
       context: ..
       dockerfile: deployment/Dockerfile.frontend
     ports:
-      - "8180:8180"
-      - "8181:8181"
+      - "${FRONTEND_PORT:-8180}:8180"
+      - "${FRONTEND_WS_PORT:-8181}:8181"
     environment:
       - BACKEND_URL=http://openload-backend:8182
     depends_on:
@@ -16,9 +16,8 @@ services:
     build:
       context: ..
       dockerfile: deployment/Dockerfile.backend
-    container_name: openload-backend
     ports:
-      - "8182:8182"
+      - "${BACKEND_PORT:-8182}:8182"
     environment:
       - HOST=0.0.0.0
       - PORT=8182
@@ -35,7 +34,6 @@ services:
       - clickhouse
     networks:
       - default
-      - zond_default
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8182/health"]
@@ -66,7 +64,6 @@ services:
       - openload-backend
     networks:
       - default
-      - zond_default
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9090/health"]
@@ -77,13 +74,12 @@ services:
 
   postgres:
     image: postgres:17-alpine
-    container_name: openload-postgres
     environment:
       - POSTGRES_DB=openload
       - POSTGRES_USER=openload
       - POSTGRES_PASSWORD=openload
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - type: volume
         source: openload_postgres_data
@@ -96,10 +92,9 @@ services:
 
   clickhouse:
     image: clickhouse/clickhouse-server:24-alpine
-    container_name: openload-clickhouse
     ports:
-      - "9001:9000"
-      - "8124:8123"
+      - "${CLICKHOUSE_TCP_PORT:-9001}:9000"
+      - "${CLICKHOUSE_HTTP_PORT:-8124}:8123"
     environment:
       - CLICKHOUSE_DB=openload
       - CLICKHOUSE_USER=openload
@@ -125,7 +120,3 @@ services:
 volumes:
   openload_postgres_data:
   openload_clickhouse_data:
-
-networks:
-  zond_default:
-    external: true

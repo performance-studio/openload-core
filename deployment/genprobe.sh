@@ -13,8 +13,9 @@ export NO_PROXY="localhost,127.0.0.1,.2gis.ru,.2gis.io,.2gis.dev"
 export no_proxy="$NO_PROXY"
 unset all_proxy https_proxy http_proxy ALL_PROXY HTTPS_PROXY HTTP_PROXY
 
-NS=sputnik-load-testing
-POD=$(kubectl -n $NS get pods -l app=openload-backend -o jsonpath='{.items[0].metadata.name}')
+NS=${NS:-$(kubectl config view --minify -o jsonpath='{..namespace}' 2>/dev/null)}
+NS=${NS:-default}
+POD=$(kubectl -n "$NS" get pods -l app=openload-backend -o jsonpath='{.items[0].metadata.name}')
 OUT=${1:-/dev/stdout}
 EVERY=${2:-15}
 TIMES=${3:-60}

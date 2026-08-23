@@ -1,15 +1,17 @@
 # OpenLoad Kubectl Quickref
 
-Namespace: `sputnik-load-testing`
+Namespace: whatever namespace you deploy into — the manifests hardcode none.
+Set it for the context (`kubectl config set-context --current --namespace=<ns>`) or
+pass `-n <ns>` to every `kubectl` command.
 
 ## UI Address
 - Browser URL: `https://openload-frontend-perf.k8s.2gis.dev/`
-- In-cluster service URL: `http://openload-frontend.sputnik-load-testing.svc.cluster.local`
+- In-cluster service URL: `http://openload-frontend` (short name, same namespace)
 - Pod IPs are temporary; do not use them as a stable address.
 
 ## One-Time Setup
 ```bash
-kubectl config set-context --current --namespace=sputnik-load-testing
+kubectl config set-context --current --namespace=<namespace>
 kubectl port-forward svc/openload-frontend 8180:80
 ```
 

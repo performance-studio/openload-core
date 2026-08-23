@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/log"
 
 	"openload-backend/config"
@@ -59,7 +60,7 @@ func runWorker(cfg config.Config) {
 
 	agent.Start()
 	go func() {
-		if err := server.Listen(cfg.InternalAddr); err != nil {
+		if err := server.Listen(cfg.InternalAddr, fiber.ListenConfig{DisableStartupMessage: true}); err != nil {
 			log.Errorw("worker internal server stopped", "error", err)
 		}
 	}()

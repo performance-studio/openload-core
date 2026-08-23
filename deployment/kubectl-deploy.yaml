@@ -2,7 +2,6 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: openload-config
-  namespace: sputnik-load-testing
 data:
   HOST: "0.0.0.0"
   PORT: "8182"
@@ -10,7 +9,7 @@ data:
   POSTGRES_USER: "openload"
   CLICKHOUSE_DB: "openload"
   CLICKHOUSE_USER: "openload"
-  BACKEND_URL: "http://openload-backend.sputnik-load-testing.svc.cluster.local:8182"
+  BACKEND_URL: "http://openload-backend:8182"
   ENABLE_SWAGGER: "true"
   # SSRF protection — allowlist overrides the default private-range blocklist.
   # Comma-separated: hostnames, exact IPs, and CIDR blocks (e.g. "cassandra-crud-perf,10.0.0.0/8").
@@ -23,19 +22,17 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: openload-secrets
-  namespace: sputnik-load-testing
 type: Opaque
 stringData:
   POSTGRES_PASSWORD: "openload"
   CLICKHOUSE_PASSWORD: "openload"
-  DATABASE_URL: "postgres://openload:openload@openload-postgres.sputnik-load-testing.svc.cluster.local:5432/openload?sslmode=disable"
-  CLICKHOUSE_URL: "tcp://openload-clickhouse.sputnik-load-testing.svc.cluster.local:9000/openload?username=openload&password=openload"
+  DATABASE_URL: "postgres://openload:openload@openload-postgres:5432/openload?sslmode=disable"
+  CLICKHOUSE_URL: "tcp://openload-clickhouse:9000/openload?username=openload&password=openload"
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: openload-postgres-data
-  namespace: sputnik-load-testing
 spec:
   accessModes:
     - ReadWriteOnce
@@ -48,7 +45,6 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: openload-clickhouse-data
-  namespace: sputnik-load-testing
 spec:
   accessModes:
     - ReadWriteOnce
@@ -61,7 +57,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: openload-postgres
-  namespace: sputnik-load-testing
 spec:
   replicas: 1
   progressDeadlineSeconds: 7200
@@ -147,7 +142,6 @@ apiVersion: v1
 kind: Service
 metadata:
   name: openload-postgres
-  namespace: sputnik-load-testing
 spec:
   selector:
     app: openload-postgres
@@ -161,7 +155,6 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: openload-clickhouse-config
-  namespace: sputnik-load-testing
 data:
   config.d__disable_logs.xml: |
     <clickhouse>
@@ -213,7 +206,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: openload-clickhouse
-  namespace: sputnik-load-testing
 spec:
   replicas: 1
   progressDeadlineSeconds: 7200
@@ -301,7 +293,6 @@ apiVersion: v1
 kind: Service
 metadata:
   name: openload-clickhouse
-  namespace: sputnik-load-testing
 spec:
   selector:
     app: openload-clickhouse
@@ -318,7 +309,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: openload-backend
-  namespace: sputnik-load-testing
 spec:
   replicas: 1
   progressDeadlineSeconds: 7200
@@ -353,7 +343,7 @@ spec:
           command:
             - sh
             - -c
-            - until nc -z openload-postgres.sputnik-load-testing.svc.cluster.local 5432; do echo waiting for postgres; sleep 2; done
+            - until nc -z openload-postgres 5432; do echo waiting for postgres; sleep 2; done
           resources:
             requests:
               cpu: 10m
@@ -366,7 +356,7 @@ spec:
           command:
             - sh
             - -c
-            - until nc -z openload-clickhouse.sputnik-load-testing.svc.cluster.local 9000; do echo waiting for clickhouse; sleep 2; done
+            - until nc -z openload-clickhouse 9000; do echo waiting for clickhouse; sleep 2; done
           resources:
             requests:
               cpu: 10m
@@ -376,7 +366,7 @@ spec:
               memory: 32Mi
       containers:
         - name: openload-backend
-          image: golang:1.26-alpine
+          image: golang:1.27-alpine
           imagePullPolicy: IfNotPresent
           command:
             - sh
@@ -576,7 +566,6 @@ apiVersion: v1
 kind: Service
 metadata:
   name: openload-backend
-  namespace: sputnik-load-testing
 spec:
   selector:
     app: openload-backend
@@ -590,7 +579,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: openload-frontend
-  namespace: sputnik-load-testing
 spec:
   replicas: 1
   strategy:
@@ -609,7 +597,7 @@ spec:
           command:
             - sh
             - -c
-            - until nc -z openload-backend.sputnik-load-testing.svc.cluster.local 8182; do echo waiting for backend; sleep 2; done
+            - until nc -z openload-backend 8182; do echo waiting for backend; sleep 2; done
           resources:
             requests:
               cpu: 10m
@@ -671,7 +659,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: openload-frontend
-  namespace: sputnik-load-testing
+
   labels:
     router.deis.io/routable: "true"
   annotations:

@@ -6,6 +6,7 @@ import (
 	"openload-backend/internal/delivery/http/handlers"
 	"openload-backend/internal/delivery/http/openapi"
 
+	"github.com/gofiber/contrib/v3/monitor"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -14,6 +15,8 @@ func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *han
 		openapi.Register(app)
 	}
 	app.Get("/health", analytics.Health)
+	// Live metrics dashboard (status-monitor style): process and request stats.
+	app.Get("/monitor", monitor.New(monitor.Config{Title: "OpenLoad Monitor"}))
 	app.Get("/api/v1/app-info", appInfo.GetAppInfo)
 
 	v1 := app.Group("/api/v1")
