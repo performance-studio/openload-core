@@ -281,7 +281,89 @@ func MergeSnapshots(snapshots []domexec.RunSnapshot) domexec.RunSnapshot {
 		out.History = append(out.History, *history[ts])
 	}
 
+	// Composite runs: per-sub-run live progress merges across shards the same
+	// way the run totals do — keyed by sub-run name, sums for counts, worst
+	// shard for percentiles. Without this a distributed composite's breakdown
+	// disappears as soon as a second shard reports (the single-snapshot fast
+	// path above passes it through intact, which makes the loss visibly
+	// inconsistent).
+	subRuns := make(map[string]*domexec.SubRunSnapshot)
+	for _, snap := range snapshots {
+		for _, sub := range snap.SubRunSnapshots {
+			existing, ok := subRuns[sub.Name]
+			if !ok {
+				clone := sub
+				subRuns[sub.Name] = &clone
+				continue
+			}
+			mergeSubRunSnapshotInto(existing, sub)
+		}
+	}
+	subNames := make([]string, 0, len(subRuns))
+	for name := range subRuns {
+		subNames = append(subNames, name)
+	}
+	slices.Sort(subNames)
+	out.SubRunSnapshots = make([]domexec.SubRunSnapshot, 0, len(subNames))
+	for _, name := range subNames {
+		out.SubRunSnapshots = append(out.SubRunSnapshots, *subRuns[name])
+	}
+
 	return out
+}
+
+// mergeSubRunSnapshotInto combines two per-sub-run live snapshots that share a
+// name. Same contract as the run-level merge: counts sum across shards and
+// percentiles take the worst shard, so the per-sub-run panel reads consistently
+// with the totals above it.
+func mergeSubRunSnapshotInto(dst *domexec.SubRunSnapshot, src domexec.SubRunSnapshot) {
+	dst.ElapsedSec = maxInt(dst.ElapsedSec, src.ElapsedSec)
+	dst.DurationSec = maxInt(dst.DurationSec, src.DurationSec)
+	dst.TotalRequests += src.TotalRequests
+	dst.TotalFailures += src.TotalFailures
+
+	routeIdx := make(map[string]int, len(dst.Routes))
+	for i, r := range dst.Routes {
+		routeIdx[r.Method+" "+r.Path] = i
+	}
+	for _, r := range src.Routes {
+		key := r.Method + " " + r.Path
+		if i, ok := routeIdx[key]; ok {
+			existing := &dst.Routes[i]
+			existing.Requests += r.Requests
+			existing.Failures += r.Failures
+			existing.HandshakeCount += r.HandshakeCount
+			existing.MessageCount += r.MessageCount
+			existing.P99 = maxFloat(existing.P99, r.P99)
+			existing.HandshakeP99 = maxFloat(existing.HandshakeP99, r.HandshakeP99)
+			existing.MessageP99 = maxFloat(existing.MessageP99, r.MessageP99)
+			continue
+		}
+		routeIdx[key] = len(dst.Routes)
+		dst.Routes = append(dst.Routes, r)
+	}
+
+	historyIdx := make(map[int]int, len(dst.History))
+	for i, p := range dst.History {
+		historyIdx[p.Timestamp] = i
+	}
+	for _, p := range src.History {
+		if i, ok := historyIdx[p.Timestamp]; ok {
+			existing := &dst.History[i]
+			existing.UserCount += p.UserCount
+			existing.ReqPerSec += p.ReqPerSec
+			existing.FailuresPerSec += p.FailuresPerSec
+			mergeSnapshotPercentiles(existing, p)
+			continue
+		}
+		historyIdx[p.Timestamp] = len(dst.History)
+		dst.History = append(dst.History, p)
+	}
+
+	dst.RecentErrors = append(dst.RecentErrors, src.RecentErrors...)
+	if len(dst.RecentErrors) > 100 {
+		dst.RecentErrors = dst.RecentErrors[len(dst.RecentErrors)-100:]
+	}
 }
 
 func mergeSnapshotPercentiles(dst *domexec.HistorySnapshotPoint, src domexec.HistorySnapshotPoint) {

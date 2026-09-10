@@ -24,6 +24,7 @@ services:
       - DATABASE_URL=postgres://openload:openload@postgres:5432/openload?sslmode=disable
       - CLICKHOUSE_URL=tcp://clickhouse:9000/openload?username=openload&password=openload
       - ENABLE_SWAGGER=true
+      - ENABLE_MONITOR=true
       # Fleet coordination listener. Its presence is what turns the fleet on;
       # with no workers running, the master simply runs every plan itself.
       - OPENLOAD_INTERNAL_ADDR=:9090

@@ -204,6 +204,39 @@ func TestMergeSnapshots_SumsCountsAndTakesWorstPercentile(t *testing.T) {
 	assert.Equal(t, 900.0, got.History[0].P99)
 }
 
+func TestMergeSnapshots_MergesSubRunSnapshotsByName(t *testing.T) {
+	got := MergeSnapshots([]domexec.RunSnapshot{
+		{
+			SubRunSnapshots: []domexec.SubRunSnapshot{{
+				Name: "history", TotalRequests: 100, TotalFailures: 2, ElapsedSec: 10,
+				Routes:  []domexec.RouteSnapshotStat{{Method: "GET", Path: "/h", Requests: 100, P99: 50}},
+				History: []domexec.HistorySnapshotPoint{{Timestamp: 1, UserCount: 10, ReqPerSec: 5, P99: 50}},
+			}},
+		},
+		{
+			SubRunSnapshots: []domexec.SubRunSnapshot{{
+				Name: "history", TotalRequests: 40, TotalFailures: 1, ElapsedSec: 9,
+				Routes:  []domexec.RouteSnapshotStat{{Method: "GET", Path: "/h", Requests: 40, P99: 900}},
+				History: []domexec.HistorySnapshotPoint{{Timestamp: 1, UserCount: 4, ReqPerSec: 2, P99: 900}},
+			}},
+		},
+	})
+
+	require.Len(t, got.SubRunSnapshots, 1)
+	sub := got.SubRunSnapshots[0]
+	assert.Equal(t, "history", sub.Name)
+	assert.Equal(t, 140, sub.TotalRequests)
+	assert.Equal(t, 3, sub.TotalFailures)
+	assert.Equal(t, 10, sub.ElapsedSec, "furthest-along shard sets the clock")
+	require.Len(t, sub.Routes, 1)
+	assert.Equal(t, 140, sub.Routes[0].Requests)
+	assert.Equal(t, 900.0, sub.Routes[0].P99, "worst pod is the one worth surfacing")
+	require.Len(t, sub.History, 1)
+	assert.Equal(t, 14, sub.History[0].UserCount)
+	assert.InDelta(t, 7.0, sub.History[0].ReqPerSec, 1e-9)
+	assert.Equal(t, 900.0, sub.History[0].P99)
+}
+
 func TestMergeSnapshots_EmptyAndSingle(t *testing.T) {
 	assert.Equal(t, domexec.RunSnapshot{}, MergeSnapshots(nil))
 

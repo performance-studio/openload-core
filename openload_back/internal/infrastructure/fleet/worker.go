@@ -50,6 +50,10 @@ type Agent struct {
 	mu         sync.Mutex
 	current    *shardExecution
 	registered bool
+	// stopping refuses new assignments once shutdown has begun. Flipped under
+	// mu so a pushed assignment either completes its wg.Add before Stop's
+	// wg.Wait or is refused outright (see startShard).
+	stopping bool
 
 	stop chan struct{}
 	wg   sync.WaitGroup
@@ -105,6 +109,15 @@ func (a *Agent) Start() {
 }
 
 func (a *Agent) Stop() {
+	// Refuse new work before anything else: the internal server is still
+	// listening while Stop runs, and an assignment pushed concurrently with
+	// wg.Wait() would call Add on a WaitGroup that may already be at zero —
+	// a documented sync.WaitGroup misuse panic. The flag under mu makes every
+	// startShard either complete its Add before Wait begins or refuse.
+	a.mu.Lock()
+	a.stopping = true
+	a.mu.Unlock()
+
 	close(a.stop)
 	a.abortCurrent()
 	a.wg.Wait()
@@ -260,6 +273,12 @@ func (a *Agent) heartbeatRequest() domfleet.HeartbeatRequest {
 // than wait on a worker that never accepted it.
 func (a *Agent) startShard(assignment domfleet.ShardAssignment) bool {
 	a.mu.Lock()
+	if a.stopping {
+		// Shutdown has begun. The master treats the refusal as a failed
+		// shard, which is the honest answer for a worker that is leaving.
+		a.mu.Unlock()
+		return false
+	}
 	if a.current != nil {
 		busyWith := a.current.runID
 		a.mu.Unlock()
@@ -288,6 +307,9 @@ func (a *Agent) startShard(assignment domfleet.ShardAssignment) bool {
 		cancel:     cancel,
 	}
 	a.current = exec
+	// Add while still holding mu: Stop() flips `stopping` under the same
+	// lock, so this Add either happens-before Stop's wg.Wait or never happens.
+	a.wg.Add(1)
 	a.mu.Unlock()
 
 	log.Infow("fleet: shard started",
@@ -295,7 +317,6 @@ func (a *Agent) startShard(assignment domfleet.ShardAssignment) bool {
 		"shard", assignment.ShardIndex, "of", assignment.ShardCount,
 		"load_value", plan.LoadValue)
 
-	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
 		defer cancel()

@@ -15,8 +15,12 @@ func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *han
 		openapi.Register(app)
 	}
 	app.Get("/health", analytics.Health)
-	// Live metrics dashboard (status-monitor style): process and request stats.
-	app.Get("/monitor", monitor.New(monitor.Config{Title: "OpenLoad Monitor"}))
+	// Live metrics dashboard (status-monitor style): process and request
+	// stats. Opt-in like Swagger — it exposes request paths and process
+	// internals on the public port, so it must not be on by default.
+	if os.Getenv("ENABLE_MONITOR") == "true" {
+		app.Get("/monitor", monitor.New(monitor.Config{Title: "OpenLoad Monitor"}))
+	}
 	app.Get("/api/v1/app-info", appInfo.GetAppInfo)
 
 	v1 := app.Group("/api/v1")

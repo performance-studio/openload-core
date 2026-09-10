@@ -62,8 +62,9 @@ data:
   # but it no longer confuses "master is busy" with "master is gone".
   MASTER_TIMEOUT_SECONDS: "180"
 
-  # Worker poll interval. Also the dispatch fallback path — assignments are
-  # pushed directly, but a worker that missed the push picks it up here.
+  # Worker poll interval for liveness and progress digests. Assignments are
+  # pushed directly to the worker's internal API; a dispatch that fails marks
+  # the shard failed immediately rather than being retried on the poll.
   WORKER_HEARTBEAT_SECONDS: "2"
 
   MASTER_URL: "http://openload-master-internal:9090"

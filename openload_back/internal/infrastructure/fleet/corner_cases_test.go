@@ -265,6 +265,39 @@ func TestAgent_RefusesASecondDifferentShard(t *testing.T) {
 	assert.True(t, agent.AcceptAssignment(first))
 }
 
+func TestForget_ClearsQueuedCancellations(t *testing.T) {
+	c, _ := newTestCoordinator(t, 1, 0.1)
+	_, handle, err := c.Distribute(context.Background(),
+		domexec.Plan{RunID: "run-1", LoadValue: 100}, 60)
+	require.NoError(t, err)
+	require.NotNil(t, handle)
+
+	c.Cancel("run-1")
+	assert.Equal(t, "run-1", c.TakeCancel("a"), "the cancel is queued for the assigned worker")
+
+	// Queue a second one and forget the run: nothing may survive to leak onto
+	// the worker's next heartbeat.
+	c.Cancel("run-1")
+	handle.Release()
+
+	assert.Empty(t, c.TakeCancel("a"), "a forgotten run must not leave stale cancellations behind")
+}
+
+func TestAgent_RefusesAssignmentsAfterStop(t *testing.T) {
+	agent := NewAgent(nil, stubRegistry{&recordingRunner{block: make(chan struct{})}},
+		stubSnapshots{}, nil,
+		AgentConfig{WorkerID: "a", Heartbeat: time.Second, Timeout: time.Minute})
+
+	agent.Stop()
+
+	assignment := domfleet.ShardAssignment{
+		RunID: "run-1", ShardIndex: 0, DeadlineSec: 60,
+		PlanJSON: mustJSON(t, domexec.Plan{Kind: domexec.KindHTTP, LoadValue: 10}),
+	}
+	assert.False(t, agent.AcceptAssignment(assignment),
+		"no shard may start once shutdown has begun")
+}
+
 func mustJSON(t *testing.T, v any) []byte {
 	t.Helper()
 	out, err := json.Marshal(v)

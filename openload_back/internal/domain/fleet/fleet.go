@@ -149,10 +149,11 @@ type RegisterResponse struct {
 	MasterTimeoutSec int  `json:"master_timeout_sec"`
 }
 
-// HeartbeatRequest doubles as the worker's poll: the response carries any
-// pending assignment. Polling (rather than the master dialing workers) means
-// workers need no inbound reachability from the master's side and detect master
-// loss by the same mechanism that keeps them alive.
+// HeartbeatRequest doubles as the worker's liveness poll: the response carries
+// queued cancellations, while assignments are pushed directly by the master.
+// Polling (rather than the master dialing workers) means workers need no
+// inbound reachability from the master's side and detect master loss by the
+// same mechanism that keeps them alive.
 type HeartbeatRequest struct {
 	WorkerID string  `json:"worker_id"`
 	Status   string  `json:"status"`

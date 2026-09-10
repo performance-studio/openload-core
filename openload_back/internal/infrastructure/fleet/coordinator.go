@@ -700,7 +700,15 @@ func (c *Coordinator) Forget(runID string) {
 	c.mu.Lock()
 	run, ok := c.runs[runID]
 	delete(c.runs, runID)
-	delete(c.pendingCancel, runID)
+	// pendingCancel maps workerID -> set of runIDs, so a forgotten run must be
+	// dropped from every worker's set — deleting the top-level key by runID
+	// would only match a worker that happened to be named after the run.
+	for workerID, set := range c.pendingCancel {
+		delete(set, runID)
+		if len(set) == 0 {
+			delete(c.pendingCancel, workerID)
+		}
+	}
 	c.mu.Unlock()
 
 	if ok {

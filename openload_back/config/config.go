@@ -70,8 +70,9 @@ type Config struct {
 	// hammering a target nobody is measuring.
 	MasterTimeout time.Duration
 
-	// WorkerHeartbeat is the worker poll interval. Also the dispatch latency:
-	// assignments ride heartbeat responses.
+	// WorkerHeartbeat is the worker poll interval for liveness and progress
+	// digests. Assignments are pushed directly by the master; heartbeats only
+	// carry queued cancellations back.
 	WorkerHeartbeat time.Duration
 }
 

@@ -199,6 +199,28 @@ func (u *Usecase) GetRun(runID string) (*domanalytics.Run, error) {
 	return run, nil
 }
 
+// subRunProgressItems maps merged per-sub-run snapshots into the progress
+// response. Used by both the in-process and the distributed path of
+// GetRunProgress so the two cannot drift apart.
+func subRunProgressItems(subs []domexec.SubRunSnapshot) []SubRunProgressItem {
+	items := make([]SubRunProgressItem, 0, len(subs))
+	for _, ss := range subs {
+		items = append(items, SubRunProgressItem{
+			Name:          ss.Name,
+			RunID:         "", // sub-run run IDs are internal; omit from response
+			Status:        domanalytics.RunStatusRunning,
+			ElapsedSec:    ss.ElapsedSec,
+			DurationSec:   ss.DurationSec,
+			TotalRequests: ss.TotalRequests,
+			TotalFailures: ss.TotalFailures,
+			History:       downsampleHistory(ss.History, 120),
+			Routes:        ss.Routes,
+			ErrorEvents:   ss.RecentErrors,
+		})
+	}
+	return items
+}
+
 func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 	// Distributed runs report merged progress across every shard. Checked
 	// first: the master's local registry holds only its own slice, so falling
@@ -215,6 +237,9 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 				History:       downsampleHistory(merged.History, 300),
 				Routes:        merged.Routes,
 				ErrorEvents:   merged.RecentErrors,
+				// The merged snapshot carries the composite per-sub-run
+				// breakdown just like the in-process path below.
+				SubRunProgress: subRunProgressItems(merged.SubRunSnapshots),
 			}, nil
 		}
 	}
@@ -234,20 +259,7 @@ func (u *Usecase) GetRunProgress(runID string) (*RunProgressResponse, error) {
 			Routes:        snapshot.Routes,
 			ErrorEvents:   snapshot.RecentErrors,
 		}
-		for _, ss := range snapshot.SubRunSnapshots {
-			resp.SubRunProgress = append(resp.SubRunProgress, SubRunProgressItem{
-				Name:          ss.Name,
-				RunID:         "", // sub-run run IDs are internal; omit from response
-				Status:        domanalytics.RunStatusRunning,
-				ElapsedSec:    ss.ElapsedSec,
-				DurationSec:   ss.DurationSec,
-				TotalRequests: ss.TotalRequests,
-				TotalFailures: ss.TotalFailures,
-				History:       downsampleHistory(ss.History, 120),
-				Routes:        ss.Routes,
-				ErrorEvents:   ss.RecentErrors,
-			})
-		}
+		resp.SubRunProgress = subRunProgressItems(snapshot.SubRunSnapshots)
 		return resp, nil
 	}
 
