@@ -708,9 +708,12 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 		return
 	}
 
-	// Convert DTO to domain execution plan
+	// Convert DTO to domain execution plan. A plan that cannot be built is a
+	// run that has already failed — it must not sit at RUNNING forever.
 	plan, err := u.buildExecutionPlan(request)
 	if err != nil {
+		log.Errorw("build execution plan", "run_id", run.RunID, "error", err)
+		u.updateRunStatus(run, domanalytics.RunStatusFailed)
 		return
 	}
 
@@ -762,14 +765,18 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 	defer u.contextManager.Delete(run.RunID)
 
 	execResult, err := u.execute(ctx, runner, plan, totalSeconds)
-	if err != nil {
-		u.updateRunStatus(run, domanalytics.RunStatusFailed)
-		return
-	}
 
-	// Check if context was cancelled (stopped by user)
+	// A user stop wins over whatever error the cancellation itself produced.
+	// The distributed path reports "no shard reported a result" when a run is
+	// stopped before its first shard reports; without this check the run would
+	// be recorded FAILED, blaming the load generator for a decision the user
+	// made.
 	if ctx.Err() == context.Canceled {
 		u.updateRunStatus(run, domanalytics.RunStatusStopped)
+		return
+	}
+	if err != nil {
+		u.updateRunStatus(run, domanalytics.RunStatusFailed)
 		return
 	}
 
@@ -1123,6 +1130,21 @@ func buildRouteDefinition(r RouteDefinitionRequest) (domexec.RouteDefinition, er
 }
 
 func (u *Usecase) buildExecutionPlan(req CreateRunRequest) (domexec.Plan, error) {
+	// Timing and concurrency are unsigned concepts; a negative value is a
+	// caller bug that would otherwise surface as silently weird shard math
+	// (splitValue clamps it to 0) or a sub-run that starts in the past.
+	if req.LoadShape.MaxConcurrency < 0 {
+		return domexec.Plan{}, fmt.Errorf("max_concurrency must not be negative (got %d)", req.LoadShape.MaxConcurrency)
+	}
+	for _, sr := range req.SubRuns {
+		if sr.StartAfterSeconds < 0 {
+			return domexec.Plan{}, fmt.Errorf("sub-run %q: start_after_seconds must not be negative (got %d)", sr.Name, sr.StartAfterSeconds)
+		}
+		if sr.LoadShape.MaxConcurrency < 0 {
+			return domexec.Plan{}, fmt.Errorf("sub-run %q: max_concurrency must not be negative (got %d)", sr.Name, sr.LoadShape.MaxConcurrency)
+		}
+	}
+
 	routes := make([]domexec.RouteDefinition, len(req.Routes))
 	for i, r := range req.Routes {
 		route, err := buildRouteDefinition(r)

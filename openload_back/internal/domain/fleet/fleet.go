@@ -149,11 +149,12 @@ type RegisterResponse struct {
 	MasterTimeoutSec int  `json:"master_timeout_sec"`
 }
 
-// HeartbeatRequest doubles as the worker's liveness poll: the response carries
-// queued cancellations, while assignments are pushed directly by the master.
-// Polling (rather than the master dialing workers) means workers need no
-// inbound reachability from the master's side and detect master loss by the
-// same mechanism that keeps them alive.
+// HeartbeatRequest doubles as the worker's liveness poll: it carries the
+// worker's status and self-measurements up, and queued cancellations ride the
+// response back down. Assignments do not travel this path — the master pushes
+// those straight to the worker's internal API — but the poll is what keeps the
+// registry honest about which pods are alive, and it is how a worker notices a
+// master that restarted and must be re-registered with.
 type HeartbeatRequest struct {
 	WorkerID string  `json:"worker_id"`
 	Status   string  `json:"status"`
@@ -169,7 +170,6 @@ type HeartbeatRequest struct {
 // CancelRunID is how a user-initiated stop reaches the workers: the master has
 // no open channel to them, so cancellation rides the next heartbeat.
 type HeartbeatResponse struct {
-	Known       bool             `json:"known"` // false => worker must re-register
-	Assignment  *ShardAssignment `json:"assignment,omitempty"`
-	CancelRunID string           `json:"cancel_run_id,omitempty"`
+	Known       bool   `json:"known"` // false => worker must re-register
+	CancelRunID string `json:"cancel_run_id,omitempty"`
 }
