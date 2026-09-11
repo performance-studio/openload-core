@@ -1,0 +1,123 @@
+services:
+  openload-frontend:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.frontend
+    ports:
+      - "${FRONTEND_PORT:-8180}:8180"
+      - "${FRONTEND_WS_PORT:-8181}:8181"
+    environment:
+      - BACKEND_URL=http://openload-backend:8182
+    depends_on:
+      - openload-backend
+    restart: unless-stopped
+
+  openload-backend:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.backend
+    ports:
+      - "${BACKEND_PORT:-8182}:8182"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8182
+      - DATABASE_URL=postgres://openload:openload@postgres:5432/openload?sslmode=disable
+      - CLICKHOUSE_URL=tcp://clickhouse:9000/openload?username=openload&password=openload
+      - ENABLE_SWAGGER=true
+      - ENABLE_MONITOR=true
+      # Fleet coordination listener. Its presence is what turns the fleet on;
+      # with no workers running, the master simply runs every plan itself.
+      - OPENLOAD_INTERNAL_ADDR=:9090
+      - MASTER_LOAD_SHARE=0.5
+      - MASTER_TIMEOUT_SECONDS=30
+    depends_on:
+      - postgres
+      - clickhouse
+    networks:
+      - default
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8182/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Load-generating workers. Same image as the master, OPENLOAD_ROLE=worker.
+  #
+  # Scale the local fleet the way you scale it in k8s — one number:
+  #   docker compose up --scale openload-worker=4 openload-worker
+  #
+  # Deliberately no container_name and no published port: both collide the
+  # moment you scale past one replica. Workers are reached on the compose
+  # network by the IP they discover and advertise themselves.
+  openload-worker:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.backend
+    environment:
+      - OPENLOAD_ROLE=worker
+      - OPENLOAD_INTERNAL_ADDR=:9090
+      - MASTER_URL=http://openload-backend:9090
+      - MASTER_TIMEOUT_SECONDS=30
+      - WORKER_HEARTBEAT_SECONDS=2
+    depends_on:
+      - openload-backend
+    networks:
+      - default
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9090/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      - POSTGRES_DB=openload
+      - POSTGRES_USER=openload
+      - POSTGRES_PASSWORD=openload
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - type: volume
+        source: openload_postgres_data
+        target: /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openload -d openload"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    ports:
+      - "${CLICKHOUSE_TCP_PORT:-9001}:9000"
+      - "${CLICKHOUSE_HTTP_PORT:-8124}:8123"
+    environment:
+      - CLICKHOUSE_DB=openload
+      - CLICKHOUSE_USER=openload
+      - CLICKHOUSE_PASSWORD=openload
+    cap_add:
+      - SYS_NICE
+      - IPC_LOCK
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - type: volume
+        source: openload_clickhouse_data
+        target: /var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  openload_postgres_data:
+  openload_clickhouse_data:

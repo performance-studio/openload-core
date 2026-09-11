@@ -149,7 +149,18 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 	}
 
 	// ── Global Pre-Hook ────────────────────────────────────────────────
-	preHookVars := domexec.PreHookResult{}
+	//
+	// Seeded from the plan, NOT from an empty map. A distributed shard arrives
+	// with GlobalPreHook stripped and PreHookVars already filled in by the
+	// master, which ran the hook once for the whole run. Starting empty here
+	// discarded them, so every `from: pre_hook` reference in the shard — the
+	// chat ids used by history, the writers, markAsRead and every typing
+	// sub-run — resolved to nothing. The HTTP runner already had this guard;
+	// the composite one did not.
+	preHookVars := plan.PreHookVars
+	if preHookVars == nil {
+		preHookVars = domexec.PreHookResult{}
+	}
 	if plan.GlobalPreHook != nil {
 		hookClient := &http.Client{Timeout: time.Duration(plan.GlobalPreHook.TimeoutSeconds) * time.Second}
 		if hookClient.Timeout == 0 {

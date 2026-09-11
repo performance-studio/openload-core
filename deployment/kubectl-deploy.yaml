@@ -1,0 +1,723 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openload-config
+data:
+  HOST: "0.0.0.0"
+  PORT: "8182"
+  POSTGRES_DB: "openload"
+  POSTGRES_USER: "openload"
+  CLICKHOUSE_DB: "openload"
+  CLICKHOUSE_USER: "openload"
+  BACKEND_URL: "http://openload-backend:8182"
+  ENABLE_SWAGGER: "true"
+  # Opt-in status-monitor dashboard (request paths + process internals).
+  ENABLE_MONITOR: "true"
+  # SSRF protection — allowlist overrides the default private-range blocklist.
+  # Comma-separated: hostnames, exact IPs, and CIDR blocks (e.g. "cassandra-crud-perf,10.0.0.0/8").
+  OPENLOAD_SSRF_ALLOWLIST: "10.0.0.0/8"
+  # SSRF protection — blocklist extends the default private-range blocklist.
+  # Comma-separated: hostnames, exact IPs, and CIDR blocks.
+  OPENLOAD_SSRF_BLOCKLIST: ""
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: openload-secrets
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "openload"
+  CLICKHOUSE_PASSWORD: "openload"
+  DATABASE_URL: "postgres://openload:openload@openload-postgres:5432/openload?sslmode=disable"
+  CLICKHOUSE_URL: "tcp://openload-clickhouse:9000/openload?username=openload&password=openload"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openload-postgres-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ceph-csi-rbd-ssd
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openload-clickhouse-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ceph-csi-rbd-ssd
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openload-postgres
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 7200
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: openload-postgres
+  template:
+    metadata:
+      labels:
+        app: openload-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          imagePullPolicy: IfNotPresent
+          args:
+            - "-c"
+            - "synchronous_commit=off"
+            - "-c"
+            - "wal_buffers=64MB"
+            - "-c"
+            - "shared_buffers=256MB"
+            - "-c"
+            - "max_connections=200"
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: POSTGRES_DB
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: openload-secrets
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          resources:
+            requests:
+              cpu: 150m
+              memory: 384Mi
+            limits:
+              cpu: 300m
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 5
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 5
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: postgres-data
+          persistentVolumeClaim:
+            claimName: openload-postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openload-postgres
+spec:
+  selector:
+    app: openload-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+  type: ClusterIP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openload-clickhouse-config
+data:
+  config.d__disable_logs.xml: |
+    <clickhouse>
+        <!-- Disable verbose system logs that cause excessive merges -->
+        <text_log remove="1"/>
+        <metric_log remove="1"/>
+        <asynchronous_metric_log remove="1"/>
+        <!-- TTL 3 days for remaining system logs -->
+        <query_log>
+            <database>system</database>
+            <table>query_log</table>
+            <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
+        </query_log>
+        <trace_log>
+            <database>system</database>
+            <table>trace_log</table>
+            <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
+        </trace_log>
+        <part_log>
+            <database>system</database>
+            <table>part_log</table>
+            <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
+        </part_log>
+        <processors_profile_log>
+            <database>system</database>
+            <table>processors_profile_log</table>
+            <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
+        </processors_profile_log>
+        <error_log>
+            <database>system</database>
+            <table>error_log</table>
+            <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
+        </error_log>
+    </clickhouse>
+  users.d__profile.xml: |
+    <clickhouse>
+        <profiles>
+            <default>
+                <!-- Disable query profiler to stop filling processors_profile_log -->
+                <query_profiler_real_time_period_ns>0</query_profiler_real_time_period_ns>
+                <query_profiler_cpu_time_period_ns>0</query_profiler_cpu_time_period_ns>
+                <!-- Keep query_log off by profile (server-level TTL handles cleanup) -->
+                <log_queries>0</log_queries>
+            </default>
+        </profiles>
+    </clickhouse>
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openload-clickhouse
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 7200
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: openload-clickhouse
+  template:
+    metadata:
+      labels:
+        app: openload-clickhouse
+    spec:
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:24-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9000
+            - containerPort: 8123
+          env:
+            - name: CLICKHOUSE_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: CLICKHOUSE_DB
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: CLICKHOUSE_USER
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: openload-secrets
+                  key: CLICKHOUSE_PASSWORD
+          resources:
+            requests:
+              cpu: 200m
+              memory: 2Gi
+            limits:
+              # 400m, not 1100m: this is what ClickHouse actually ran on for
+              # weeks. The higher value was drift, and a full-file apply
+              # silently spent 700m of the quota the worker fleet needs.
+              cpu: 400m
+              memory: 6Gi
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - clickhouse-client --query "SELECT 1"
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 10
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - clickhouse-client --query "SELECT 1"
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 10
+          volumeMounts:
+            - name: clickhouse-data
+              mountPath: /var/lib/clickhouse
+            - name: clickhouse-config
+              mountPath: /etc/clickhouse-server/config.d/disable_logs.xml
+              subPath: config.d__disable_logs.xml
+            - name: clickhouse-config
+              mountPath: /etc/clickhouse-server/users.d/profile.xml
+              subPath: users.d__profile.xml
+      volumes:
+        - name: clickhouse-data
+          persistentVolumeClaim:
+            claimName: openload-clickhouse-data
+        - name: clickhouse-config
+          configMap:
+            name: openload-clickhouse-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openload-clickhouse
+spec:
+  selector:
+    app: openload-clickhouse
+  ports:
+    - name: native
+      port: 9000
+      targetPort: 9000
+    - name: http
+      port: 8123
+      targetPort: 8123
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openload-backend
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 7200
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: openload-backend
+  template:
+    metadata:
+      labels:
+        app: openload-backend
+    spec:
+      # Widen the ephemeral port range. The default 32768-60999 is only 28232
+      # ports, and a WebSocket run holds one per live socket plus one per socket
+      # in TIME_WAIT after each reconnect. At ~18.7k sockets that measured
+      # 17536 ESTABLISHED + 10455 TIME_WAIT = 99.1% of the range, 241 ports
+      # free — and every connect() then burned CPU scanning for a free port:
+      # 86% of the generator's entire CPU profile sat in syscall.Connect while
+      # the actual WebSocket work was 7%. This is what capped the ladder, not
+      # the service under test.
+      #
+      # net.ipv4.ip_local_port_range is one of Kubernetes' *safe* sysctls, so it
+      # needs no privileged mode and no node-level change.
+      securityContext:
+        sysctls:
+          - name: net.ipv4.ip_local_port_range
+            value: "10240 65535"
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z openload-postgres 5432; do echo waiting for postgres; sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 25m
+              memory: 32Mi
+        - name: wait-for-clickhouse
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z openload-clickhouse 9000; do echo waiting for clickhouse; sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 25m
+              memory: 32Mi
+      containers:
+        - name: openload-backend
+          image: golang:1.27-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              sed -i 's|https://|http://|g' /etc/apk/repositories
+              apk add --no-cache git ca-certificates tzdata curl openssh-client
+              export GOPROXY=http://proxy.golang.org
+              export GOSUMDB=off
+              export GOINSECURE=*
+              export GIT_SSL_NO_VERIFY=1
+              git config --global http.sslVerify false
+              rm -rf /tmp/openload
+              export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
+              git clone --depth 1 --branch feat/distributed-load-generation git@github.com:performance-studio/openload.git /tmp/openload
+              cd /tmp/openload/openload_back
+              go mod download
+              go build -o /tmp/openload-backend ./cmd/main
+              exec /tmp/openload-backend
+          ports:
+            - containerPort: 8182
+              name: api
+            - containerPort: 6060
+              name: pprof
+            # Fleet coordination. Served by openload-master-internal (see
+            # kubectl-fleet.yaml), never by the public openload-backend Service.
+            - containerPort: 9090
+              name: internal
+          env:
+            # Fleet coordination listener. Its presence enables distributed
+            # runs; see deployment/kubectl-fleet.yaml for the workers.
+            - name: OPENLOAD_INTERNAL_ADDR
+              value: ":9090"
+            # ⚠️ 0 = the master coordinates but generates NO load itself.
+            #
+            # Not the product default (0.5). It is set to 0 here because this
+            # stand's limits.cpu quota is nearly full, so the master was cut to
+            # 3 cores to fund the workers (see resources below). A 3-core master
+            # taking an equal 1/4 share would be the slowest shard and would
+            # drag the whole run to its pace — while also serving the API and
+            # merging every shard's raw latency samples.
+            #
+            # Raise it to 0.5 on a stand with CPU to spare.
+            - name: MASTER_LOAD_SHARE
+              value: "0"
+            # ⚠️ The master needs the SAME cadence it hands to workers.
+            #
+            # These keys live in the fleet ConfigMap and used to be wired only
+            # into the worker Deployment, so the master kept its 30s default
+            # while workers were told 180s. The master's reaper is what
+            # actually decides a worker is gone, so raising it worker-side
+            # alone bought nothing: on the x2.5 rung (run 589) a worker was
+            # CFS-throttled 23% of its periods, its heartbeat slipped past the
+            # master's 30s, the master reaped it mid-shard, and the run was
+            # reported with 0 requests despite generating load throughout.
+            #
+            # Keep both sides reading the same keys — a split-brain timeout is
+            # invisible in config and only shows up as lost runs under load.
+            - name: MASTER_TIMEOUT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: MASTER_TIMEOUT_SECONDS
+            - name: WORKER_HEARTBEAT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: WORKER_HEARTBEAT_SECONDS
+            # Pin GOMAXPROCS just below the CPU limit so syscall-handling
+            # threads have headroom and the cgroup is CFS-throttled less under
+            # heavy WebSocket load. Keep this BELOW limits.cpu: with the two
+            # equal, ~66% of the generator's CPU being system time (15k sockets
+            # worth of syscalls) pushed demand past the quota inside a CFS period
+            # and 11.3% of periods were throttled.
+            - name: GOMAXPROCS
+              value: "2"
+            # Soft heap limit, deliberately below limits.memory (8Gi) so the GC
+            # has a target before the kernel OOM-kills the pod.
+            #
+            # It is ALSO what the RPS autoscaler measures pressure against
+            # (autoscale.DetectMemoryLimit). With this unset the sampler fell
+            # back to a hardcoded 4 GiB while the container had 8Gi, so a
+            # perfectly healthy 3 GB heap read as 0.75 pressure — the threshold
+            # at which the controller stops scaling up — and 3.6 GB read as 0.90,
+            # at which it HALVES the worker count. That, not chats-api, is what
+            # capped the x0.75 ladder step.
+            - name: GOMEMLIMIT
+              value: "6GiB"
+            # Runtime profiling on its own listener (see internal/delivery/http/
+            # pprof.go). Not routed by any Service, so it is reachable only via
+            # `kubectl port-forward deploy/openload-backend 6060:6060`.
+            #   go tool pprof -http=: 'http://localhost:6060/debug/pprof/profile?seconds=60'
+            - name: PPROF_ADDR
+              value: ":6060"
+            - name: HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: HOST
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: PORT
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: openload-secrets
+                  key: DATABASE_URL
+            - name: CLICKHOUSE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: openload-secrets
+                  key: CLICKHOUSE_URL
+            - name: ENABLE_SWAGGER
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: ENABLE_SWAGGER
+            - name: ENABLE_MONITOR
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: ENABLE_MONITOR
+            - name: OPENLOAD_SSRF_ALLOWLIST
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_SSRF_ALLOWLIST
+            - name: OPENLOAD_SSRF_BLOCKLIST
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_SSRF_BLOCKLIST
+          # ⚠️ These were 9 CPU, with a standing "do NOT lower to 3000m — at
+          # 3000m the generator is the bottleneck instead of the target".
+          #
+          # That warning applied to this pod AS THE GENERATOR. With the worker
+          # fleet it no longer generates: MASTER_LOAD_SHARE=0 above makes it
+          # coordinator-only, and the 9 cores it used to spend on sockets now
+          # fund 3 workers (see kubectl-fleet.yaml). 3 cores here covers the
+          # API, the scheduler and the shard merge.
+          #
+          # The warning comes BACK the moment MASTER_LOAD_SHARE goes above 0:
+          # a generating master on this budget is exactly the bottleneck it
+          # describes. If you re-enable the master's share, restore 9 CPU.
+          #
+          # 3 -> 1.5 cores (2026-08-17), from measurement rather than guess:
+          # sampled through whole runs at x1.5 and x2.5 this pod sat at
+          # 91-550m, i.e. under a fifth of what it reserved, while the workers
+          # next to it were throttled 23% of their periods and losing runs.
+          # The 1.5 freed here goes straight into worker burst headroom.
+          #
+          # Coordinator-only work is genuinely small: dispatch, heartbeats,
+          # digests, and one merge at the end. It is NOT zero, though — the
+          # merge is the spiky part, so do not take this below ~1 core.
+          #
+          # Memory stays 8Gi: the merge holds every shard's raw latency arrays
+          # at once, and at 2Gi this pod was OOMKilled mid-run, which showed up
+          # as "service failures".
+          resources:
+            requests:
+              cpu: "1500m"
+              memory: 1Gi
+            limits:
+              cpu: "1500m"
+              memory: 8Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8182
+            failureThreshold: 720
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8182
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8182
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 10
+          volumeMounts:
+            - name: gomod-cache
+              mountPath: /go/pkg/mod
+            - name: go-build-cache
+              mountPath: /root/.cache/go-build
+            - name: github-ssh-key
+              mountPath: /root/.ssh
+              readOnly: true
+      volumes:
+        - name: gomod-cache
+          emptyDir: {}
+        - name: go-build-cache
+          emptyDir: {}
+        - name: github-ssh-key
+          secret:
+            secretName: openload-github-ssh-key
+            items:
+              - key: id_rsa
+                path: id_rsa
+                mode: 0400
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openload-backend
+spec:
+  selector:
+    app: openload-backend
+  ports:
+    - name: http
+      port: 8182
+      targetPort: 8182
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openload-frontend
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: openload-frontend
+  template:
+    metadata:
+      labels:
+        app: openload-frontend
+    spec:
+      initContainers:
+        - name: wait-for-backend
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z openload-backend 8182; do echo waiting for backend; sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 25m
+              memory: 32Mi
+      containers:
+        - name: openload-frontend
+          image: python:3.14-slim
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              apt-get update && apt-get install -y --no-install-recommends git curl unzip openssh-client && rm -rf /var/lib/apt/lists/*
+              export GIT_SSL_NO_VERIFY=1
+              git config --global http.sslVerify false
+              export SSL_NO_VERIFY=1
+              export REFLEX_USE_SYSTEM_BUN=1
+              rm -rf /tmp/openload
+              export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
+              git clone --depth 1 --branch feat/distributed-load-generation git@github.com:performance-studio/openload.git /tmp/openload
+              cd /tmp/openload/openload_front
+              export PIP_DISABLE_PIP_VERSION_CHECK=1
+              pip install --no-cache-dir --trusted-host pypi.org --trusted-host files.pythonhosted.org --trusted-host pypi.python.org -r requirements.txt
+              curl -k -fsSL https://github.com/oven-sh/bun/releases/download/bun-v1.3.13/bun-linux-x64-baseline.zip -o /tmp/bun.zip
+              mkdir -p /usr/local/lib/bun
+              unzip -qo /tmp/bun.zip -d /usr/local/lib/bun
+              install -m 0755 /usr/local/lib/bun/bun-linux-x64-baseline/bun /usr/local/bin/bun
+              bun --version
+              reflex init --template blank
+              reflex compile
+              exec reflex run --env prod --backend-host 0.0.0.0 --frontend-port 8180 --backend-port 8180 --loglevel debug
+          ports:
+            - containerPort: 8180
+            - containerPort: 8181
+          env:
+            - name: BACKEND_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: BACKEND_URL
+            - name: SSL_NO_VERIFY
+              value: "1"
+            - name: REFLEX_USE_SYSTEM_BUN
+              value: "1"
+          resources:
+            requests:
+              # Must not exceed the limit below.
+              cpu: 200m
+              memory: 1Gi
+            limits:
+              # 300m, not 1500m — same story as ClickHouse above. The frontend
+              # serves one dashboard; it is not the thing under test.
+              cpu: 300m
+              memory: 3Gi
+          volumeMounts:
+            - name: github-ssh-key
+              mountPath: /root/.ssh
+              readOnly: true
+      volumes:
+        - name: github-ssh-key
+          secret:
+            secretName: openload-github-ssh-key
+            items:
+              - key: id_rsa
+                path: id_rsa
+                mode: 0400
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openload-frontend
+
+  labels:
+    router.deis.io/routable: "true"
+  annotations:
+    router.deis.io/domains: openload-frontend-perf
+    router.deis.io/maintenance: "false"
+    router.deis.io/nginx.proxyBuffers.enabled: "true"
+    # ⚠️ "true" here, unlike the API services which are called by tools rather
+    # than browsers.
+    #
+    # The router terminates TLS and forwards plain HTTP, and the app does not
+    # trust X-Forwarded-Proto, so its trailing-slash redirect answers an
+    # https:// request with `location: http://...`. Following that downgrade is
+    # refused by any browser in HTTPS-only mode or with HSTS on the domain,
+    # which makes a direct link to /analytics (no trailing slash) look like the
+    # site is down while /analytics/ loads fine.
+    #
+    # With enforcement on, the router upgrades that hop back to https and the
+    # redirect chain terminates on https://.../analytics/ = 200.
+    router.deis.io/ssl.enforce: "true"
+spec:
+  selector:
+    app: openload-frontend
+  ports:
+    - name: web
+      port: 80
+      targetPort: 8180
+    - name: aux
+      port: 8181
+      targetPort: 8181
+  type: ClusterIP

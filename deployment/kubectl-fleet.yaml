@@ -1,0 +1,325 @@
+# Distributed load generation — worker fleet.
+#
+# Apply ALONGSIDE kubectl-deploy.yaml, which stays the master. This file adds
+# the worker Deployment plus the fleet settings the master needs.
+#
+# Why a fleet: one pod IP has ~28k ephemeral ports by default (55k with the
+# widened range below), and a WebSocket VU holds one for the whole run plus one
+# in TIME_WAIT after each reconnect. That is a hard per-pod ceiling no amount of
+# CPU can lift. N pods give N × the port space.
+#
+# Scaling the fleet is one line: `replicas` below, then apply. Workers register
+# themselves at boot, so no worker is configured individually.
+#
+#   kubectl -n <namespace> apply -f deployment/kubectl-fleet.yaml
+#   kubectl -n <namespace> scale deploy/openload-worker --replicas=8
+#
+# Verify the fleet is assembled before trusting a run:
+#   curl .../api/v1/app-info | jq .fleet
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openload-fleet-config
+data:
+  # Master's coordination listener. Set on the MASTER to enable the fleet;
+  # without it the master runs every plan in-process exactly as before.
+  OPENLOAD_INTERNAL_ADDR: ":9090"
+
+  # Fraction of a run the master may take for itself. The master is also the
+  # API server and the only database writer, so it must keep headroom: at 1.0 a
+  # heavy run starves the UI that reports on it.
+  #
+  # Read as a share of SHARDS, not of pods: with 3 workers the master would be
+  # 1 of 4 shards (0.25) and would join in; with 1 worker it would be 1 of 2
+  # (0.5) and at this setting it declines and coordinates only.
+  #
+  # ⚠️ On THIS stand the master is set to 0 directly in kubectl-deploy.yaml,
+  # because it was cut to 3 cores to fund the workers. This value is the
+  # product default, kept here for stands that have CPU to spare.
+  MASTER_LOAD_SHARE: "0.5"
+
+  # CPU-or-RAM pressure at which the master refuses to generate load at all,
+  # measured against its own cgroup quota. Above this it coordinates only.
+  MASTER_PRESSURE_CEILING: "0.95"
+
+  # How long a worker keeps generating without hearing from the master before
+  # aborting its shard and dropping local state.
+  #
+  # Long enough to ride out a master rolling-restart (a blip must not kill a
+  # 10-minute run); short enough that an orphaned worker stops hammering a
+  # target nobody is recording.
+  #
+  # ⚠️ Was 30s, and that was too tight — it cost a whole rung. On x2.5
+  # (run 588) the master went unresponsive to worker RPCs for 39s without
+  # restarting at all; one worker hit the timeout, aborted a perfectly healthy
+  # shard and re-registered, the master failed the run, and the other two
+  # workers — which had generated load for the full 10 minutes — got 404
+  # "run is no longer tracked" when delivering their results. The report said
+  # 0 requests for a run that had loaded the service the entire time.
+  #
+  # 180s is still far below any run deadline, so an orphaned worker is bounded,
+  # but it no longer confuses "master is busy" with "master is gone".
+  MASTER_TIMEOUT_SECONDS: "180"
+
+  # Worker poll interval for liveness and progress digests. Assignments are
+  # pushed directly to the worker's internal API; a dispatch that fails marks
+  # the shard failed immediately rather than being retried on the poll.
+  WORKER_HEARTBEAT_SECONDS: "2"
+
+  MASTER_URL: "http://openload-master-internal:9090"
+---
+# Internal Service for the master's coordination API.
+#
+# Separate from the public openload-backend Service on purpose: this is a
+# private control plane. Anything that can reach it can enqueue shards and
+# forge results, so it is not exposed through whatever fronts the UI.
+apiVersion: v1
+kind: Service
+metadata:
+  name: openload-master-internal
+spec:
+  selector:
+    app: openload-backend
+  ports:
+    - name: internal
+      port: 9090
+      targetPort: 9090
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openload-worker
+spec:
+  # ← Fleet size. This is the only line to change when scaling.
+  #
+  # ⚠️ Do NOT trade pods for cores. Revised twice on 2026-08-17; the second
+  # revision reverted the first, so read both halves before changing this.
+  #
+  # The load itself was split exactly evenly — measured
+  # per-shard on the x2.5 plan: load_value [20824, 20789, 20787], a 1.00x
+  # spread — but the work arrives in BURSTS, because the idle pool rotates on
+  # a 71s connection lifetime and each reconnect costs connect + auth +
+  # subscribe. A 3-core pod could not absorb its own burst: two of three
+  # workers spent 20.9% and 23.2% of CFS periods throttled (1432s and 3011s).
+  #
+  # Throttling then starved the heartbeat goroutine, the master reaped a
+  # worker mid-shard, and the whole run was discarded — reported as 0
+  # requests despite having generated load for its full duration.
+  #
+  # Sizing balances TWO limits that pull in opposite directions, and the CPU
+  # quota fixes the product: pods x cores.
+  #
+  #   CPU wants FEWER, BIGGER pods, to absorb the reconnect burst.
+  #   PORTS want MORE pods, because the ceiling is per pod IP.
+  #
+  # ⚠️ An earlier revision of this file claimed "2 workers is enough on ports
+  # even at x3.0". That was WRONG — it read the handshake rate off the wrong
+  # column (the typing rate) and so undercounted TIME_WAIT by ~3x. The real
+  # arithmetic, at conn_lifetime 81s and the kernel's fixed 60s TIME_WAIT:
+  #
+  #     N      sockets   hs/s   TIME_WAIT | per pod @2   | per pod @3
+  #     1.5     36 750    454      27 222 | 31 986 (58%) | 21 324 (39%)
+  #     2.0     49 000    605      36 296 | 42 648 (77%) | 28 432 (51%)
+  #     2.25    55 125    681      40 833 | 47 979 (87%) | 31 986 (58%)
+  #     2.5     61 250    756      45 370 | 53 310 (96%) | 35 540 (64%)
+  #
+  # ...against the 55 296 the widened range below provides. Measured, not
+  # theoretical: x2.0 on 3 workers = 5 failures (run 587); the SAME rung on
+  # 2 workers = 26 315 failures (run 600), all of them in ws-idle-pool, the
+  # reconnect path, exactly where port exhaustion shows up.
+  #
+  # So: 3 pods, and spend the CPU budget across them rather than concentrating
+  # it. Add pods before adding cores whenever a rung goes past ~60% of the
+  # port range.
+  replicas: 3
+  progressDeadlineSeconds: 7200
+  # maxSurge 0: a rolling update that spins up an extra pod first needs 3 cores
+  # the quota does not have, so the rollout silently sticks on the old pods.
+  # Replace in place instead — there is no availability to protect here, a
+  # worker only matters while it holds a shard.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: openload-worker
+  template:
+    metadata:
+      labels:
+        app: openload-worker
+    spec:
+      # Same reasoning as the master (see kubectl-deploy.yaml): the default
+      # 32768-60999 range is 28232 ports, and at ~18.7k sockets the generator
+      # spent 86% of its CPU in syscall.Connect scanning for a free one. This
+      # is a Kubernetes *safe* sysctl — no privileged mode, no node change.
+      securityContext:
+        sysctls:
+          - name: net.ipv4.ip_local_port_range
+            value: "10240 65535"
+      # Spread workers across nodes. Two generators on one node share that
+      # node's conntrack table and NIC, so co-locating them re-creates the
+      # single-pod ceiling the fleet exists to escape.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: openload-worker
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: openload-worker
+          image: golang:1.27-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              sed -i 's|https://|http://|g' /etc/apk/repositories
+              apk add --no-cache git ca-certificates tzdata curl openssh-client
+              export GOPROXY=http://proxy.golang.org
+              export GOSUMDB=off
+              export GOINSECURE=*
+              export GIT_SSL_NO_VERIFY=1
+              git config --global http.sslVerify false
+              rm -rf /tmp/openload
+              export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
+              git clone --depth 1 --branch feat/distributed-load-generation git@github.com:performance-studio/openload.git /tmp/openload
+              cd /tmp/openload/openload_back
+              go mod download
+              go build -o /tmp/openload-backend ./cmd/main
+              exec /tmp/openload-backend
+          ports:
+            - containerPort: 9090
+              name: internal
+          env:
+            - name: OPENLOAD_ROLE
+              value: worker
+            # The master dials workers by pod IP. A pod name would only resolve
+            # through a headless Service, and requiring one would make the fleet
+            # depend on a Service the operator might not have created.
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            # Stable identity across pod restarts, so a restarted worker updates
+            # its registry entry in place instead of being counted twice.
+            - name: OPENLOAD_WORKER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: MASTER_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: MASTER_URL
+            - name: OPENLOAD_INTERNAL_ADDR
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: OPENLOAD_INTERNAL_ADDR
+            - name: MASTER_TIMEOUT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: MASTER_TIMEOUT_SECONDS
+            - name: WORKER_HEARTBEAT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-fleet-config
+                  key: WORKER_HEARTBEAT_SECONDS
+            - name: OPENLOAD_SSRF_ALLOWLIST
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_SSRF_ALLOWLIST
+            - name: OPENLOAD_SSRF_BLOCKLIST
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_SSRF_BLOCKLIST
+            # Below limits.cpu so syscall-handling threads have headroom and the
+            # cgroup is CFS-throttled less. With the two equal, ~66% of a
+            # generator's CPU being system time pushed demand past the quota
+            # inside a CFS period and 11.3% of periods were throttled.
+            #
+            # ⚠️ Must track limits.cpu. At 2 it was ALSO capping useful work:
+            # GOMAXPROCS bounds how many goroutines run at once, so a worker
+            # could not use more than ~2 cores of Go time no matter what the
+            # cgroup allowed. Raised with the pods to 5.5 cores; 4 keeps the
+            # 1.5-core syscall headroom the note above is about.
+            - name: GOMAXPROCS
+              value: "3"
+            # Below limits.memory so the GC has a target before the kernel
+            # OOM-kills the pod. Also what the pressure sampler measures
+            # against — leaving it unset makes a healthy heap read as pressure
+            # and the worker throttles load it was asked to generate.
+            - name: GOMEMLIMIT
+              value: "6GiB"
+          # 5.5 cores each = 11 total, funded by shrinking things that were
+          # sized by guess and measured since (see kubectl-deploy.yaml):
+          # the master 3 -> 1.5 (it coordinates only and peaked at 0.55),
+          # public-profile-grpc-mock 1.2 -> 0.8 (peaked at 0.18),
+          # redpanda-console 0.2 -> 0.1. Nothing was taken from the target.
+          #
+          # ⚠️ requests == limits on purpose. These pods are the measuring
+          # instrument: if the generator is descheduled or throttled, the
+          # target looks slower than it is and the whole run is a lie. Burstable
+          # QoS is fine for services, not for the thing holding the stopwatch.
+          #
+          # 3 x 3.6 = 10.8 cores, the same budget the 2-pod layout had, just
+          # spread so the PORT ceiling stops being the binding constraint.
+          # Watch nr_throttled in /sys/fs/cgroup/cpu.stat — under ~5% is
+          # healthy, 20%+ starts losing runs; if it climbs here the answer is
+          # more namespace quota, not fewer pods (that trades ports for CPU).
+          resources:
+            requests:
+              cpu: "3600m"
+              memory: 2Gi
+            limits:
+              cpu: "3600m"
+              memory: 8Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 10
+          # Deliberately lenient: a worker at full tilt with 50k sockets is slow
+          # to answer, and a tight liveness probe would restart the pod
+          # mid-run — destroying the shard AND the run it belongs to.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 10
+          volumeMounts:
+            - name: gomod-cache
+              mountPath: /go/pkg/mod
+            - name: go-build-cache
+              mountPath: /root/.cache/go-build
+            - name: github-ssh-key
+              mountPath: /root/.ssh
+              readOnly: true
+      volumes:
+        - name: gomod-cache
+          emptyDir: {}
+        - name: go-build-cache
+          emptyDir: {}
+        - name: github-ssh-key
+          secret:
+            secretName: openload-github-ssh-key
+            items:
+              - key: id_rsa
+                path: id_rsa
+                mode: 0400

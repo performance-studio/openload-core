@@ -151,7 +151,7 @@ The Reflex dev server listens on [http://localhost:8180](http://localhost:8180).
 
 | Component | Version | Notes |
 |-----------|---------|-------|
-| Go | **1.26** | Uses `log/slog`, `slices`, `cmp`, and built-in `max`/`min` |
+| Go | **1.27** | Uses `log/slog`, `slices`, `cmp`, and built-in `max`/`min` |
 | Python | **3.14** | Uses `match`/`case` structural pattern matching |
 | Reflex | **0.9.0+** | See compatibility notes below |
 
@@ -480,7 +480,7 @@ openload/
 - ✅ Real-Time Live Statistics (2s polling, auto-redirect, progress snapshots)
 - ✅ **Prepare Data (Datasets)**: API-driven row collection, repeat/batch modes, dataset injection into load tests, SSRF protection, preview, versioning
 - ✅ Frontend architecture refactor: states → `states/`, typed Pydantic API layer, split per-domain clients
-- ✅ Runtime version bump: Go 1.26, Python 3.14
+- ✅ Runtime version bump: Go 1.27, Python 3.14
 - ✅ Go modernization: `log/slog` structured logging, `slices` package, `cmp.Compare`, built-in `max`/`min`
 - ✅ Python modernization: `match`/`case` pattern matching across state dispatchers
 - ✅ Centralized HTTP error handling via `WriteError` across all handlers

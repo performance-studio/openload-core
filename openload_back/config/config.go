@@ -5,6 +5,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
+
+	"openload-backend/internal/domain/fleet"
 )
 
 type Config struct {
@@ -35,7 +38,51 @@ type Config struct {
 	// ":6060". Empty (the default) disables profiling: the endpoints expose
 	// process internals and can dump the whole heap, so they are opt-in.
 	PprofAddr string
+
+	// --- distributed load generation (see docs/distributed-load-generation.md) ---
+
+	// Role is "master" or "worker". Default "master", so an existing
+	// single-pod deployment keeps working with no configuration change: it
+	// becomes a fleet of one that never dispatches a shard.
+	Role string
+
+	// InternalAddr is the listen address of the fleet API (worker registration,
+	// heartbeats, digests, results). Kept off the public port so the
+	// coordination plane is not reachable from wherever the UI is.
+	InternalAddr string
+
+	// MasterURL is the master's internal base URL, used by workers only.
+	MasterURL string
+
+	// MasterLoadShare caps the fraction of a run's load the master takes for
+	// itself, in [0, 1]. The master is also the API server and the only DB
+	// writer, so it must keep headroom: at 1.0 a heavy run would starve the UI
+	// that reports on it.
+	MasterLoadShare float64
+
+	// MasterPressureCeiling is the CPU/RAM pressure at which the master stops
+	// accepting load onto itself, in [0, 1].
+	MasterPressureCeiling float64
+
+	// MasterTimeout is how long a worker keeps generating without hearing from
+	// the master before aborting its shard. Long enough to ride out a rolling
+	// restart or a blip; short enough that an orphaned worker does not keep
+	// hammering a target nobody is measuring.
+	MasterTimeout time.Duration
+
+	// WorkerHeartbeat is the worker poll interval for liveness and progress
+	// digests. Assignments are pushed directly by the master; heartbeats only
+	// carry queued cancellations back.
+	WorkerHeartbeat time.Duration
 }
+
+// IsWorker reports whether this process boots as a fleet worker.
+func (c Config) IsWorker() bool { return c.Role == fleet.RoleWorker }
+
+// FleetEnabled reports whether the master should coordinate workers. Workers
+// only ever register with a master, so a master with none simply runs
+// everything itself, exactly as before the fleet existed.
+func (c Config) FleetEnabled() bool { return c.InternalAddr != "" }
 
 // PprofEnabled reports whether the runtime profiling server should be started.
 func (c Config) PprofEnabled() bool { return c.PprofAddr != "" }
@@ -73,6 +120,35 @@ func Load() Config {
 	retentionDays, _ := strconv.Atoi(getEnv("RETENTION_DAYS", "0"))
 	maxRetentionDays, _ := strconv.Atoi(getEnv("S3_MAX_RETENTION_DAYS", "0"))
 
+	role := strings.ToLower(getEnv("OPENLOAD_ROLE", fleet.RoleMaster))
+	if role != fleet.RoleWorker {
+		role = fleet.RoleMaster
+	}
+
+	// A worker with no internal listener could never be reached, so it defaults
+	// the address on. A master defaults it off: coordination is opt-in, and a
+	// lone master must keep behaving exactly as it did before the fleet.
+	internalDefault := ""
+	if role == fleet.RoleWorker {
+		internalDefault = ":9090"
+	}
+
+	masterLoadShare := getFloat("MASTER_LOAD_SHARE", 0.5, 0, 1)
+	pressureCeiling := getFloat("MASTER_PRESSURE_CEILING", 0.95, 0, 1)
+	masterTimeout := getPositiveDuration("MASTER_TIMEOUT_SECONDS", 30*time.Second)
+	workerHeartbeat := getPositiveDuration("WORKER_HEARTBEAT_SECONDS", 2*time.Second)
+
+	// A heartbeat at or above the timeout means a worker is declared lost
+	// between two consecutive beats — every run would abort itself. Clamp
+	// rather than reject: a fleet that refuses to boot over a tuning typo is
+	// worse than one that quietly keeps a sane cadence.
+	if workerHeartbeat >= masterTimeout {
+		workerHeartbeat = masterTimeout / 4
+		if workerHeartbeat < time.Second {
+			workerHeartbeat = time.Second
+		}
+	}
+
 	return Config{
 		Host:          host,
 		Port:          port,
@@ -90,7 +166,50 @@ func Load() Config {
 		MaxRetentionDays: maxRetentionDays,
 
 		PprofAddr: getEnv("PPROF_ADDR", ""),
+
+		Role:                  role,
+		InternalAddr:          getEnv("OPENLOAD_INTERNAL_ADDR", internalDefault),
+		MasterURL:             strings.TrimSuffix(getEnv("MASTER_URL", ""), "/"),
+		MasterLoadShare:       masterLoadShare,
+		MasterPressureCeiling: pressureCeiling,
+		MasterTimeout:         masterTimeout,
+		WorkerHeartbeat:       workerHeartbeat,
 	}
+}
+
+// getFloat reads a float env var, clamping it into [lo, hi]. An unparseable or
+// out-of-range value falls back to the default instead of failing the boot —
+// these knobs tune behaviour, they do not gate correctness.
+func getFloat(key string, fallback, lo, hi float64) float64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return fallback
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// getPositiveDuration reads a whole-second env var. Zero and negatives fall
+// back: a zero timeout would abort every shard instantly.
+func getPositiveDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	secs, err := strconv.Atoi(raw)
+	if err != nil || secs <= 0 {
+		return fallback
+	}
+	return time.Duration(secs) * time.Second
 }
 
 func getEnv(key string, fallback string) string {

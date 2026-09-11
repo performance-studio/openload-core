@@ -134,6 +134,11 @@ type Plan struct {
 
 	// Composite run — multiple sub-runs orchestrated together.
 	SubRuns []SubRun // when Kind == KindComposite
+
+	// Shard is the slice of a distributed run this plan represents. The zero
+	// value means "the whole run on one process" — the behaviour of every plan
+	// before the worker fleet existed. See shard.go.
+	Shard Shard
 }
 
 type RouteDefinition struct {

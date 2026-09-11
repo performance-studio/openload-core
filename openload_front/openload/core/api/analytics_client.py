@@ -92,6 +92,28 @@ class AnalyticsAPIClient(BaseAPIClient):
             return []
 
     @classmethod
+    def get_run_shards(cls, run_id: str) -> list[dict]:
+        """Get the per-shard breakdown of a distributed run.
+
+        Returns an empty list both for a single-process run and on error: the
+        caller only uses this to decide whether to draw a panel, and a run that
+        simply was not distributed is not a failure worth surfacing.
+        """
+        try:
+            client = cls._get_client()
+            base_url = cls._get_base_url()
+            response = client.get(f"{base_url}/api/v1/runs/{run_id}/shards")
+            response.raise_for_status()
+            payload = response.json()
+            if not payload.get("distributed"):
+                return []
+            shards = payload.get("shards") or []
+            return shards if isinstance(shards, list) else []
+        except httpx.HTTPError as exc:
+            logger.warning("get_run_shards(%s) failed: %s", run_id, exc)
+            return []
+
+    @classmethod
     def get_request_stats(cls, run_id: str, scenario_role: str = "") -> list[RequestStatEntity]:
         """Get request statistics for a specific run. Returns empty list on error."""
         try:
