@@ -149,7 +149,10 @@ class RunAnalyticsState(rx.State):
 
     def _load_shards(self, run_id: str) -> None:
         """Load the per-shard breakdown; empty for a single-process run."""
-        raw = get_run_shards(run_id)
+        self._apply_shards(get_run_shards(run_id))
+
+    def _apply_shards(self, raw: list[dict]) -> None:
+        """Map an already-fetched per-shard payload into render-ready rows."""
         # Colour and labels are precomputed here because Reflex Vars cannot do
         # arithmetic comparisons inline in the template.
         shards: list[dict] = []
@@ -197,9 +200,11 @@ class RunAnalyticsState(rx.State):
         # to avoid rebuilding large state arrays on every chart tick.
         stats_refresh_interval = 30  # request_stats: every 30s
         errors_refresh_interval = 30  # error_events: every 30s
+        shards_refresh_interval = 30  # shard rows: every 30s, distributed runs only
 
         _last_stats_at: float = 0.0
         _last_errors_at: float = 0.0
+        _last_shards_at: float = 0.0
 
         while True:
             async with self:
@@ -216,6 +221,9 @@ class RunAnalyticsState(rx.State):
                 if self._poll_generation != generation or not self._is_polling:
                     return
                 updates_enabled = self.live_updates_enabled
+                # Only distributed runs have shard rows worth refreshing; for a
+                # single-process run the endpoint has nothing to say.
+                track_shards = bool(self.run_shards)
 
             now = _time.monotonic()
 
@@ -229,6 +237,13 @@ class RunAnalyticsState(rx.State):
             if now - _last_stats_at >= stats_refresh_interval:
                 request_stats = get_request_stats(run_id, "")
                 _last_stats_at = now
+
+            # Throttled: a shard's row changes when it finishes, which for a
+            # ramp-aligned fleet happens a handful of times per run.
+            shards = None
+            if track_shards and now - _last_shards_at >= shards_refresh_interval:
+                shards = get_run_shards(run_id)
+                _last_shards_at = now
 
             # Error events during a live run come from the snapshot (included in the
             # progress response as "error_events").  Only fall back to a DB fetch
@@ -274,6 +289,9 @@ class RunAnalyticsState(rx.State):
                         self.error_events_total = error_events_total_live
                     if request_stats is not None:
                         self.request_stats = request_stats
+
+                    if shards is not None:
+                        self._apply_shards(shards)
 
                     # Update live counters; accurate aggregate stats (min/max/avg/median)
                     # come from the final DB reload below — don't compute them from the snapshot.
@@ -803,6 +821,9 @@ class RunAnalyticsState(rx.State):
 
         if data is not None:
             status = data.status or "running"
+            # A manual refresh reloads the shard rows too, so the table cannot
+            # report a stale "running" shard the user just watched finish.
+            self._load_shards(self._current_run_id)
 
             raw_history = getattr(data, "history", [])
             if raw_history:

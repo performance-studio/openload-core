@@ -26,14 +26,15 @@ type SnapshotLookup interface {
 	GetSnapshot(runID string) (domexec.RunSnapshot, bool)
 }
 
-// Agent is the worker half of the fleet. It registers with the master, polls
-// for work, runs one shard at a time through the ordinary runner registry, and
-// reports progress back.
+// Agent is the worker half of the fleet. It registers with the master, keeps a
+// liveness poll running, runs one shard at a time through the ordinary runner
+// registry — accepting assignments pushed to its internal API — and reports
+// progress back.
 //
-// Polling rather than being dialed: a worker then needs no inbound reachability
-// from the master's side, and — more importantly — master loss is detected by
-// the same mechanism that keeps the worker alive, with no separate liveness
-// path that could itself fail.
+// Dispatch is a push (the master dials the worker) so a shard does not wait out
+// the poll interval before starting; the poll remains the liveness path, so
+// master loss is detected by the same mechanism that keeps the worker alive,
+// with no separate channel that could itself fail.
 type Agent struct {
 	workerID string
 	address  string
@@ -216,9 +217,6 @@ func (a *Agent) tick(ctx context.Context) bool {
 
 	if resp.CancelRunID != "" {
 		a.cancelRun(resp.CancelRunID)
-	}
-	if resp.Assignment != nil {
-		a.startShard(*resp.Assignment)
 	}
 	return true
 }

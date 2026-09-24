@@ -109,6 +109,73 @@ func StripGlobalHooks(plan Plan, vars PreHookResult) Plan {
 	return out
 }
 
+// PartitionPreHookVars returns a copy of vars in which every array value is
+// split into one contiguous, non-overlapping slice per shard.
+//
+// Why this exists: array values (the chat ids a pre-hook seeds, the user ids a
+// scenario rotates through) are consumed round-robin, and every process starts
+// its counters at index 0. Handing every shard the full array therefore makes N
+// pods address the same key at the same time — the per-key load profile grows
+// N-fold while the aggregate totals still look normal, and for stateful targets
+// one logical user ends up holding a socket on every shard. Disjoint slices
+// keep every id used exactly as often as a single pod would have used it, but
+// by exactly one process.
+//
+// Scalars are copied to every shard unchanged: they resolve {{var}} templates
+// everywhere and carry no per-key identity to split.
+//
+// Degenerate case: with more shards than values, the shards that would receive
+// nothing keep the whole array. An unresolved variable breaks template
+// rendering, which is worse than the overlap it avoids — and in practice the
+// arrays carry thousands of ids while the fleet is a handful of pods.
+//
+// An unsharded plan (and an empty var set) is returned untouched, so
+// single-process behaviour is bit-for-bit what it was before the fleet existed.
+func PartitionPreHookVars(vars PreHookResult, shard Shard) PreHookResult {
+	if !shard.IsSharded() || len(vars) == 0 {
+		return vars
+	}
+
+	out := make(PreHookResult, len(vars))
+	for name, value := range vars {
+		arr, ok := value.([]interface{})
+		if !ok || len(arr) == 0 {
+			out[name] = value
+			continue
+		}
+
+		start, size := shardSlice(len(arr), shard.Index, shard.Count)
+		if size == 0 {
+			out[name] = value
+			continue
+		}
+
+		// Copied, not aliased: this shard's slice must not share backing
+		// storage with the array the other shards were derived from.
+		part := make([]interface{}, size)
+		copy(part, arr[start:start+size])
+		out[name] = part
+	}
+	return out
+}
+
+// shardSlice returns the [start, size) of shard index's contiguous share of
+// length, distributing the remainder to the lowest-numbered shards exactly like
+// splitValue, so the shares are disjoint and together cover the whole range.
+func shardSlice(length, index, count int) (start, size int) {
+	if count <= 1 || length <= 0 || index < 0 || index >= count {
+		return 0, 0
+	}
+	base := length / count
+	remainder := length % count
+	start = index*base + min(index, remainder)
+	size = base
+	if index < remainder {
+		size++
+	}
+	return start, size
+}
+
 // MaxShardsFor caps shard count so that no shard ends up completely idle.
 //
 // The bound is the LARGEST load dimension in the plan, not the smallest.

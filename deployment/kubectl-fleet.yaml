@@ -94,10 +94,10 @@ metadata:
 spec:
   # ← Fleet size. This is the only line to change when scaling.
   #
-  # ⚠️ FEWER, BIGGER workers beat more, smaller ones for this workload.
-  # Revised 2026-08-17 after x2.5 (runs 588/589) was lost twice.
+  # ⚠️ Do NOT trade pods for cores. Revised twice on 2026-08-17; the second
+  # revision reverted the first, so read both halves before changing this.
   #
-  # It was 3 x 3 cores. The load itself was split exactly evenly — measured
+  # The load itself was split exactly evenly — measured
   # per-shard on the x2.5 plan: load_value [20824, 20789, 20787], a 1.00x
   # spread — but the work arrives in BURSTS, because the idle pool rotates on
   # a 71s connection lifetime and each reconnect costs connect + auth +
@@ -108,15 +108,32 @@ spec:
   # worker mid-shard, and the whole run was discarded — reported as 0
   # requests despite having generated load for its full duration.
   #
-  # Sizing is therefore driven by BURST HEADROOM, not by average demand.
-  # Two 5.5-core pods hold the same total (11 cores > the previous 9) while
-  # giving each pod nearly double the room to ride out its own reconnect wave.
+  # Sizing balances TWO limits that pull in opposite directions, and the CPU
+  # quota fixes the product: pods x cores.
   #
-  # Ports are not the constraint at this size, which is what makes 2 viable:
-  # x3.0 is 73 500 sockets => 36 750 per pod, plus ~8 100 in TIME_WAIT, against
-  # the 55 295 the widened range below provides. Go past ~4 workers only if a
-  # rung needs more sockets than that, not for CPU.
-  replicas: 2
+  #   CPU wants FEWER, BIGGER pods, to absorb the reconnect burst.
+  #   PORTS want MORE pods, because the ceiling is per pod IP.
+  #
+  # ⚠️ An earlier revision of this file claimed "2 workers is enough on ports
+  # even at x3.0". That was WRONG — it read the handshake rate off the wrong
+  # column (the typing rate) and so undercounted TIME_WAIT by ~3x. The real
+  # arithmetic, at conn_lifetime 81s and the kernel's fixed 60s TIME_WAIT:
+  #
+  #     N      sockets   hs/s   TIME_WAIT | per pod @2   | per pod @3
+  #     1.5     36 750    454      27 222 | 31 986 (58%) | 21 324 (39%)
+  #     2.0     49 000    605      36 296 | 42 648 (77%) | 28 432 (51%)
+  #     2.25    55 125    681      40 833 | 47 979 (87%) | 31 986 (58%)
+  #     2.5     61 250    756      45 370 | 53 310 (96%) | 35 540 (64%)
+  #
+  # ...against the 55 296 the widened range below provides. Measured, not
+  # theoretical: x2.0 on 3 workers = 5 failures (run 587); the SAME rung on
+  # 2 workers = 26 315 failures (run 600), all of them in ws-idle-pool, the
+  # reconnect path, exactly where port exhaustion shows up.
+  #
+  # So: 3 pods, and spend the CPU budget across them rather than concentrating
+  # it. Add pods before adding cores whenever a rung goes past ~60% of the
+  # port range.
+  replicas: 3
   progressDeadlineSeconds: 7200
   # maxSurge 0: a rolling update that spins up an extra pod first needs 3 cores
   # the quota does not have, so the rollout silently sticks on the old pods.
@@ -164,14 +181,15 @@ spec:
             - -ec
             - |
               sed -i 's|https://|http://|g' /etc/apk/repositories
-              apk add --no-cache git ca-certificates tzdata curl
+              apk add --no-cache git ca-certificates tzdata curl openssh-client
               export GOPROXY=http://proxy.golang.org
               export GOSUMDB=off
               export GOINSECURE=*
               export GIT_SSL_NO_VERIFY=1
               git config --global http.sslVerify false
               rm -rf /tmp/openload
-              git clone --depth 1 --branch feat/distributed-load-generation https://github.com/performance-studio/openload.git /tmp/openload
+              export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
+              git clone --depth 1 --branch feat/distributed-load-generation git@github.com:performance-studio/openload.git /tmp/openload
               cd /tmp/openload/openload_back
               go mod download
               go build -o /tmp/openload-backend ./cmd/main
@@ -236,13 +254,13 @@ spec:
             # cgroup allowed. Raised with the pods to 5.5 cores; 4 keeps the
             # 1.5-core syscall headroom the note above is about.
             - name: GOMAXPROCS
-              value: "4"
+              value: "3"
             # Below limits.memory so the GC has a target before the kernel
             # OOM-kills the pod. Also what the pressure sampler measures
             # against — leaving it unset makes a healthy heap read as pressure
             # and the worker throttles load it was asked to generate.
             - name: GOMEMLIMIT
-              value: "7GiB"
+              value: "6GiB"
           # 5.5 cores each = 11 total, funded by shrinking things that were
           # sized by guess and measured since (see kubectl-deploy.yaml):
           # the master 3 -> 1.5 (it coordinates only and peaked at 0.55),
@@ -254,17 +272,18 @@ spec:
           # target looks slower than it is and the whole run is a lie. Burstable
           # QoS is fine for services, not for the thing holding the stopwatch.
           #
-          # Sized for burst, not average: at x2.5 a 3-core pod wanted ~3.9
-          # cores during a reconnect wave (3.0 achieved / 23% throttled) and
-          # the throttling cost us the run. Watch nr_throttled in
-          # /sys/fs/cgroup/cpu.stat — under ~5% is healthy, 20%+ loses runs.
+          # 3 x 3.6 = 10.8 cores, the same budget the 2-pod layout had, just
+          # spread so the PORT ceiling stops being the binding constraint.
+          # Watch nr_throttled in /sys/fs/cgroup/cpu.stat — under ~5% is
+          # healthy, 20%+ starts losing runs; if it climbs here the answer is
+          # more namespace quota, not fewer pods (that trades ports for CPU).
           resources:
             requests:
-              cpu: "5500m"
+              cpu: "3600m"
               memory: 2Gi
             limits:
-              cpu: "5500m"
-              memory: 10Gi
+              cpu: "3600m"
+              memory: 8Gi
           readinessProbe:
             httpGet:
               path: /health
@@ -289,8 +308,18 @@ spec:
               mountPath: /go/pkg/mod
             - name: go-build-cache
               mountPath: /root/.cache/go-build
+            - name: github-ssh-key
+              mountPath: /root/.ssh
+              readOnly: true
       volumes:
         - name: gomod-cache
           emptyDir: {}
         - name: go-build-cache
           emptyDir: {}
+        - name: github-ssh-key
+          secret:
+            secretName: openload-github-ssh-key
+            items:
+              - key: id_rsa
+                path: id_rsa
+                mode: 0400

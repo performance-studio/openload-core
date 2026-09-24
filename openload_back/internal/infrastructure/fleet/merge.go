@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"math"
 	"slices"
 
 	domanalytics "openload-backend/internal/domain/analytics"
@@ -14,10 +15,13 @@ const maxMergedErrorEvents = 1000
 // MergeResults combines per-shard Results into the single Result the run is
 // stored and reported as.
 //
-// Percentiles are recomputed from concatenated raw samples rather than averaged
+// Percentiles are recomputed from the union of raw samples rather than averaged
 // across shards. Averaging quantiles is simply wrong — the mean of four p99s is
 // not the p99 of the union — and the error grows with skew between shards,
 // which is exactly the condition (one overloaded pod) you most need to see.
+// Each shard's samples additionally carry the weight of the observations behind
+// them (see mergeWeightedSamples), so a shard that saw far less traffic does
+// not get an equal vote in the merged quantiles.
 //
 // Order-independent: shard results arrive in whatever order the network
 // delivers them, so the output is sorted by route and timestamp.
@@ -143,22 +147,38 @@ func cloneRouteResult(in domexec.RouteResult) domexec.RouteResult {
 	return out
 }
 
+// mergeRouteInto folds one shard's route result into the accumulated one.
+//
+// Samples combine proportionally to the observations behind them rather than by
+// plain concatenation: a reservoir caps at a fixed size, so a shard that
+// observed ten times the traffic would otherwise contribute exactly as many
+// samples as the quiet one — and the quiet shard is usually the slow one
+// (throttled, starved, on a busier node), which is precisely the case the merge
+// exists to report honestly.
 func mergeRouteInto(dst *domexec.RouteResult, src domexec.RouteResult) {
+	requestsDst, requestsSrc := dst.Requests, src.Requests
+	passDst, passSrc := dst.Requests-dst.Failures, src.Requests-src.Failures
+	failDst, failSrc := dst.Failures, src.Failures
+	handshakeDst, handshakeSrc := dst.HandshakeCount, src.HandshakeCount
+	messageDst, messageSrc := dst.MessageCount, src.MessageCount
+
 	dst.Requests += src.Requests
 	dst.Failures += src.Failures
 	dst.HandshakeCount += src.HandshakeCount
 	dst.MessageCount += src.MessageCount
 	dst.ContentSizeBytes += src.ContentSizeBytes
 
-	dst.ResponseTimesMS = append(dst.ResponseTimesMS, src.ResponseTimesMS...)
-	dst.PassResponseTimesMS = append(dst.PassResponseTimesMS, src.PassResponseTimesMS...)
-	dst.FailResponseTimesMS = append(dst.FailResponseTimesMS, src.FailResponseTimesMS...)
-	dst.HandshakeTimesMS = append(dst.HandshakeTimesMS, src.HandshakeTimesMS...)
-	dst.PassHandshakeTimesMS = append(dst.PassHandshakeTimesMS, src.PassHandshakeTimesMS...)
-	dst.FailHandshakeTimesMS = append(dst.FailHandshakeTimesMS, src.FailHandshakeTimesMS...)
-	dst.MessageTimesMS = append(dst.MessageTimesMS, src.MessageTimesMS...)
-	dst.PassMessageTimesMS = append(dst.PassMessageTimesMS, src.PassMessageTimesMS...)
-	dst.FailMessageTimesMS = append(dst.FailMessageTimesMS, src.FailMessageTimesMS...)
+	dst.ResponseTimesMS = mergeWeightedSamples(dst.ResponseTimesMS, src.ResponseTimesMS, requestsDst, requestsSrc)
+	dst.PassResponseTimesMS = mergeWeightedSamples(dst.PassResponseTimesMS, src.PassResponseTimesMS, passDst, passSrc)
+	dst.FailResponseTimesMS = mergeWeightedSamples(dst.FailResponseTimesMS, src.FailResponseTimesMS, failDst, failSrc)
+	// The pass/fail variants of the handshake and message series have no
+	// counters of their own, so they are weighted by the parent count.
+	dst.HandshakeTimesMS = mergeWeightedSamples(dst.HandshakeTimesMS, src.HandshakeTimesMS, handshakeDst, handshakeSrc)
+	dst.PassHandshakeTimesMS = mergeWeightedSamples(dst.PassHandshakeTimesMS, src.PassHandshakeTimesMS, handshakeDst, handshakeSrc)
+	dst.FailHandshakeTimesMS = mergeWeightedSamples(dst.FailHandshakeTimesMS, src.FailHandshakeTimesMS, handshakeDst, handshakeSrc)
+	dst.MessageTimesMS = mergeWeightedSamples(dst.MessageTimesMS, src.MessageTimesMS, messageDst, messageSrc)
+	dst.PassMessageTimesMS = mergeWeightedSamples(dst.PassMessageTimesMS, src.PassMessageTimesMS, messageDst, messageSrc)
+	dst.FailMessageTimesMS = mergeWeightedSamples(dst.FailMessageTimesMS, src.FailMessageTimesMS, messageDst, messageSrc)
 }
 
 func cloneHistoryPoint(in domexec.HistoryPoint) domexec.HistoryPoint {
@@ -178,20 +198,103 @@ func cloneHistoryPoint(in domexec.HistoryPoint) domexec.HistoryPoint {
 // mergeHistoryInto combines two same-second buckets from different shards.
 // UserCount sums because the shards' VUs are disjoint and concurrent; the
 // per-second bucket for the run is the sum of what every pod had live.
+//
+// The response series are weighted like the run-level ones; a bucket carries no
+// per-metric event counters, so the handshake and message series are appended —
+// within one second the counts behind them are close enough to equal that
+// rebalancing buys nothing.
 func mergeHistoryInto(dst *domexec.HistoryPoint, src domexec.HistoryPoint) {
+	requestsDst, requestsSrc := dst.Requests, src.Requests
+	passDst, passSrc := dst.Requests-dst.Failures, src.Requests-src.Failures
+	failDst, failSrc := dst.Failures, src.Failures
+
 	dst.UserCount += src.UserCount
 	dst.Requests += src.Requests
 	dst.Failures += src.Failures
 
-	dst.ResponseTimesMS = append(dst.ResponseTimesMS, src.ResponseTimesMS...)
-	dst.PassResponseTimesMS = append(dst.PassResponseTimesMS, src.PassResponseTimesMS...)
-	dst.FailResponseTimesMS = append(dst.FailResponseTimesMS, src.FailResponseTimesMS...)
+	dst.ResponseTimesMS = mergeWeightedSamples(dst.ResponseTimesMS, src.ResponseTimesMS, requestsDst, requestsSrc)
+	dst.PassResponseTimesMS = mergeWeightedSamples(dst.PassResponseTimesMS, src.PassResponseTimesMS, passDst, passSrc)
+	dst.FailResponseTimesMS = mergeWeightedSamples(dst.FailResponseTimesMS, src.FailResponseTimesMS, failDst, failSrc)
 	dst.HandshakeTimesMS = append(dst.HandshakeTimesMS, src.HandshakeTimesMS...)
 	dst.PassHandshakeTimesMS = append(dst.PassHandshakeTimesMS, src.PassHandshakeTimesMS...)
 	dst.FailHandshakeTimesMS = append(dst.FailHandshakeTimesMS, src.FailHandshakeTimesMS...)
 	dst.MessageTimesMS = append(dst.MessageTimesMS, src.MessageTimesMS...)
 	dst.PassMessageTimesMS = append(dst.PassMessageTimesMS, src.PassMessageTimesMS...)
 	dst.FailMessageTimesMS = append(dst.FailMessageTimesMS, src.FailMessageTimesMS...)
+}
+
+// mergeWeightedSamples combines two per-shard sample slices so each side's
+// representation in the result is proportional to the number of observations it
+// stands for.
+//
+// Both sides are reservoir samples of fixed capacity, so their lengths say
+// nothing about how much traffic they saw. Weighing by the observation counts
+// (requests for response times, events for message and handshake times) keeps a
+// quiet shard from casting the same vote as a busy one.
+//
+// The rule: the side with more observations per sample keeps every sample, and
+// the other side is subsampled to what its weight allows. Equal rates — evenly
+// loaded shards, the common case — leave both slices whole, as do zero weights,
+// because then there is nothing to weigh against.
+func mergeWeightedSamples(dst, src []float64, weightDst, weightSrc int) []float64 {
+	if len(dst) == 0 {
+		return append(dst, src...)
+	}
+	if len(src) == 0 {
+		return dst
+	}
+	if weightDst <= 0 || weightSrc <= 0 {
+		return append(dst, src...)
+	}
+
+	rateDst := float64(weightDst) / float64(len(dst))
+	rateSrc := float64(weightSrc) / float64(len(src))
+	if rateDst == rateSrc {
+		return append(dst, src...)
+	}
+
+	keepDst, keepSrc := len(dst), len(src)
+	if rateDst > rateSrc {
+		keepSrc = keepCount(weightSrc, rateDst, len(src))
+	} else {
+		keepDst = keepCount(weightDst, rateSrc, len(dst))
+	}
+
+	out := make([]float64, 0, keepDst+keepSrc)
+	out = append(out, systematicSample(dst, keepDst)...)
+	out = append(out, systematicSample(src, keepSrc)...)
+	return out
+}
+
+// keepCount is how many samples a side may contribute once both sides are read
+// at the same observations-per-sample rate. Never zero: dropping a series
+// entirely would erase the shard from the merged result rather than balance it.
+func keepCount(weight int, rate float64, available int) int {
+	if rate <= 0 {
+		return available
+	}
+	keep := int(math.Ceil(float64(weight) / rate))
+	if keep < 1 {
+		keep = 1
+	}
+	if keep > available {
+		keep = available
+	}
+	return keep
+}
+
+// systematicSample thins samples to keep elements spread evenly across the
+// slice (all of them when keep >= len). Deterministic on purpose: merging the
+// same shard results twice must produce the same run.
+func systematicSample(samples []float64, keep int) []float64 {
+	if keep >= len(samples) {
+		return samples
+	}
+	out := make([]float64, 0, keep)
+	for i := 0; i < keep; i++ {
+		out = append(out, samples[i*len(samples)/keep])
+	}
+	return out
 }
 
 // MergeSnapshots combines live per-shard snapshots for the progress endpoint.

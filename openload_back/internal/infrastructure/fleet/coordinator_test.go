@@ -156,6 +156,48 @@ func TestDistribute_HooksRunOnceOnMasterAndVarsReachEveryShard(t *testing.T) {
 	}
 }
 
+func TestDistribute_PartitionsArrayVarsAcrossShards(t *testing.T) {
+	// Handing every shard the full list of extracted ids would make N pods
+	// rotate through the same chat/user ids in lockstep — the per-key load
+	// profile grows N-fold while the totals look normal. Each shard must get a
+	// disjoint slice, and together they must cover the extracted list exactly.
+	c, dispatch := newTestCoordinator(t, 2, 0.1)
+
+	ids := []any{"id-1", "id-2", "id-3", "id-4", "id-5"}
+	plan := domexec.Plan{
+		RunID:       "r1",
+		LoadValue:   100,
+		PreHookVars: domexec.PreHookResult{"chat_ids": ids, "token": "shared"},
+	}
+	masterPlan, handle, err := c.Distribute(context.Background(), plan, 600)
+	require.NoError(t, err)
+	require.NotNil(t, handle)
+	defer handle.Release()
+
+	shares := [][]any{masterPlan.PreHookVars["chat_ids"].([]any)}
+	assert.Equal(t, "shared", masterPlan.PreHookVars["token"], "scalars reach every shard")
+
+	sent := dispatch.sentAssignments()
+	require.Len(t, sent, 2)
+	for _, a := range sent {
+		var slice domexec.Plan
+		require.NoError(t, json.Unmarshal(a.PlanJSON, &slice))
+		assert.Equal(t, "shared", slice.PreHookVars["token"])
+		shares = append(shares, slice.PreHookVars["chat_ids"].([]any))
+	}
+
+	require.Len(t, shares, 3, "master + two workers")
+	seen := map[any]bool{}
+	for _, share := range shares {
+		require.NotEmpty(t, share, "5 ids across 3 shards leaves none without work")
+		for _, id := range share {
+			assert.False(t, seen[id], "%v handed to two shards", id)
+			seen[id] = true
+		}
+	}
+	assert.Len(t, seen, len(ids), "the slices cover the extracted ids exactly")
+}
+
 func TestDistribute_AbortOnFailurePreHookStopsTheRun(t *testing.T) {
 	// A pre-hook that seeds the fixtures is load-bearing: dispatching shards
 	// after it failed would measure a run against data that does not exist.
