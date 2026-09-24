@@ -9,9 +9,11 @@ networks:
 
 services:
   openload-frontend:
-    build:
-      context: .
-      dockerfile: deployment/Dockerfile.frontend
+    # The UI is its own repository (openload-ui-reflex) and is consumed as an
+    # image, so UI_IMAGE is what selects which UI runs. For local development
+    # against a sibling checkout, add the build override:
+    #   docker compose -f docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build
+    image: ${UI_IMAGE:-ghcr.io/performance-studio/openload-ui-reflex:latest}
     networks: [app]
     ports:
       - "${FRONTEND_PORT:-8180}:8180"
