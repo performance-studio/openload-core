@@ -9,6 +9,7 @@ import (
 
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
+	infraexec "openload-backend/internal/infrastructure/execution"
 )
 
 func TestMergeResults_EmptyAndSingle(t *testing.T) {
@@ -305,4 +306,109 @@ func TestMergeResults_TotalsMatchEquivalentSingleProcessRun(t *testing.T) {
 		return s
 	}
 	assert.True(t, math.Abs(sum(got.Routes[0].ResponseTimesMS)-sum(allTimes)) < 1e-9)
+}
+
+func TestMergeWeightedSamples_KeepsProportions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		dst, src  []float64
+		weightDst int
+		weightSrc int
+		want      []float64
+	}{
+		{
+			name: "equal rates keep every sample",
+			dst:  []float64{1, 2}, src: []float64{3},
+			weightDst: 20, weightSrc: 10,
+			want: []float64{1, 2, 3},
+		},
+		{
+			name: "lighter destination is thinned to its share",
+			dst:  []float64{10}, src: []float64{1, 2, 3, 4},
+			weightDst: 10, weightSrc: 100,
+			want: []float64{10, 1, 2, 3, 4},
+		},
+		{
+			name: "lighter source is thinned to its share",
+			dst:  []float64{1, 2, 3, 4}, src: []float64{10, 20},
+			weightDst: 100, weightSrc: 10,
+			want: []float64{1, 2, 3, 4, 10},
+		},
+		{
+			name: "zero weights fall back to the plain union",
+			dst:  []float64{1}, src: []float64{2, 3},
+			weightDst: 0, weightSrc: 5,
+			want: []float64{1, 2, 3},
+		},
+		{
+			name: "empty sides pass through",
+			dst:  nil, src: []float64{1},
+			want: []float64{1},
+		},
+		{
+			name: "empty source leaves the destination alone",
+			dst:  []float64{1}, src: nil,
+			weightDst: 1, weightSrc: 1,
+			want: []float64{1},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, mergeWeightedSamples(tc.dst, tc.src, tc.weightDst, tc.weightSrc))
+		})
+	}
+}
+
+func TestMergeResults_QuietShardDoesNotDominateThePercentiles(t *testing.T) {
+	t.Parallel()
+
+	// The bias this pins: reservoirs cap at a fixed size, so a shard with a
+	// tenth of the traffic still offers a full 10 000 samples. Concatenating
+	// them would drag the run's median halfway to the slow shard's latency even
+	// though only 10% of requests ever saw it.
+	busy := make([]float64, 10_000)
+	for i := range busy {
+		busy[i] = 50
+	}
+	quiet := make([]float64, 10_000)
+	for i := range quiet {
+		quiet[i] = 1000
+	}
+
+	got := MergeResults([]domexec.Result{
+		{Routes: []domexec.RouteResult{{
+			Method: "GET", Path: "/x", Requests: 900_000, ResponseTimesMS: busy,
+		}}},
+		{Routes: []domexec.RouteResult{{
+			Method: "GET", Path: "/x", Requests: 100_000, ResponseTimesMS: quiet,
+		}}},
+	})
+
+	require.Len(t, got.Routes, 1)
+	merged := got.Routes[0].ResponseTimesMS
+	assert.Len(t, merged, 11_112,
+		"the quiet shard keeps samples proportional to its traffic, not to the reservoir cap")
+	assert.Equal(t, 50.0, infraexec.Percentile(merged, 50), "median follows the traffic")
+	assert.Equal(t, 50.0, infraexec.Percentile(merged, 75))
+	assert.Equal(t, 1000.0, infraexec.Percentile(merged, 99.9), "the slow shard still shows in the tail")
+}
+
+func TestMergeResults_HistoryBucketsAreWeightedToo(t *testing.T) {
+	t.Parallel()
+
+	got := MergeResults([]domexec.Result{
+		{History: []domexec.HistoryPoint{
+			{Timestamp: 1, Requests: 900, ResponseTimesMS: []float64{10, 10}},
+		}},
+		{History: []domexec.HistoryPoint{
+			{Timestamp: 1, Requests: 90, ResponseTimesMS: []float64{5000, 5000}},
+		}},
+	})
+
+	require.Len(t, got.History, 1)
+	assert.Len(t, got.History[0].ResponseTimesMS, 3, "the quiet bucket is thinned to its share")
+	assert.Contains(t, got.History[0].ResponseTimesMS, 5000.0)
 }

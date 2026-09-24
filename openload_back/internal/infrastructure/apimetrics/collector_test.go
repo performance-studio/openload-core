@@ -108,7 +108,11 @@ func TestStop_DrainsFlushesPendingEntries(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 	mock.ExpectCommit()
 
-	c := NewCollector(db)
+	// Construct the write loop directly instead of via NewCollector: the other
+	// background loops (cleanup immediately DELETEs, stats refreshes) would then
+	// race this test's sqlmock expectations, making it fail intermittently.
+	c := &Collector{db: db, buffer: make(chan entry, 4096), done: make(chan struct{})}
+	go c.writeLoop()
 
 	// Inject an entry directly into the buffer before stopping.
 	c.buffer <- entry{

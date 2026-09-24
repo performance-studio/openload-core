@@ -1,6 +1,8 @@
 package analytics
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -367,6 +369,80 @@ func TestBuildGlobalHook_EmptyRoutes(t *testing.T) {
 	hook, err := buildGlobalHook(req)
 	require.NoError(t, err)
 	assert.Empty(t, hook.Routes)
+}
+
+func TestBuildExecutionPlan_RejectsNegativeTimingAndConcurrency(t *testing.T) {
+	t.Parallel()
+	uc := &Usecase{}
+
+	// A negative ceiling would be silently clamped to 0 by the shard splitter
+	// and a negative start offset would schedule a sub-run in the past; both
+	// are caller bugs that must fail loudly instead.
+	_, err := uc.buildExecutionPlan(CreateRunRequest{
+		LoadShape: LoadShapeRequest{MaxConcurrency: -1},
+	})
+	require.ErrorContains(t, err, "max_concurrency")
+
+	_, err = uc.buildExecutionPlan(CreateRunRequest{
+		SubRuns: []SubRunRequest{{Name: "history", StartAfterSeconds: -5}},
+	})
+	require.ErrorContains(t, err, "start_after_seconds")
+
+	_, err = uc.buildExecutionPlan(CreateRunRequest{
+		SubRuns: []SubRunRequest{{Name: "history", LoadShape: LoadShapeRequest{MaxConcurrency: -3}}},
+	})
+	require.ErrorContains(t, err, "max_concurrency")
+}
+
+// stubRunnerFunc adapts a function to the Runner interface for the executeRun
+// tests below.
+type stubRunnerFunc func(ctx context.Context, plan domexec.Plan) (domexec.Result, error)
+
+func (f stubRunnerFunc) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
+	return f(ctx, plan)
+}
+
+func TestExecuteRun_InvalidPlanMarksTheRunFailed(t *testing.T) {
+	t.Parallel()
+
+	usecase := New(&analyticsRepoStub{}, &timeSeriesRepoStub{}, infraexec.NewRegistry(),
+		infraexec.NewRunContextManager(), infraexec.NewProgressRegistry(), nil, domanalytics.NoopArchiver{})
+
+	run := &domanalytics.Run{RunID: "run-bad-plan", Status: domanalytics.RunStatusQueued}
+	usecase.executeRun(run, CreateRunRequest{
+		Kind:      "http",
+		LoadShape: LoadShapeRequest{MaxConcurrency: -1, DurationSeconds: 30},
+	})
+
+	assert.Equal(t, domanalytics.RunStatusFailed, run.Status,
+		"a plan that cannot be built must not leave the run RUNNING forever")
+	assert.NotNil(t, run.EndedAt)
+}
+
+func TestExecuteRun_UserStopBeatsRunnerError(t *testing.T) {
+	t.Parallel()
+
+	runners := infraexec.NewRegistry()
+	usecase := New(&analyticsRepoStub{}, &timeSeriesRepoStub{}, runners,
+		infraexec.NewRunContextManager(), infraexec.NewProgressRegistry(), nil, domanalytics.NoopArchiver{})
+
+	// The runner reports an error — as the distributed path does when a run is
+	// stopped before its first shard reports — while the run context says the
+	// user cancelled it. STOPPED must win: FAILED would blame the generator
+	// for a decision the user made.
+	runners.Register("http", stubRunnerFunc(func(_ context.Context, plan domexec.Plan) (domexec.Result, error) {
+		usecase.contextManager.Cancel(plan.RunID)
+		return domexec.Result{}, errors.New("no shard reported a result")
+	}))
+
+	run := &domanalytics.Run{RunID: "run-stopped", Status: domanalytics.RunStatusQueued}
+	usecase.executeRun(run, CreateRunRequest{
+		Kind:      "http",
+		LoadShape: LoadShapeRequest{LoadValue: 10, DurationSeconds: 30},
+		Routes:    []RouteDefinitionRequest{{Method: "GET", Path: "/x"}},
+	})
+
+	assert.Equal(t, domanalytics.RunStatusStopped, run.Status)
 }
 
 func TestBuildExecutionPlan_CompositeSubRunCarriesWarmupAndWSFields(t *testing.T) {

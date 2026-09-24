@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"os"
 	"os/signal"
 	"syscall"
@@ -78,9 +77,6 @@ func runWorker(cfg config.Config) {
 	// result reported before the listener goes away. Shutting the server first
 	// would strand the master waiting on a shard that is quietly dying.
 	agent.Stop()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = shutdownCtx
 	if err := server.ShutdownWithTimeout(5 * time.Second); err != nil {
 		log.Errorw("worker shutdown error", "error", err)
 	}

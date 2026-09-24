@@ -204,3 +204,79 @@ func TestMaxShardsFor_TinySubRunDoesNotCollapseTheFleet(t *testing.T) {
 	}
 	assert.Equal(t, 1, total)
 }
+
+func TestPartitionPreHookVars_SplitsArraysWithoutOverlap(t *testing.T) {
+	// The property that matters: every value lands on exactly one shard, so no
+	// two processes rotate through the same chat/user id.
+	vars := PreHookResult{
+		"chat_ids": []any{"a", "b", "c", "d", "e"},
+		"token":    "shared-token",
+		"retries":  float64(3),
+		"enabled":  true,
+		"empty":    []any{},
+	}
+	const count = 3
+
+	seen := map[any]string{}
+	sizes := make([]int, count)
+	for i := 0; i < count; i++ {
+		got := PartitionPreHookVars(vars, Shard{Index: i, Count: count})
+
+		assert.Equal(t, "shared-token", got["token"], "scalars are copied to every shard")
+		assert.Equal(t, float64(3), got["retries"])
+		assert.Equal(t, true, got["enabled"])
+		assert.Equal(t, []any{}, got["empty"])
+
+		part, ok := got["chat_ids"].([]any)
+		require.True(t, ok, "arrays stay arrays")
+		require.NotEmpty(t, part, "every shard gets a share when there are enough values")
+		sizes[i] = len(part)
+		for _, v := range part {
+			assert.NotContains(t, seen, v, "value %v handed to two shards", v)
+			seen[v] = "taken"
+		}
+	}
+
+	assert.Len(t, seen, 5, "the shares cover the array exactly")
+	assert.Equal(t, []int{2, 2, 1}, sizes, "remainder goes to the lowest shards")
+}
+
+func TestPartitionPreHookVars_DoesNotAliasOrMutateInput(t *testing.T) {
+	original := []any{"a", "b"}
+	vars := PreHookResult{"chat_ids": original}
+
+	got := PartitionPreHookVars(vars, Shard{Index: 0, Count: 2})
+	part := got["chat_ids"].([]any)
+
+	// Mutating a shard's share must not leak into the source array the other
+	// shards were partitioned from (and vice versa).
+	part[0] = "mutated"
+	assert.Equal(t, []any{"a", "b"}, original)
+	assert.Equal(t, []any{"a", "b"}, vars["chat_ids"])
+}
+
+func TestPartitionPreHookVars_UnshardedPlanIsUntouched(t *testing.T) {
+	vars := PreHookResult{"chat_ids": []any{"a", "b"}}
+
+	assert.Equal(t, vars, PartitionPreHookVars(vars, Shard{}))
+	assert.Equal(t, vars, PartitionPreHookVars(vars, Shard{Index: 0, Count: 1}))
+	assert.Nil(t, PartitionPreHookVars(nil, Shard{Index: 0, Count: 3}))
+}
+
+func TestPartitionPreHookVars_MoreShardsThanValuesKeepsThemResolvable(t *testing.T) {
+	// There is no non-overlapping split of 2 values across 3 shards that gives
+	// every shard something. An unresolved variable breaks templates, so the
+	// splits that would be empty keep the whole array instead.
+	vars := PreHookResult{"ids": []any{"a", "b"}}
+
+	for i := 0; i < 3; i++ {
+		got := PartitionPreHookVars(vars, Shard{Index: i, Count: 3})
+		assert.NotEmpty(t, got["ids"], "shard %d must still be able to resolve {{ids}}", i)
+	}
+
+	// The shards that do have values never share them.
+	first := PartitionPreHookVars(vars, Shard{Index: 0, Count: 3})["ids"].([]any)
+	second := PartitionPreHookVars(vars, Shard{Index: 1, Count: 3})["ids"].([]any)
+	assert.Equal(t, []any{"a"}, first)
+	assert.Equal(t, []any{"b"}, second)
+}

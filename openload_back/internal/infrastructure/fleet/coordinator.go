@@ -35,7 +35,6 @@ type distributedRun struct {
 	results   map[int]domexec.Result // by shard index
 	statuses  map[int]string
 	snapshots map[int]domexec.RunSnapshot
-	workerIDs map[int]string
 	done      chan struct{}
 	closeOnce sync.Once
 }
@@ -303,7 +302,6 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 		results:    make(map[int]domexec.Result),
 		statuses:   make(map[int]string),
 		snapshots:  make(map[int]domexec.RunSnapshot),
-		workerIDs:  make(map[int]string),
 		done:       make(chan struct{}),
 	}
 
@@ -311,18 +309,20 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 	c.runs[plan.RunID] = run
 	c.mu.Unlock()
 
-	// Global hooks belong to shard 0 alone; every other shard gets them
-	// stripped so the fixtures are seeded once, not once per pod.
+	// Dispatch every shard with the hooks stripped: the coordinator ran them
+	// once above, so no pod re-seeds the fixtures.
 	dispatched := 0
 	for pos, worker := range shardPlan.Workers {
 		shardIndex := shardPlan.ShardIndexFor(pos)
-		slice := domexec.ApplyShard(plan, domexec.Shard{
+		shard := domexec.Shard{
 			Index: shardIndex, Count: shardPlan.ShardCount, WorkerID: worker.ID,
-		})
-		// Every shard gets hooks stripped and the master's extracted variables
-		// injected — no shard re-runs the setup, all of them can resolve
-		// `from: pre_hook` references.
-		slice = domexec.StripGlobalHooks(slice, plan.PreHookVars)
+		}
+		slice := domexec.ApplyShard(plan, shard)
+		// Every shard gets hooks stripped, the master's extracted variables
+		// injected, and the array-valued variables split into disjoint slices —
+		// no shard re-runs the setup, all of them can resolve `from: pre_hook`
+		// references, and no two shards rotate through the same ids.
+		slice = domexec.StripGlobalHooks(slice, domexec.PartitionPreHookVars(plan.PreHookVars, shard))
 
 		planJSON, marshalErr := json.Marshal(slice)
 		if marshalErr != nil {
@@ -365,9 +365,6 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 			continue
 		}
 
-		run.mu.Lock()
-		run.workerIDs[shardIndex] = worker.ID
-		run.mu.Unlock()
 		c.recordShard(plan.RunID, shardIndex, run.shardCount, worker.ID,
 			domfleet.ShardRunning, startedAt, deadlineSec)
 		dispatched++
@@ -380,13 +377,14 @@ func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlin
 
 	masterPlan := plan
 	if shardPlan.MasterRuns() {
-		masterPlan = domexec.ApplyShard(plan, domexec.Shard{
-			Index: shardPlan.MasterShardIndex, Count: run.shardCount,
-		})
+		masterShard := domexec.Shard{Index: shardPlan.MasterShardIndex, Count: run.shardCount}
+		masterPlan = domexec.ApplyShard(plan, masterShard)
 		// Stripped for the same reason as the workers: the hook already ran
 		// above, and leaving it here would seed the fixtures a second time
-		// underneath shards that are already generating against them.
-		masterPlan = domexec.StripGlobalHooks(masterPlan, plan.PreHookVars)
+		// underneath shards that are already generating against them. The
+		// variables are partitioned the same way, so the master rotates
+		// through its own share of the ids rather than reusing the workers'.
+		masterPlan = domexec.StripGlobalHooks(masterPlan, domexec.PartitionPreHookVars(plan.PreHookVars, masterShard))
 	} else {
 		// The master is not generating load; it still owns the run's lifecycle.
 		masterPlan = domexec.Plan{}
