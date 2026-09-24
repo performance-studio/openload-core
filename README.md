@@ -115,9 +115,10 @@ docker compose up -d postgres clickhouse
 # Backend — from openload_back/
 go run ./cmd/main
 
-# Frontend — from openload_front/
-pip install -r requirements.txt
-reflex run
+# UI — separate repository (openload-ui-reflex)
+#   git clone https://github.com/performance-studio/openload-ui-reflex
+#   cd openload-ui-reflex && pip install -r requirements.txt
+#   BACKEND_URL=http://localhost:8182 reflex run
 ```
 
 ---
@@ -133,15 +134,21 @@ go build -o bin/openload-backend ./cmd/main   # Build binary
 
 The Fiber server listens on [http://localhost:8182](http://localhost:8182).
 
-#### Frontend (Python/Reflex) — from `openload_front/`
+#### UI (Python/Reflex) — in the separate `openload-ui-reflex` repository
+
+The UI is its own repository and a replaceable consumer of this API:
 
 ```bash
+git clone https://github.com/performance-studio/openload-ui-reflex
+cd openload-ui-reflex
 pip install -r requirements.txt
 reflex init      # One-time setup
-reflex run       # Start dev server (auto-compiles on change)
+BACKEND_URL=http://localhost:8182 reflex run
 ```
 
 The Reflex dev server listens on [http://localhost:8180](http://localhost:8180).
+`BACKEND_URL` is the only coupling between the two repositories — see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -399,38 +406,8 @@ openload/
 │   │   └── delivery/http/      # Fiber handlers, router (thin adapter layer)
 │   └── Makefile
 │
-├── openload_front/             # Python frontend (Reflex)
-│   ├── openload/
-│   │   ├── core/
-│   │   │   ├── api/            # Per-domain HTTP clients (_base, analytics, project, scheduled, prepare_data)
-│   │   │   ├── services/       # Service wrappers (analytics, project, scheduled)
-│   │   │   └── protocols/      # Load-test protocol plugins (HTTP, WebSocket, gRPC)
-│   │   ├── shared/
-│   │   │   ├── components/     # Common UI (sidebar, charts, cards, badges, text)
-│   │   │   ├── models/         # Pydantic models (entities, responses, prepare_data, load_test_config)
-│   │   │   ├── utils/          # format_date, parse_query_param, validation helpers
-│   │   │   └── constants/      # Routes, filter values, run statuses
-│   │   ├── states/             # One state class per feature
-│   │   │   ├── analytics_state.py
-│   │   │   ├── app_info_state.py   # 1-second auto-refresh loop; process + API telemetry vars
-│   │   │   ├── compare_state.py / compare_selection_state.py
-│   │   │   ├── dataset_state.py
-│   │   │   ├── load_test_state.py
-│   │   │   ├── prep_data_state.py / prep_data_wizard_state.py
-│   │   │   ├── project_state.py
-│   │   │   ├── run_analytics_state.py
-│   │   │   ├── scheduled_state.py
-│   │   │   └── sidebar_state.py
-│   │   └── pages/              # Thin routing layer
-│   │       ├── analytics/      # Run list
-│   │       ├── analytics_run/  # Single run detail + live polling
-│   │       ├── app_info/       # Admin dashboard (health, live load, resources, 7-day telemetry)
-│   │       ├── compare/        # Side-by-side comparison
-│   │       ├── create_test/    # Load-test wizard (HTTP, WebSocket, gRPC tabs)
-│   │       ├── prepare_data/   # Dataset list, detail, create wizard, route editor
-│   │       ├── project_detail/ / service_detail/
-│   │       └── scheduled_runs/ # List, detail, edit
-│   └── requirements.txt
+├── (the UI that used to be listed here now lives in the separate repository
+│    performance-studio/openload-ui-reflex)
 │
 └── docs/
 ```
