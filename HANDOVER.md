@@ -1,29 +1,42 @@
 # HANDOVER
 
-Everything below happened on this machine, on 2026-09-24. Nothing was done to the original
-`openload` repository — see "Your original repository is untouched" below.
+Everything below happened on this machine, on 2026-09-24.
 
 ## TL;DR
 
 | | |
 |---|---|
-| `performance-studio/openload` | **Frozen and untouched.** The reference copy. |
-| `performance-studio/openload-core` | New. The product (backend, contract, deployment). Private, `main` = the frozen baseline. |
+| `performance-studio/openload` | The original monorepo. **No longer frozen** — see below. |
+| `performance-studio/openload-core` | New. The product (backend, contract, deployment). Private. `main` = the original's `master`; the refactor is on `refactor/pluggable-architecture`. Both pushed. |
 | `performance-studio/openload-ui-reflex` | New. The UI, extracted with its history. Private, `main` pushed. |
 
-The refactor work sits on a branch in `openload-core`, **not yet pushed** — see "Finishing the push".
+Both new repositories now hold the same work as the original — see "Sync verification".
 
 ---
 
-## Your original repository is untouched
+## What happened to the original
 
 | | |
 |---|---|
-| HEAD | `60d6743450006bfc18227d3a325acee6b43d7525` |
-| Branch | `feat/distributed-load-generation` (186 commits total, 51 ahead of `origin/master`) |
-| Working tree | clean apart from three untracked files that were already untracked |
+| `master` | `c35d8b0` — PR #17 merged in |
+| Branches | `feat/composite-runs` (was checked out), `feat/distributed-load-generation` — both fully merged into `master` |
+| Working tree | clean |
 
-Nothing was committed, branched, tagged, stashed or pushed there. Verify:
+Two things were deliberately done there, both at your request:
+
+1. **`4d275ac`** — `docs/plan-ru.md` (the refactoring plan, in Russian) plus three files that had
+   been sitting untracked: `.github/copilot-instructions.md` and the two English plan documents.
+2. **PR #17 merged into `master`**, carrying the composite-runs and fleet work. Before merging,
+   `feat/distributed-load-generation` was merged into `feat/composite-runs`, because PR #17 did not
+   contain the plan document and merging it alone would have left the plan outside `master`.
+
+Every branch in that repository is now fully contained in `master` and can be deleted.
+
+Why this matters: the two new repositories had been cloned from `60d6743`, which was itself two
+commits behind the tip at the time. Those commits arrived here later, via the merge described under
+"Sync verification".
+
+Verify:
 
 ```powershell
 cd c:\Users\flitch\openload
@@ -121,10 +134,10 @@ Confirmed with `docker compose config`: the UI build context resolves to
 ## What changed in `openload-ui-reflex`
 
 Extracted with `git subtree split -P openload_front`, so the **102 commits that touched the UI** are
-preserved and no unrelated history came along. 119 files.
+prePushing (done — kept for reference)
 
-Added what a standalone repository needs, which the monorepo provided implicitly:
-
+Both branches are pushed. `origin` points at the new GitHub repository; `main` there is identical to
+the original's `master`, and the refactor is on `refactor/pluggable-architecture`. To push again
 - `Dockerfile` at the root (was `deployment/Dockerfile.frontend`; the `openload_front/` COPY prefix is
   gone now that this repository is the build context)
 - `Makefile` — one command per intent
@@ -145,8 +158,8 @@ cd c:\Users\flitch\openload-core
 git push -u origin refactor/pluggable-architecture
 ```
 
-Then open a pull request into `main` if you want to review it as a diff — `main` is exactly the
-frozen monorepo state, so the PR shows the whole transformation and nothing else.
+Open a pull request into `main` to review the refactor as a diff: because `main` is exactly the
+original's `master`, that PR shows the whole transformation and nothing else.
 
 ---
 
@@ -158,9 +171,24 @@ Run from `openload-core/openload_back`:
 |---|---|
 | `go build ./...` | clean |
 | `go vet ./...` | clean |
-| `go test ./...` | **all 39 packages pass** |
+| `go test ./...` | **every package passes** |
 | `docker compose config` (both files) | resolves correctly |
 | UI: `ruff check`, `ruff format --check`, `pytest` | clean, 20/20 |
+
+### Sync verification
+
+`openload-core` had been cloned from `60d6743`, two commits behind the tip at the time, so two
+commits of real work were missing from both new repositories. They are merged in now. Proof:
+
+| Check | Result |
+|---|---|
+| `openload-core` `main` vs the original's `master` | **empty diff — byte-identical** |
+| Refactor branch vs the original's `master` | 144 files, +919 / −25022 — all of it intentional: the ports refactor, the UI removal, the compose rewiring, the docs and CI |
+| UI repo vs the original's `openload_front/` | 119 upstream files, **none missing**; 6 extra, all of them the new scaffolding (`Dockerfile`, `Makefile`, `README.md`, `AGENTS.md`, `.dockerignore`, CI workflow) |
+
+The two files both sides had changed — `application/analytics/usecase.go` and
+`infrastructure/fleet/coordinator.go` — auto-merged, and both change-sets are present. The upstream
+commit's own tests are part of the suite that passes, which is what validates that resolution.
 
 ---
 
