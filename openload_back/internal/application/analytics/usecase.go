@@ -19,9 +19,6 @@ import (
 	domdataset "openload-backend/internal/domain/dataset"
 	domexec "openload-backend/internal/domain/execution"
 	domfleet "openload-backend/internal/domain/fleet"
-	infraexec "openload-backend/internal/infrastructure/execution"
-	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
-	infrafleet "openload-backend/internal/infrastructure/fleet"
 )
 
 func setHasReport(run *domanalytics.Run, hasHistory bool) {
@@ -70,9 +67,9 @@ func (c *errorPageCache) set(key string, result map[string]interface{}) {
 type Usecase struct {
 	repo             domanalytics.Repository
 	tsRepo           domanalytics.TimeSeriesRepository
-	runners          *infraexec.Registry
-	contextManager   *infraexec.RunContextManager
-	progressRegistry *infraexec.ProgressRegistry
+	runners          domexec.RunnerLookup
+	contextManager   domexec.RunController
+	progressRegistry domexec.ProgressSource
 	datasetRepo      domdataset.Repository
 	archiver         domanalytics.RunArchiver
 	errorPageCache   *errorPageCache
@@ -80,10 +77,10 @@ type Usecase struct {
 	// coordinator spreads runs across the worker fleet. Nil on a plain
 	// single-pod deployment, in which case every run takes the original
 	// in-process path untouched.
-	coordinator *infrafleet.Coordinator
+	coordinator domfleet.Coordinator
 }
 
-func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners *infraexec.Registry, contextManager *infraexec.RunContextManager, progressRegistry *infraexec.ProgressRegistry, datasetRepo domdataset.Repository, archiver domanalytics.RunArchiver) *Usecase {
+func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository, runners domexec.RunnerLookup, contextManager domexec.RunController, progressRegistry domexec.ProgressSource, datasetRepo domdataset.Repository, archiver domanalytics.RunArchiver) *Usecase {
 	return &Usecase{
 		repo:             repo,
 		tsRepo:           tsRepo,
@@ -101,7 +98,7 @@ func New(repo domanalytics.Repository, tsRepo domanalytics.TimeSeriesRepository,
 //
 // Kept out of New so every existing caller — and every existing test —
 // continues to construct a non-distributed use case with no changes.
-func (u *Usecase) WithCoordinator(c *infrafleet.Coordinator) *Usecase {
+func (u *Usecase) WithCoordinator(c domfleet.Coordinator) *Usecase {
 	u.coordinator = c
 	return u
 }
@@ -849,7 +846,7 @@ func (u *Usecase) execute(ctx context.Context, runner domexec.Runner, plan domex
 // mirrorMasterSnapshots republishes the master's own live progress into the
 // coordinator once per second, so the merged progress endpoint reports the whole
 // run rather than only the workers' share. Returns a channel to close when done.
-func (u *Usecase) mirrorMasterSnapshots(runID string, handle *infrafleet.RunHandle) chan struct{} {
+func (u *Usecase) mirrorMasterSnapshots(runID string, handle domfleet.RunHandle) chan struct{} {
 	stop := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(time.Second)
@@ -872,9 +869,9 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	// Convert routes to request stats
 	requestStats := make([]domanalytics.RequestStat, 0, len(result.Routes))
 	for _, route := range result.Routes {
-		preferredTimes := infraexec.PreferredLatencyTimes(route.MessageTimesMS, route.HandshakeTimesMS, route.ResponseTimesMS)
-		preferredPassTimes := infraexec.PreferredLatencyTimes(route.PassMessageTimesMS, route.PassHandshakeTimesMS, route.PassResponseTimesMS)
-		preferredFailTimes := infraexec.PreferredLatencyTimes(route.FailMessageTimesMS, route.FailHandshakeTimesMS, route.FailResponseTimesMS)
+		preferredTimes := domexec.PreferredLatencyTimes(route.MessageTimesMS, route.HandshakeTimesMS, route.ResponseTimesMS)
+		preferredPassTimes := domexec.PreferredLatencyTimes(route.PassMessageTimesMS, route.PassHandshakeTimesMS, route.PassResponseTimesMS)
+		preferredFailTimes := domexec.PreferredLatencyTimes(route.FailMessageTimesMS, route.FailHandshakeTimesMS, route.FailResponseTimesMS)
 		// Calculate all percentiles in one sort pass
 		percData := percentiles(preferredTimes, 50, 66, 75, 80, 90, 95, 98, 99, 99.9, 99.99, 100)
 
@@ -959,9 +956,9 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	// Convert history to time-series records
 	historyData := make([]domanalytics.HistoryData, 0, len(result.History))
 	for _, point := range result.History {
-		preferredTimes := infraexec.PreferredLatencyTimes(point.MessageTimesMS, point.HandshakeTimesMS, point.ResponseTimesMS)
-		preferredPassTimes := infraexec.PreferredLatencyTimes(point.PassMessageTimesMS, point.PassHandshakeTimesMS, point.PassResponseTimesMS)
-		preferredFailTimes := infraexec.PreferredLatencyTimes(point.FailMessageTimesMS, point.FailHandshakeTimesMS, point.FailResponseTimesMS)
+		preferredTimes := domexec.PreferredLatencyTimes(point.MessageTimesMS, point.HandshakeTimesMS, point.ResponseTimesMS)
+		preferredPassTimes := domexec.PreferredLatencyTimes(point.PassMessageTimesMS, point.PassHandshakeTimesMS, point.PassResponseTimesMS)
+		preferredFailTimes := domexec.PreferredLatencyTimes(point.FailMessageTimesMS, point.FailHandshakeTimesMS, point.FailResponseTimesMS)
 		historyData = append(historyData, domanalytics.HistoryData{
 			RunID:            run.ID,
 			Timestamp:        point.Timestamp,
@@ -1046,7 +1043,7 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 	for _, route := range result.Routes {
 		totalRequests += route.Requests
 		totalFailures += route.Failures
-		allTimes = append(allTimes, infraexec.PreferredLatencyTimes(route.MessageTimesMS, route.HandshakeTimesMS, route.ResponseTimesMS)...)
+		allTimes = append(allTimes, domexec.PreferredLatencyTimes(route.MessageTimesMS, route.HandshakeTimesMS, route.ResponseTimesMS)...)
 	}
 
 	run.Status = result.Status
@@ -1068,8 +1065,7 @@ func buildRouteDefinition(r RouteDefinitionRequest) (domexec.RouteDefinition, er
 	extractors := make([]domexec.Extractor, len(r.Extractors))
 	for i, e := range r.Extractors {
 		// Validate extractor rule at config time (fail fast, prevent ReDoS at runtime)
-		seqExt := seqpkg.Extractor{Source: e.Source, Rule: e.Rule, VarName: e.VarName}
-		if err := seqExt.ValidateRule(); err != nil {
+		if err := domexec.ValidateExtractorRule(e.Source, e.Rule); err != nil {
 			return domexec.RouteDefinition{}, fmt.Errorf("invalid extractor %q: %w", e.VarName, err)
 		}
 		extractors[i] = domexec.Extractor{Source: e.Source, Rule: e.Rule, VarName: e.VarName}

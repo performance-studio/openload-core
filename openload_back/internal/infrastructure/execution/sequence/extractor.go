@@ -7,6 +7,8 @@ import (
 	"strconv"
 
 	"github.com/PaesslerAG/jsonpath"
+
+	domexec "openload-backend/internal/domain/execution"
 )
 
 // Extractor extracts values from HTTP responses using JSONPath or regex.
@@ -18,20 +20,19 @@ type Extractor struct {
 	compiledRegex *regexp.Regexp
 }
 
-// ValidateRule validates the extractor rule (must be valid regex or JSONPath).
-// Call this at config time to catch errors early and prevent ReDoS at runtime.
+// ValidateRule validates the extractor rule (must be valid regex or JSONPath)
+// and caches the compiled regex for Extract.
+//
+// The rule is validated by the domain (domain/execution), so config-time
+// validation is one code path whether it is reached from here or from a use
+// case. Call this at config time to catch errors early and prevent ReDoS at
+// runtime.
 func (e *Extractor) ValidateRule() error {
-	if len(e.Rule) > 10000 {
-		return fmt.Errorf("rule too long (max 10000 chars, got %d)", len(e.Rule))
+	compiled, err := domexec.CompileExtractorRule(e.Source, e.Rule)
+	if err != nil {
+		return err
 	}
-	// Attempt to compile as regex to catch syntax errors early
-	if e.Source == "header" || e.Source == "body" {
-		compiled, err := regexp.Compile(e.Rule)
-		if err != nil {
-			return fmt.Errorf("invalid regex rule: %w", err)
-		}
-		e.compiledRegex = compiled
-	}
+	e.compiledRegex = compiled
 	return nil
 }
 

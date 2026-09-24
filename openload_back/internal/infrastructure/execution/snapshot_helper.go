@@ -77,19 +77,6 @@ type HistoryBucketInput struct {
 	FailMessageTimesMS   []float64
 }
 
-// PreferredLatencyTimes returns the most-specific latency slice available.
-// For WebSocket routes: message times > handshake times > raw response times.
-// For HTTP routes all three are the same slice, so fallback is always returned.
-func PreferredLatencyTimes(messageTimes, handshakeTimes, fallbackTimes []float64) []float64 {
-	if len(messageTimes) > 0 {
-		return messageTimes
-	}
-	if len(handshakeTimes) > 0 {
-		return handshakeTimes
-	}
-	return fallbackTimes
-}
-
 // BuildSnapshot builds a RunSnapshot from pre-copied accumulator data.
 // All sorting and percentile computation happens here, outside any lock.
 func BuildSnapshot(elapsed, durationSec int, routes []RouteSnapshotInput, historyBuckets map[int]*HistoryBucketInput) domexec.RunSnapshot {
@@ -100,7 +87,7 @@ func BuildSnapshot(elapsed, durationSec int, routes []RouteSnapshotInput, histor
 	for _, r := range routes {
 		totalRequests += r.Requests
 		totalFailures += r.Failures
-		selectedTimes := PreferredLatencyTimes(r.MessageTimesMS, r.HandshakeTimesMS, r.ResponseTimesMS)
+		selectedTimes := domexec.PreferredLatencyTimes(r.MessageTimesMS, r.HandshakeTimesMS, r.ResponseTimesMS)
 		p99 := 0.0
 		if len(selectedTimes) > 0 {
 			p99 = Percentile(selectedTimes, 99)
@@ -142,9 +129,9 @@ func BuildSnapshot(elapsed, durationSec int, routes []RouteSnapshotInput, histor
 			reqPerSec = float64(bucket.Requests)
 			failPerSec = float64(bucket.Failures)
 		}
-		selectedTimes := PreferredLatencyTimes(bucket.MessageTimesMS, bucket.HandshakeTimesMS, bucket.ResponseTimesMS)
-		selectedPassTimes := PreferredLatencyTimes(bucket.PassMessageTimesMS, bucket.PassHandshakeTimesMS, bucket.PassResponseTimesMS)
-		selectedFailTimes := PreferredLatencyTimes(bucket.FailMessageTimesMS, bucket.FailHandshakeTimesMS, bucket.FailResponseTimesMS)
+		selectedTimes := domexec.PreferredLatencyTimes(bucket.MessageTimesMS, bucket.HandshakeTimesMS, bucket.ResponseTimesMS)
+		selectedPassTimes := domexec.PreferredLatencyTimes(bucket.PassMessageTimesMS, bucket.PassHandshakeTimesMS, bucket.PassResponseTimesMS)
+		selectedFailTimes := domexec.PreferredLatencyTimes(bucket.FailMessageTimesMS, bucket.FailHandshakeTimesMS, bucket.FailResponseTimesMS)
 		p50, p75, p95, p99 := 0.0, 0.0, 0.0, 0.0
 		if len(selectedTimes) > 0 {
 			p50 = Percentile(selectedTimes, 50)

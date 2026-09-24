@@ -574,7 +574,7 @@ func (a *runAccumulator) toResult() domexec.Result {
 	slaFailed := 0
 
 	for _, routeMetrics := range merged {
-		preferredTimes := infraexec.PreferredLatencyTimes(routeMetrics.MessageTimes, routeMetrics.HandshakeTimes, routeMetrics.ResponseTimes)
+		preferredTimes := domexec.PreferredLatencyTimes(routeMetrics.MessageTimes, routeMetrics.HandshakeTimes, routeMetrics.ResponseTimes)
 		result := domexec.RouteResult{
 			Method:               routeMetrics.Method,
 			Path:                 routeMetrics.Path,

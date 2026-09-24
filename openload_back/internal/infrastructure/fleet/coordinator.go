@@ -258,7 +258,11 @@ func (c *Coordinator) RegisterWorker(req domfleet.RegisterRequest) *domfleet.Wor
 // The master's own shard is deliberately executed by the caller rather than
 // here: it goes through the same runner path as a single-process run, so the
 // non-distributed code path stays the one that is exercised in every test.
-func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlineSec int) (domexec.Plan, *RunHandle, error) {
+//
+// Returns the domfleet.RunHandle port, not the concrete type, so callers can
+// depend on the interface: *RunHandle is an implementation detail of this
+// package that nothing outside it names.
+func (c *Coordinator) Distribute(ctx context.Context, plan domexec.Plan, deadlineSec int) (domexec.Plan, domfleet.RunHandle, error) {
 	shardPlan, err := c.Plan(plan)
 	if err != nil {
 		return domexec.Plan{}, nil, err
