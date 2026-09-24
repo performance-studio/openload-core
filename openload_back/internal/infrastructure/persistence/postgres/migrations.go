@@ -9,7 +9,6 @@ import (
 	domproj "openload-backend/internal/domain/project"
 	domscheduled "openload-backend/internal/domain/scheduled"
 	domseq "openload-backend/internal/domain/sequence"
-	infraapimetrics "openload-backend/internal/infrastructure/apimetrics"
 
 	"gorm.io/gorm"
 )
@@ -25,7 +24,6 @@ func Migrate(db *gorm.DB) error {
 		&domscheduled.ScheduledRun{},
 		&domseq.Sequence{},
 		&domdataset.Dataset{},
-		&infraapimetrics.APIRequestLog{},
 		&domfleet.ShardRecord{},
 	); err != nil {
 		return err
@@ -56,9 +54,8 @@ func Migrate(db *gorm.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_datasets_status ON datasets(status)`,
 		// runs.archived_at — used by retention and archival eligibility queries
 		`CREATE INDEX IF NOT EXISTS idx_runs_archived_at ON runs(archived_at)`,
-		// api_request_logs — 7-day range scans and status-code grouping
-		`CREATE INDEX IF NOT EXISTS idx_api_request_logs_created_at  ON api_request_logs(created_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_api_request_logs_status_code ON api_request_logs(status_code)`,
+		// api_request_logs is migrated by apimetrics.Migrate — this package does
+		// not own that table.
 		// scheduled_runs.is_active — polled every tick by the scheduler
 		`CREATE INDEX IF NOT EXISTS idx_scheduled_runs_is_active ON scheduled_runs(is_active)`,
 		// shard_records — (run_id, shard_index) is the upsert conflict target,

@@ -67,6 +67,13 @@ func main() {
 		log.Fatalw("migrate database", "error", err)
 	}
 
+	// The telemetry collector owns the api_request_logs table, so it owns its
+	// migration: persistence/postgres no longer needs to know it exists. This
+	// must run before NewCollector starts its cleanup loop against that table.
+	if err := infraapimetrics.Migrate(db); err != nil {
+		log.Fatalw("migrate api metrics table", "error", err)
+	}
+
 	// ClickHouse setup
 	chDB, err := database.OpenClickHouse(cfg.ClickHouseURL)
 	if err != nil {
