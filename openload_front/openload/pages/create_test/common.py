@@ -135,7 +135,14 @@ def route_item_change(
     collection: str,
     item_index: int,
     field: str,
+    hook_context: dict | None = None,
 ):
+    """Return a lambda that updates a key-value item, dispatching to hook or active-scenario state."""
+    if hook_context is not None:
+        is_pre = hook_context["is_pre"]
+        return lambda value: LoadTestState.update_hook_route_item(  # type: ignore[reportCallIssue]
+            is_pre, route_index, collection, item_index, field, value
+        )
     return lambda value: LoadTestState.update_active_route_item(  # type: ignore[reportCallIssue]
         route_index,
         collection,
@@ -151,14 +158,22 @@ def key_value_editor(
     title: str,
     helper: str,
     items: Any,
+    hook_context: dict | None = None,
 ) -> rx.Component:
+    """Key-value editor for headers, query params, path params, and body fields.
+    When hook_context is provided (e.g. {"is_pre": True}), dispatches to hook
+    state methods instead of active-scenario methods.
+    """
+    is_hook = hook_context is not None
+    is_pre = hook_context["is_pre"] if is_hook else False
+
     def item_row(item: Any, item_index: int) -> rx.Component:
         return rx.vstack(
             rx.hstack(
                 rx.input(
                     value=item.key,
                     placeholder="key",
-                    on_change=route_item_change(route_index, collection, item_index, "key"),
+                    on_change=route_item_change(route_index, collection, item_index, "key", hook_context),
                     flex="1",
                 ),
                 rx.cond(
@@ -179,7 +194,7 @@ def key_value_editor(
                     rx.input(
                         value=item.value,
                         placeholder="value",
-                        on_change=route_item_change(route_index, collection, item_index, "value"),
+                        on_change=route_item_change(route_index, collection, item_index, "value", hook_context),
                         flex="2",
                     ),
                 ),
@@ -188,9 +203,9 @@ def key_value_editor(
                     size="2",
                     variant="soft",
                     color_scheme="red",
-                    on_click=LoadTestState.remove_active_route_item(  # type: ignore[reportCallIssue]
-                        route_index, collection, item_index
-                    ),
+                    on_click=LoadTestState.remove_hook_route_item(is_pre, route_index, collection, item_index)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.remove_active_route_item(route_index, collection, item_index),  # type: ignore[reportCallIssue]
                 ),
                 width="100%",
                 align="center",
@@ -252,7 +267,9 @@ def key_value_editor(
                     "Add",
                     size="2",
                     variant="soft",
-                    on_click=LoadTestState.add_active_route_item(route_index, collection),  # type: ignore[reportCallIssue]
+                    on_click=LoadTestState.add_hook_route_item(is_pre, route_index, collection)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.add_active_route_item(route_index, collection),  # type: ignore[reportCallIssue]
                 ),
                 spacing="2",
             ),
@@ -280,7 +297,12 @@ def key_value_editor(
     )
 
 
-def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = None) -> rx.Component:
+def body_payload_editor(
+    route_index: int, body_payload: Any, body_params: Any = None, hook_context: dict | None = None
+) -> rx.Component:
+    is_hook = hook_context is not None
+    is_pre = hook_context["is_pre"] if is_hook else False
+
     def body_param_chip(param: Any, idx: int) -> rx.Component:
         return rx.hstack(
             rx.badge(
@@ -293,7 +315,9 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
                 size="1",
                 variant="ghost",
                 color_scheme="red",
-                on_click=LoadTestState.remove_active_body_param(route_index, idx),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.remove_hook_body_param(is_pre, route_index, idx)  # type: ignore[reportCallIssue]
+                if is_hook
+                else LoadTestState.remove_active_body_param(route_index, idx),  # type: ignore[reportCallIssue]
             ),
             spacing="1",
             align="center",
@@ -304,19 +328,29 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
             rx.input(
                 value=item.key,
                 placeholder="key",
-                on_change=lambda val: LoadTestState.update_active_body_field(route_index, item_index, "key", val),  # type: ignore[reportCallIssue]
+                on_change=lambda val: (
+                    LoadTestState.update_hook_body_field(is_pre, route_index, item_index, "key", val)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_body_field(route_index, item_index, "key", val)
+                ),  # type: ignore[reportCallIssue]
             ),
             rx.input(
                 value=item.value,
                 placeholder="value",
-                on_change=lambda val: LoadTestState.update_active_body_field(route_index, item_index, "value", val),  # type: ignore[reportCallIssue]
+                on_change=lambda val: (
+                    LoadTestState.update_hook_body_field(is_pre, route_index, item_index, "value", val)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.update_active_body_field(route_index, item_index, "value", val)
+                ),  # type: ignore[reportCallIssue]
             ),
             rx.icon_button(
                 rx.icon("trash-2"),
                 size="2",
                 variant="soft",
                 color_scheme="red",
-                on_click=LoadTestState.remove_active_body_field(route_index, item_index),  # type: ignore[reportCallIssue]
+                on_click=LoadTestState.remove_hook_body_field(is_pre, route_index, item_index)  # type: ignore[reportCallIssue]
+                if is_hook
+                else LoadTestState.remove_active_body_field(route_index, item_index),  # type: ignore[reportCallIssue]
             ),
             width="100%",
             align="center",
@@ -371,7 +405,11 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
             rx.select(
                 BODY_CONTENT_TYPE_OPTIONS,
                 value=body_payload.content_type,
-                on_change=lambda val: LoadTestState.set_active_body_content_type(route_index, val),  # type: ignore[reportCallIssue]
+                on_change=lambda val: (
+                    LoadTestState.set_hook_body_content_type(is_pre, route_index, val)  # type: ignore[reportCallIssue]
+                    if is_hook
+                    else LoadTestState.set_active_body_content_type(route_index, val)
+                ),  # type: ignore[reportCallIssue]
                 width="100%",
             ),
         ),
@@ -397,7 +435,11 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
                         min_height="180px",
                         width="100%",
                         resize="both",
-                        on_change=lambda val: LoadTestState.set_active_body_text(route_index, val),  # type: ignore[reportCallIssue]
+                        on_change=lambda val: (
+                            LoadTestState.set_hook_body_text(is_pre, route_index, val)  # type: ignore[reportCallIssue]
+                            if is_hook
+                            else LoadTestState.set_active_body_text(route_index, val)
+                        ),  # type: ignore[reportCallIssue]
                         placeholder='{"id": $id, "status": $status}',
                     ),
                     rx.text(
@@ -441,7 +483,9 @@ def body_payload_editor(route_index: int, body_payload: Any, body_params: Any = 
                             "Add Field",
                             size="2",
                             variant="soft",
-                            on_click=LoadTestState.add_active_body_field(route_index),  # type: ignore[reportCallIssue]
+                            on_click=LoadTestState.add_hook_body_field(is_pre, route_index)  # type: ignore[reportCallIssue]
+                            if is_hook
+                            else LoadTestState.add_active_body_field(route_index),  # type: ignore[reportCallIssue]
                         ),
                         spacing="2",
                     ),
@@ -618,3 +662,266 @@ def import_dialog(route_index: int) -> rx.Component:
         ),
         is_open=(LoadTestState.import_dialog_for_route == route_index),
     )
+
+
+# ── Global Hook Editor ────────────────────────────────────────────────────────
+
+
+def global_hook_editor(is_pre: bool) -> rx.Component:
+    """Editor card for a global pre-hook or post-hook.
+    Only visible when Main scenario is active AND the hook toggle is on.
+    Global hooks execute exactly once per entire test run (not per-VU).
+    Wrapped in an accordion so the editor can be collapsed/folded.
+    """
+    label = "Global Pre-Hook (setup)" if is_pre else "Global Post-Hook (cleanup)"
+    color = "orange" if is_pre else "blue"
+    description = (
+        "Runs ONCE before any virtual users start. Use this to seed data, "
+        "publish to Kafka, or prepare topology. If it fails, the whole test is aborted."
+        if is_pre
+        else "Runs ONCE after all virtual users finish. Use this to clean up seeded data. "
+        "Failure is non-fatal — a warning is logged but the test result is unaffected."
+    )
+
+    # Visible only when Main is active AND the toggle is enabled.
+    is_visible = rx.cond(
+        is_pre,
+        LoadTestState.global_pre_hook_enabled & LoadTestState.active_is_main,
+        LoadTestState.global_post_hook_enabled & LoadTestState.active_is_main,
+    )
+
+    # Build the editor content (shared between accordion modes)
+    editor_content = rx.vstack(
+        # Target URL
+        rx.vstack(
+            rx.text("Target URL", size="2", weight="bold"),
+            rx.text(
+                "The HTTP service to call (may differ from the main test target).",
+                size="1",
+                color=rx.color("gray", 10),
+            ),
+            rx.input(
+                value=rx.cond(
+                    is_pre,
+                    LoadTestState.global_pre_hook.target_url,
+                    LoadTestState.global_post_hook.target_url,
+                ),
+                placeholder="http://example.com/seed",
+                on_change=LoadTestState.set_pre_hook_target_url if is_pre else LoadTestState.set_post_hook_target_url,
+                width="100%",
+            ),
+            spacing="1",
+            width="100%",
+        ),
+        # Timeout + retry_count + abort
+        rx.hstack(
+            rx.vstack(
+                rx.text("Timeout (seconds)", size="2", weight="bold"),
+                rx.text("Max wait per route; 0 = default 30s.", size="1", color=rx.color("gray", 10)),
+                rx.input(
+                    value=rx.cond(
+                        is_pre,
+                        LoadTestState.global_pre_hook.timeout_seconds.to_string(),
+                        LoadTestState.global_post_hook.timeout_seconds.to_string(),
+                    ),
+                    placeholder="30",
+                    type="number",
+                    on_change=LoadTestState.set_pre_hook_timeout if is_pre else LoadTestState.set_post_hook_timeout,
+                    width="100px",
+                ),
+                spacing="1",
+            ),
+            rx.vstack(
+                rx.text("Retry Count", size="2", weight="bold"),
+                rx.text("Retries per route on failure; 0 = no retry.", size="1", color=rx.color("gray", 10)),
+                rx.input(
+                    value=rx.cond(
+                        is_pre,
+                        LoadTestState.global_pre_hook.retry_count.to_string(),
+                        LoadTestState.global_post_hook.retry_count.to_string(),
+                    ),
+                    placeholder="0",
+                    type="number",
+                    on_change=lambda v: LoadTestState.set_hook_retry_count(is_pre, v),  # type: ignore[reportCallIssue]
+                    width="100px",
+                ),
+                spacing="1",
+            ),
+            rx.cond(
+                is_pre,
+                rx.vstack(
+                    rx.text("Abort on failure", size="2", weight="bold"),
+                    rx.text("If ON: pre-hook failure stops the test.", size="1", color=rx.color("gray", 10)),
+                    rx.switch(
+                        checked=LoadTestState.global_pre_hook.abort_on_failure,
+                        on_change=LoadTestState.set_pre_hook_abort,
+                    ),
+                    spacing="1",
+                    align="center",
+                ),
+            ),
+            rx.spacer(),
+            spacing="4",
+            align="end",
+        ),
+        rx.divider(),
+        # Routes
+        rx.hstack(
+            rx.text("Routes", size="3", weight="bold"),
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=14),
+                "+ Route",
+                size="2",
+                variant="soft",
+                color_scheme="green",
+                on_click=lambda: LoadTestState.add_hook_route(is_pre),  # type: ignore[reportCallIssue]
+            ),
+            align="center",
+            width="100%",
+        ),
+        rx.text(
+            "HTTP routes executed in order. Extractors capture variables for use in main routes via {{var}} or from:pre_hook.",
+            size="1",
+            color=rx.color("gray", 10),
+        ),
+        rx.cond(
+            is_pre,
+            rx.foreach(
+                LoadTestState.global_pre_hook.http_routes,
+                lambda route, idx: hook_route_editor(is_pre=True, route=route, idx=idx),
+            ),
+            rx.foreach(
+                LoadTestState.global_post_hook.http_routes,
+                lambda route, idx: hook_route_editor(is_pre=False, route=route, idx=idx),
+            ),
+        ),
+        spacing="3",
+        width="100%",
+    )
+
+    return rx.cond(
+        is_visible,
+        rx.accordion.root(
+            rx.accordion.item(
+                header=rx.hstack(
+                    rx.icon("zap", size=16, color=rx.color(color, 10)),
+                    rx.text(label, size="3", weight="bold", color=rx.color(color, 10)),
+                    rx.spacer(),
+                    rx.badge("one-shot", variant="soft", color_scheme=color),
+                    spacing="2",
+                    align="center",
+                    width="100%",
+                ),
+                content=rx.vstack(
+                    rx.text(description, size="2", color=rx.color("gray", 10)),
+                    rx.divider(),
+                    editor_content,
+                    spacing="3",
+                    width="100%",
+                ),
+                value=f"hook_{'pre' if is_pre else 'post'}",
+            ),
+            collapsible=True,
+            variant="ghost",
+            width="100%",
+            default_value=f"hook_{'pre' if is_pre else 'post'}",
+        ),
+    )
+
+
+def hook_route_editor(is_pre: bool, route: Any, idx: Any) -> rx.Component:
+    """Single route row inside a global hook editor — full editor matching main route capabilities."""
+    from .http_tab import extract_inject_editor  # lazy import to avoid circular dependency
+
+    hc = {"is_pre": is_pre}
+
+    return rx.card(
+        rx.vstack(
+            # Header row: badge, method, path, remove
+            rx.hstack(
+                rx.badge(f"#{idx.to_string()}", variant="soft", color_scheme="gray"),
+                rx.select(
+                    ["GET", "POST", "PUT", "PATCH", "DELETE"],
+                    value=route.method,
+                    on_change=_hook_update(is_pre, idx, "method"),
+                    width="100px",
+                ),
+                rx.input(
+                    value=route.path,
+                    placeholder="/api/seed",
+                    on_change=_hook_update(is_pre, idx, "path"),
+                    flex="2",
+                ),
+                rx.icon_button(
+                    rx.icon("trash-2"),
+                    size="2",
+                    variant="soft",
+                    color_scheme="red",
+                    on_click=_hook_remove(is_pre, idx),
+                ),
+                spacing="2",
+                align="center",
+                width="100%",
+            ),
+            # Expected status
+            rx.hstack(
+                top_field(
+                    "Expected Status",
+                    "HTTP status code that means success.",
+                    rx.input(
+                        value=route.expected_status_code,
+                        placeholder="200",
+                        type="number",
+                        min="100",
+                        max="599",
+                        on_change=_hook_update(is_pre, idx, "expected_status_code"),
+                        width="90px",
+                    ),
+                ),
+                rx.spacer(),
+                spacing="3",
+                align="end",
+                width="100%",
+            ),
+            # Headers
+            key_value_editor(
+                idx,
+                "headers",
+                "Headers",
+                "Optional request headers for this hook route.",
+                route.headers,
+                hook_context=hc,
+            ),
+            # Query params
+            key_value_editor(
+                idx,
+                "query_params",
+                "Query Params",
+                "Optional query params to append to the URL.",
+                route.query_params,
+                hook_context=hc,
+            ),
+            # Body
+            body_payload_editor(idx, route.body_payload, route.body_params, hook_context=hc),
+            # Extractors / Injections / Validators
+            extract_inject_editor(idx, route, hook_context=hc),
+            spacing="3",
+            width="100%",
+        ),
+        width="100%",
+        padding="1rem",
+    )
+
+
+# ── Hook route helper factories (plain functions, NOT state methods) ──────────
+
+
+def _hook_update(is_pre: bool, idx: Any, field: str):
+    """Return a lambda that updates a hook route field via the generic update_hook_route."""
+    return lambda v: LoadTestState.update_hook_route(is_pre, idx, field, v)  # type: ignore[reportCallIssue]
+
+
+def _hook_remove(is_pre: bool, idx: Any):
+    """Return a lambda that removes a hook route."""
+    return lambda: LoadTestState.remove_hook_route(is_pre, idx)  # type: ignore[reportCallIssue]

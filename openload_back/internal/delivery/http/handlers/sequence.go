@@ -1,9 +1,9 @@
 package handlers
 
 import (
+	"github.com/gofiber/fiber/v3"
 	appseq "openload-backend/internal/application/sequence"
 	domanalytics "openload-backend/internal/domain/analytics"
-	"github.com/gofiber/fiber/v3"
 )
 
 // SequenceHandler handles HTTP requests for sequences.
@@ -108,14 +108,14 @@ func (h *SequenceHandler) RunSequence(c fiber.Ctx) error {
 	}
 
 	var req struct {
-		Name           string `json:"name"`
-		LoadProfile    string `json:"load_profile"`
-		LoadMode       string `json:"load_mode"`
-		LoadValue      int    `json:"load_value"`
-		RampUpSeconds  int    `json:"ramp_up_seconds"`
-		DurationSeconds int   `json:"duration_seconds"`
-		ProjectIID     string `json:"project_iid,omitempty"`
-		ServiceIID     string `json:"service_iid,omitempty"`
+		Name            string `json:"name"`
+		LoadProfile     string `json:"load_profile"`
+		LoadMode        string `json:"load_mode"`
+		LoadValue       int    `json:"load_value"`
+		RampUpSeconds   int    `json:"ramp_up_seconds"`
+		DurationSeconds int    `json:"duration_seconds"`
+		ProjectIID      string `json:"project_iid,omitempty"`
+		ServiceIID      string `json:"service_iid,omitempty"`
 	}
 	if err := c.Bind().JSON(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"detail": "invalid request body"})

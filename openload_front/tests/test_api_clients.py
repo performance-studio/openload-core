@@ -3,8 +3,6 @@
 from unittest.mock import MagicMock, patch
 
 import httpx
-import pytest
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -116,6 +114,24 @@ class TestAnalyticsClientGetRun:
             result = AnalyticsAPIClient.get_run("run_missing")
 
         assert result is None
+
+
+class TestRunEntityKindNormalization:
+    """RunEntity must normalise protocol kinds used by analytics views."""
+
+    def test_ws_alias_normalises_to_websocket(self):
+        from openload.shared.models import RunEntity
+
+        entity = RunEntity.model_validate({"run_id": "run_1", "name": "WS run", "kind": "ws"})
+
+        assert entity.kind == "websocket"
+
+    def test_missing_kind_defaults_to_http(self):
+        from openload.shared.models import RunEntity
+
+        entity = RunEntity.model_validate({"run_id": "run_2", "name": "Default run"})
+
+        assert entity.kind == "http"
 
 
 class TestAnalyticsClientBatchGetRuns:

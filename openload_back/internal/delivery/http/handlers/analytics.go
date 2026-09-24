@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"errors"
 	"strconv"
 
 	appanalytics "openload-backend/internal/application/analytics"
 	appproj "openload-backend/internal/application/project"
 	domanalytics "openload-backend/internal/domain/analytics"
+	domfleet "openload-backend/internal/domain/fleet"
 	infraexec "openload-backend/internal/infrastructure/execution"
 
 	"github.com/gofiber/fiber/v3"
@@ -83,6 +85,25 @@ func (h *AnalyticsHandler) GetRunRequestStats(c fiber.Ctx) error {
 		return WriteError(c, err)
 	}
 	return c.JSON(stats)
+}
+
+// GetRunShards returns the per-shard breakdown of a distributed run.
+//
+// A single-process run has no shards, which is not an error condition — it
+// answers with an empty list and distributed:false so the UI can simply not
+// draw the panel.
+func (h *AnalyticsHandler) GetRunShards(c fiber.Ctx) error {
+	runID := c.Params("run_id")
+
+	shards, err := h.usecase.GetRunShards(runID)
+	if err != nil {
+		if errors.Is(err, domfleet.ErrRunNotDistributed) {
+			return c.JSON(fiber.Map{"distributed": false, "shards": []any{}})
+		}
+		return WriteError(c, err)
+	}
+
+	return c.JSON(fiber.Map{"distributed": true, "shards": shards})
 }
 
 func (h *AnalyticsHandler) GetRunErrorEvents(c fiber.Ctx) error {
@@ -186,6 +207,11 @@ func (h *AnalyticsHandler) CancelRun(c fiber.Ctx) error {
 			fiber.Map{"detail": "run is not in running state"},
 		)
 	}
+
+	// Stop the fleet first. The master's own context is cancelled below, but
+	// the workers hold their own contexts and would otherwise keep generating
+	// against a run nobody is recording.
+	h.usecase.CancelOnFleet(runID)
 
 	// Cancel the run execution
 	if !h.contextManager.Cancel(runID) {

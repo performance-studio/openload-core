@@ -4,7 +4,7 @@ import reflex as rx
 
 from ...core.protocols import get_protocol
 from ...states import LoadTestState
-from .common import top_field
+from .common import global_hook_editor, top_field
 from .http_tab import (
     global_load_config_card,
     run_type_card,
@@ -266,6 +266,8 @@ def grpc_tab() -> rx.Component:
     """gRPC load test tab."""
     return rx.vstack(
         scenarios_tab_bar(),
+        global_hook_editor(is_pre=True),
+        global_hook_editor(is_pre=False),
         grpc_scenario_config_card(),
         grpc_info_card(),
         grpc_routes_card(),
@@ -273,7 +275,7 @@ def grpc_tab() -> rx.Component:
         warmup_settings_card(),
         run_type_card(),
         grpc_payload_card(),
-        submission_card(),
+        submission_card(can_submit=LoadTestState.can_submit),
         spacing="4",
         width="100%",
         align="start",

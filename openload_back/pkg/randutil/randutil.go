@@ -1,21 +1,14 @@
 package randutil
 
 import (
-	"fmt"
 	"math/rand"
+	"uuid"
 )
 
-// GenerateUUID returns a random UUID-shaped identifier.
-// Uses math/rand intentionally — these values are synthetic test data, not security tokens.
+// GenerateUUID returns a random RFC 9562 UUID via the standard library.
+// Values are synthetic test data, not security tokens.
 func GenerateUUID() string {
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%08x%04x",
-		rand.Uint32(),
-		rand.Uint32()>>16,
-		rand.Uint32()>>16,
-		rand.Uint32()>>16,
-		rand.Uint32(),
-		rand.Uint32()>>16,
-	)
+	return uuid.NewV4().String()
 }
 
 // RandomAlphaString returns an n-character random alphanumeric string.

@@ -9,6 +9,7 @@ import (
 
 type CreateRunRequest struct {
 	Name                       string                   `json:"name"`
+	Description                string                   `json:"description,omitempty"`
 	Kind                       string                   `json:"kind"`
 	TargetURL                  string                   `json:"target_url"`
 	LoadProfile                string                   `json:"load_profile"`
@@ -24,10 +25,18 @@ type CreateRunRequest struct {
 	CronExpression             string                   `json:"cron_expression,omitempty"`
 	ProjectID                  *uint                    `json:"-"`
 	ServiceID                  *uint                    `json:"-"`
+
+	// Global hooks — one-shot setup/teardown for the entire run.
+	GlobalPreHook  *GlobalHookRequest  `json:"global_pre_hook,omitempty"`
+	GlobalPostHook *GlobalHookRequest  `json:"global_post_hook,omitempty"`
+
+	// Composite run — multiple sub-runs.
+	SubRuns []SubRunRequest `json:"sub_runs,omitempty"`
 }
 
 type LoadShapeRequest struct {
 	LoadValue          int `json:"load_value"`
+	MaxConcurrency     int `json:"max_concurrency,omitempty"`
 	RampUpSeconds      int `json:"ramp_up_seconds"`
 	DurationSeconds    int `json:"duration_seconds"`
 	WarmupDurationSec  int `json:"warmup_duration_seconds,omitempty"`
@@ -96,6 +105,29 @@ type ScenarioRequest struct {
 	Routes    []RouteDefinitionRequest `json:"routes"`
 }
 
+// GlobalHookRequest is the DTO for a one-shot setup or teardown phase.
+type GlobalHookRequest struct {
+	Kind           string                   `json:"kind"`
+	TargetURL      string                   `json:"target_url"`
+	TimeoutSeconds int                      `json:"timeout_seconds,omitempty"`
+	RetryCount     int                      `json:"retry_count,omitempty"`
+	AbortOnFailure bool                     `json:"abort_on_failure,omitempty"`
+	Routes         []RouteDefinitionRequest `json:"routes"`
+}
+
+// SubRunRequest is the DTO for one arm of a composite load test.
+type SubRunRequest struct {
+	Name              string                   `json:"name"`
+	Kind              string                   `json:"kind"`
+	TargetURL         string                   `json:"target_url"`
+	LoadMode          string                   `json:"load_mode"`
+	LoadShape         LoadShapeRequest         `json:"load_shape"`
+	WebSocketFailurePercentage int             `json:"ws_failure_percentage,omitempty"`
+	StartAfterSeconds int                      `json:"start_after_seconds,omitempty"`
+	Routes            []RouteDefinitionRequest `json:"routes"`
+	Scenarios         []ScenarioRequest        `json:"scenarios,omitempty"`
+}
+
 // ExecutionsPaginatedResponse is the response DTO for the paginated execution history endpoint.
 type ExecutionsPaginatedResponse struct {
 	Runs     []domanalytics.Run `json:"runs"`
@@ -114,5 +146,22 @@ type RunProgressResponse struct {
 	TotalFailures int                            `json:"total_failures"`
 	History       []domexec.HistorySnapshotPoint `json:"history"`
 	Routes        []domexec.RouteSnapshotStat    `json:"routes"`
+	ErrorEvents   []domexec.ErrorEvent           `json:"error_events,omitempty"`
+
+	// Composite runs: per-sub-run progress breakdown.
+	SubRunProgress []SubRunProgressItem `json:"sub_run_progress,omitempty"`
+}
+
+// SubRunProgressItem holds live progress for a single sub-run arm.
+type SubRunProgressItem struct {
+	Name          string                         `json:"name"`
+	RunID         string                         `json:"run_id"`
+	Status        string                         `json:"status"`
+	ElapsedSec    int                            `json:"elapsed_sec"`
+	DurationSec   int                            `json:"duration_sec"`
+	TotalRequests int                            `json:"total_requests"`
+	TotalFailures int                            `json:"total_failures"`
+	History       []domexec.HistorySnapshotPoint `json:"history,omitempty"`
+	Routes        []domexec.RouteSnapshotStat    `json:"routes,omitempty"`
 	ErrorEvents   []domexec.ErrorEvent           `json:"error_events,omitempty"`
 }

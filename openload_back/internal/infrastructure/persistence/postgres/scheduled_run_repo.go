@@ -5,8 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"gorm.io/gorm"
 	domscheduled "openload-backend/internal/domain/scheduled"
+
+	"gorm.io/gorm"
 )
 
 // ScheduledRunRepository implements domscheduled.Repository using PostgreSQL.
@@ -100,7 +101,23 @@ func (r *ScheduledRunRepository) ListActive(ctx context.Context) ([]domscheduled
 // Update updates an existing scheduled run.
 func (r *ScheduledRunRepository) Update(ctx context.Context, sr *domscheduled.ScheduledRun) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return tx.Model(sr).Updates(sr).Error
+		updates := map[string]interface{}{
+			"name":             sr.Name,
+			"kind":             sr.Kind,
+			"target_url":       sr.TargetURL,
+			"load_profile":     sr.LoadProfile,
+			"load_mode":        sr.LoadMode,
+			"workers":          sr.LoadValue,
+			"ramp_up_seconds":  sr.RampUpSeconds,
+			"duration_seconds": sr.DurationSeconds,
+			"config_json":      sr.ConfigJSON,
+			"cron_expression":  sr.CronExpression,
+			"is_active":        sr.IsActive,
+			"project_id":       sr.ProjectID,
+			"service_id":       sr.ServiceID,
+			"next_run_at":      sr.NextRunAt,
+		}
+		return tx.Model(&domscheduled.ScheduledRun{}).Where("id = ?", sr.ID).Updates(updates).Error
 	})
 }
 

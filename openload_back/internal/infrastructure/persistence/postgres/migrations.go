@@ -1,12 +1,16 @@
 package postgres
 
 import (
+	"log"
+
 	domanalytics "openload-backend/internal/domain/analytics"
 	domdataset "openload-backend/internal/domain/dataset"
+	domfleet "openload-backend/internal/domain/fleet"
 	domproj "openload-backend/internal/domain/project"
 	domscheduled "openload-backend/internal/domain/scheduled"
 	domseq "openload-backend/internal/domain/sequence"
 	infraapimetrics "openload-backend/internal/infrastructure/apimetrics"
+
 	"gorm.io/gorm"
 )
 
@@ -22,6 +26,7 @@ func Migrate(db *gorm.DB) error {
 		&domseq.Sequence{},
 		&domdataset.Dataset{},
 		&infraapimetrics.APIRequestLog{},
+		&domfleet.ShardRecord{},
 	); err != nil {
 		return err
 	}
@@ -56,11 +61,27 @@ func Migrate(db *gorm.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_api_request_logs_status_code ON api_request_logs(status_code)`,
 		// scheduled_runs.is_active — polled every tick by the scheduler
 		`CREATE INDEX IF NOT EXISTS idx_scheduled_runs_is_active ON scheduled_runs(is_active)`,
+		// shard_records — (run_id, shard_index) is the upsert conflict target,
+		// so it must be UNIQUE or a retried dispatch inserts a duplicate row and
+		// the run looks permanently short one result.
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_shard_records_run_shard ON shard_records(run_id, shard_index)`,
+		// boot-time reaper scan: running shards past their deadline
+		`CREATE INDEX IF NOT EXISTS idx_shard_records_status_deadline ON shard_records(status, deadline_at)`,
 	}
 	for _, ddl := range indexes {
 		if err := db.Exec(ddl).Error; err != nil {
 			return err
 		}
+	}
+
+	// scheduled_runs uniqueness — one active schedule per project/service/cron
+	// expression. This is best-effort: a CREATE UNIQUE INDEX aborts if the table
+	// already holds duplicate rows, and a pre-existing duplicate must not block
+	// the entire migration (and therefore application boot). Log and continue so
+	// an operator can dedupe and let the next boot install the constraint.
+	uniqueScheduleIndex := `CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_runs_project_service_cron ON scheduled_runs (COALESCE(project_id, 0), COALESCE(service_id, 0), cron_expression) WHERE deleted_at IS NULL`
+	if err := db.Exec(uniqueScheduleIndex).Error; err != nil {
+		log.Printf("migrations: could not create unique index idx_scheduled_runs_project_service_cron (likely pre-existing duplicate active schedules); resolve duplicates to enforce it: %v", err)
 	}
 
 	// Data migration: normalize run status values to uppercase.

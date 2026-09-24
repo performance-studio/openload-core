@@ -10,6 +10,7 @@ import (
 // validators, WS-specific fields, etc.) are lost during round-trip.
 type CreateScheduledRunRequest struct {
 	Name                       string          `json:"name"`
+	Description                string          `json:"description,omitempty"`
 	Kind                       string          `json:"kind"`
 	TargetURL                  string          `json:"target_url"`
 	LoadProfile                string          `json:"load_profile"`
@@ -17,10 +18,14 @@ type CreateScheduledRunRequest struct {
 	LoadShape                  LoadShapeRequest `json:"load_shape"`
 	Routes                     json.RawMessage `json:"routes,omitempty"`
 	Scenarios                  json.RawMessage `json:"scenarios,omitempty"`
+	GlobalPreHook              json.RawMessage `json:"global_pre_hook,omitempty"`
+	GlobalPostHook             json.RawMessage `json:"global_post_hook,omitempty"`
+	SubRuns                    json.RawMessage `json:"sub_runs,omitempty"`
 	WebSocketFailurePercentage int             `json:"ws_failure_percentage,omitempty"`
 	CronExpression             string          `json:"cron_expression"`
 	ProjectIID                 string          `json:"project_iid,omitempty"`
 	ServiceIID                 string          `json:"service_iid,omitempty"`
+	DatasetID                  string          `json:"dataset_id,omitempty"`
 	ProjectID                  *uint           `json:"-"`
 	ServiceID                  *uint           `json:"-"`
 }
@@ -39,19 +44,25 @@ type ScheduledRunResponse struct {
 	ID                         uint                     `json:"id"`
 	ScheduledRunID             string                   `json:"scheduled_run_id"`
 	Name                       string                   `json:"name"`
+	Description                string                   `json:"description,omitempty"`
 	Kind                       string                   `json:"kind"`
 	TargetURL                  string                   `json:"target_url"`
 	LoadProfile                string                   `json:"load_profile"`
 	LoadMode                   string                   `json:"load_mode"`
 	LoadValue                  int                      `json:"load_value"`
+	LoadShape                  map[string]interface{}   `json:"load_shape,omitempty"`
 	RampUpSeconds              int                      `json:"ramp_up_seconds"`
 	DurationSeconds            int                      `json:"duration_seconds"`
 	CronExpression             string                   `json:"cron_expression"`
 	IsActive                   bool                     `json:"is_active"`
 	ProjectIID                 string                   `json:"project_iid,omitempty"`
 	ServiceIID                 string                   `json:"service_iid,omitempty"`
+	DatasetID                  string                   `json:"dataset_id,omitempty"`
 	Routes                     []map[string]interface{} `json:"routes,omitempty"`
 	Scenarios                  []map[string]interface{} `json:"scenarios,omitempty"`
+	GlobalPreHook              map[string]interface{}   `json:"global_pre_hook,omitempty"`
+	GlobalPostHook             map[string]interface{}   `json:"global_post_hook,omitempty"`
+	SubRuns                    []map[string]interface{} `json:"sub_runs,omitempty"`
 	WebSocketFailurePercentage int                      `json:"ws_failure_percentage,omitempty"`
 	LastRunAt                  *time.Time               `json:"last_run_at,omitempty"`
 	NextRunAt                  *time.Time               `json:"next_run_at,omitempty"`
@@ -76,6 +87,7 @@ type ToggleScheduledRunRequest struct {
 // UpdateScheduledRunRequest is the request to update a scheduled run.
 type UpdateScheduledRunRequest struct {
 	Name                       string          `json:"name"`
+	Description                string          `json:"description,omitempty"`
 	CronExpression             string          `json:"cron_expression"`
 	TargetURL                  string          `json:"target_url"`
 	LoadProfile                string          `json:"load_profile"`
@@ -83,9 +95,13 @@ type UpdateScheduledRunRequest struct {
 	LoadShape                  LoadShapeRequest `json:"load_shape"`
 	Routes                     json.RawMessage `json:"routes,omitempty"`
 	Scenarios                  json.RawMessage `json:"scenarios,omitempty"`
+	GlobalPreHook              json.RawMessage `json:"global_pre_hook,omitempty"`
+	GlobalPostHook             json.RawMessage `json:"global_post_hook,omitempty"`
+	SubRuns                    json.RawMessage `json:"sub_runs,omitempty"`
 	WebSocketFailurePercentage int             `json:"ws_failure_percentage,omitempty"`
 	ProjectIID                 string          `json:"project_iid,omitempty"`
 	ServiceIID                 string          `json:"service_iid,omitempty"`
+	DatasetID                  string          `json:"dataset_id,omitempty"`
 	ProjectID                  *uint           `json:"-"`
 	ServiceID                  *uint           `json:"-"`
 }

@@ -70,7 +70,7 @@ func (s *stubProjRepoHSched) ListProjectsPaginated(page, pageSize int) ([]dompro
 	return nil, 0, nil
 }
 func (s *stubProjRepoHSched) GetProject(iid string) (*domproject.Project, error) { return nil, nil }
-func (s *stubProjRepoHSched) CreateProject(p *domproject.Project) error           { return nil }
+func (s *stubProjRepoHSched) CreateProject(p *domproject.Project) error          { return nil }
 func (s *stubProjRepoHSched) UpdateProject(iid string, u *domproject.Project) (*domproject.Project, error) {
 	return nil, nil
 }
@@ -98,20 +98,20 @@ func (m *mockAnalyticsRepoH) ListRuns() ([]domanalytics.Run, error) { return nil
 func (m *mockAnalyticsRepoH) ListRunsPaginated(f domanalytics.RunFilter) (*domanalytics.PaginatedRuns, error) {
 	return &domanalytics.PaginatedRuns{}, nil
 }
-func (m *mockAnalyticsRepoH) GetRun(id string) (*domanalytics.Run, error)             { return nil, nil }
-func (m *mockAnalyticsRepoH) ListRunsByIDs(ids []string) ([]domanalytics.Run, error)   { return nil, nil }
-func (m *mockAnalyticsRepoH) ListRunIDsInRange(from, to string) ([]string, error)      { return nil, nil }
+func (m *mockAnalyticsRepoH) GetRun(id string) (*domanalytics.Run, error)            { return nil, nil }
+func (m *mockAnalyticsRepoH) ListRunsByIDs(ids []string) ([]domanalytics.Run, error) { return nil, nil }
+func (m *mockAnalyticsRepoH) ListRunIDsInRange(from, to string) ([]string, error)    { return nil, nil }
 func (m *mockAnalyticsRepoH) GetRunRequestStats(id string) ([]domanalytics.RequestStat, error) {
 	return nil, nil
 }
 func (m *mockAnalyticsRepoH) GetRequestStatsByPrimaryIDs(ids []uint) (map[uint][]domanalytics.RequestStat, error) {
 	return map[uint][]domanalytics.RequestStat{}, nil
 }
-func (m *mockAnalyticsRepoH) CreateRun(r *domanalytics.Run) error              { return nil }
-func (m *mockAnalyticsRepoH) UpdateRun(r *domanalytics.Run) error              { return nil }
+func (m *mockAnalyticsRepoH) CreateRun(r *domanalytics.Run) error                 { return nil }
+func (m *mockAnalyticsRepoH) UpdateRun(r *domanalytics.Run) error                 { return nil }
 func (m *mockAnalyticsRepoH) CreateRequestStats([]domanalytics.RequestStat) error { return nil }
-func (m *mockAnalyticsRepoH) CountRuns() (int64, error)                        { return 0, nil }
-func (m *mockAnalyticsRepoH) DeleteRun(id string) error                        { return nil }
+func (m *mockAnalyticsRepoH) CountRuns() (int64, error)                           { return 0, nil }
+func (m *mockAnalyticsRepoH) DeleteRun(id string) error                           { return nil }
 func (m *mockAnalyticsRepoH) DeleteRunsByScheduledRunID(id string) ([]string, error) {
 	return nil, nil
 }
@@ -154,8 +154,8 @@ func (s *stubAnalyticsTSRepoH) GetRunErrorEventsPaginated(id string, offset, lim
 	return nil, nil
 }
 func (s *stubAnalyticsTSRepoH) GetRunErrorEventsCount(id string) (int, error) { return 0, nil }
-func (s *stubAnalyticsTSRepoH) DeleteRunData(id string) error                  { return nil }
-func (s *stubAnalyticsTSRepoH) DeleteRunDataBatch(ids []string) error          { return nil }
+func (s *stubAnalyticsTSRepoH) DeleteRunData(id string) error                 { return nil }
+func (s *stubAnalyticsTSRepoH) DeleteRunDataBatch(ids []string) error         { return nil }
 
 // -- test app factory ---------------------------------------------------------
 
@@ -402,13 +402,14 @@ func TestDeleteScheduledRun_RepoError_Returns500(t *testing.T) {
 func TestUpdateScheduledRun_Success_Returns200(t *testing.T) {
 	schedRepo := &mockSchedRepoH{}
 	sr := &domscheduled.ScheduledRun{
-		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60,
+		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60, Kind: "http",
 	}
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return(sr, nil)
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{*sr}, nil)
 	schedRepo.On("Update", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(nil)
 	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
 
-	body := `{"cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	body := `{"target_url":"http://example.com","load_mode":"workers","cron_expression":"0 * * * *","load_shape":{"load_value":1,"duration_seconds":60},"routes":[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]}`
 	req := httptest.NewRequest("PUT", "/scheduled-runs/sched_1", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
@@ -461,14 +462,15 @@ func TestUpdateScheduledRun_MissingCron_Returns400(t *testing.T) {
 func TestUpdateScheduledRun_RepoError_Returns500(t *testing.T) {
 	schedRepo := &mockSchedRepoH{}
 	sr := &domscheduled.ScheduledRun{
-		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60,
+		ID: 1, ScheduledRunID: "sched_1", CronExpression: "0 * * * *", DurationSeconds: 60, Kind: "http",
 	}
 	schedRepo.On("GetByScheduledRunID", mock.Anything, "sched_1").Return(sr, nil)
+	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{*sr}, nil)
 	schedRepo.On("Update", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).
 		Return(errors.New("db error"))
 	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
 
-	body := `{"cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	body := `{"target_url":"http://example.com","load_mode":"workers","cron_expression":"0 * * * *","load_shape":{"load_value":1,"duration_seconds":60},"routes":[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]}`
 	req := httptest.NewRequest("PUT", "/scheduled-runs/sched_1", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
@@ -546,7 +548,7 @@ func TestCreateScheduledRun_Success_Returns201(t *testing.T) {
 	schedRepo.On("Create", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(nil)
 	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
 
-	body := `{"name":"Test","cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
+	body := `{"name":"Test","target_url":"http://example.com","load_mode":"workers","cron_expression":"0 * * * *","load_shape":{"load_value":1,"duration_seconds":60},"routes":[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]}`
 	req := httptest.NewRequest("POST", "/scheduled-runs", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
@@ -554,13 +556,24 @@ func TestCreateScheduledRun_Success_Returns201(t *testing.T) {
 	assert.Equal(t, fiber.StatusCreated, resp.StatusCode)
 }
 
-func TestCreateScheduledRun_UseCaseError_Returns400(t *testing.T) {
+func TestCreateScheduledRun_InternalError_Returns500(t *testing.T) {
 	schedRepo := &mockSchedRepoH{}
 	schedRepo.On("List", mock.Anything, mock.Anything).Return([]domscheduled.ScheduledRun{}, nil)
+	schedRepo.On("Create", mock.Anything, mock.AnythingOfType("*scheduled.ScheduledRun")).Return(errors.New("db error"))
 	app := newScheduledApp(schedRepo, &mockAnalyticsRepoH{})
 
-	// Missing cron_expression → use case validation error → 400
-	body := `{"name":"Test","load_shape":{"duration_seconds":60}}`
+	body := `{"name":"Test","target_url":"http://example.com","load_mode":"workers","cron_expression":"0 * * * *","load_shape":{"load_value":1,"duration_seconds":60},"routes":[{"method":"GET","path":"/health","weight":1,"success_criteria":{"expected_status_code":200,"p99_latency_ms":100}}]}`
+	req := httptest.NewRequest("POST", "/scheduled-runs", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+}
+
+func TestCreateScheduledRun_ValidationError_Returns400(t *testing.T) {
+	app := newScheduledApp(&mockSchedRepoH{}, &mockAnalyticsRepoH{})
+
+	body := `{"name":"Test","cron_expression":"0 * * * *","load_shape":{"duration_seconds":60}}`
 	req := httptest.NewRequest("POST", "/scheduled-runs", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)

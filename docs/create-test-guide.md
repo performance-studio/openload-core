@@ -22,6 +22,23 @@ Each **scenario** (main, and any pre/post) has its own URL, so a `pre` login ste
 target a different host than the main load. See
 [scenarios-and-variables.md](scenarios-and-variables.md).
 
+### Global Pre/Post Hooks (one-shot)
+
+In addition to per-VU pre/post scenarios, you can enable **global hooks** — HTTP
+calls that run exactly **once** for the entire test (not per-VU). Toggle them in
+the scenario bar when the **Main** scenario is selected.
+
+| Hook | When | Failure behaviour |
+|---|---|---|
+| **Global Pre-Hook** | Before any VU starts | Aborts the entire test |
+| **Global Post-Hook** | After all VUs finish | Non-fatal (warning only) |
+
+Each hook has its own **target URL**, **timeout**, and one or more **HTTP routes**
+with extractors. Variables extracted in the pre-hook are available to all VUs — use
+them in main routes as `{{var}}` or with `from: "pre_hook"` in path params.
+
+See the full guide: [scenarios-and-variables.md#global-prepost-hooks-one-shot-setupteardown](scenarios-and-variables.md#global-prepost-hooks-one-shot-setupteardown).
+
 ## 3. Dataset source (optional)
 
 Attach a completed **dataset** so each VU starts with a unique data row; reference
@@ -73,6 +90,13 @@ Shared across all scenarios.
   - `workers` — N concurrent virtual users, each looping the routes.
   - `rps` — target a fixed requests-per-second rate (HTTP only; WebSocket uses workers).
 - **Workers / Target RPS** — the value for the chosen mode.
+- **Max Concurrency** (`rps` only) — the in-flight request ceiling used to reach the
+  target rate. Blank = one worker per unit of Target RPS (a 1s per-request latency
+  budget). This ceiling is **adaptive**: the backend seeks it but automatically backs
+  off when the load generator is under memory/CPU pressure and probes back up when it
+  clears, so a big value can't exhaust the generator. If a run lands under its target
+  RPS, the generator lacked headroom — add resources or lower the target rather than
+  just raising this. See [composite-runs.md](composite-runs.md#rps-concurrency--autoscaling).
 - **Ramp-Up Seconds** — time budget to reach full load. Workers start staggered across
   this window (the first worker starts immediately, so there is no dead time at the
   start). `0` = all at once.
@@ -88,13 +112,20 @@ cold-start latency.
 - **Warmup RPS / Workers** — rate during warmup (leave blank for auto: roughly the
   greater of 2 or 10% of the main load).
 
-## 7. Run type — single or scheduled
+## 7. Composite runs (optional)
+
+Toggle **Composite** at the top of the page to run **several sub-runs together** on
+one timeline — mixed protocols, independent load, optional staggered starts, shared
+global hooks, and merged results. Each protocol tab then edits the **active
+sub-run**. This is the full guide: [composite-runs.md](composite-runs.md).
+
+## 8. Run type — single or scheduled
 
 - **single** — runs once, immediately (creates a run draft you then start).
 - **scheduled** — runs on a **cron** schedule. Provide a standard 5-field cron
   expression, e.g. `0 0 * * *` (daily at midnight). The field validates as you type.
 
-## 8. Planned Payload & importing
+## 9. Planned Payload & importing
 
 - The **Planned Payload** card shows the exact JSON sent to the create-run endpoint —
   the source of truth for everything configured above. Read it to confirm a body,
@@ -102,7 +133,7 @@ cold-start latency.
 - **Import payload from clipboard** — paste a Planned Payload (copied from any run's
   detail page) to pre-fill the whole form. Great for cloning or tweaking a past run.
 
-## 9. Submit
+## 10. Submit
 
 - **Create Run Draft** (or **Save Changes** when editing a scheduled run) validates the
   form and creates the run. The response appears below the button.

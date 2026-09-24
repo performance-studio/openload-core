@@ -238,11 +238,18 @@ def scheduled_run_detail() -> rx.Component:
                         rx.vstack(
                             rx.heading("Actions", size="5"),
                             rx.hstack(
-                                rx.button(
-                                    "Edit Job",
-                                    on_click=rx.redirect(
-                                        "/edit-scheduled-run?sched_id="
-                                        + ScheduledRunsState.current_scheduled_run.scheduled_run_id
+                                rx.cond(
+                                    ScheduledRunsState.current_scheduled_run_form_editable,
+                                    rx.button(
+                                        "Edit Job",
+                                        on_click=rx.redirect(
+                                            "/edit-scheduled-run?sched_id="
+                                            + ScheduledRunsState.current_scheduled_run.scheduled_run_id
+                                        ),
+                                    ),
+                                    rx.button(
+                                        "Edit Job",
+                                        disabled=True,
                                     ),
                                 ),
                                 rx.button(
@@ -301,6 +308,15 @@ def scheduled_run_detail() -> rx.Component:
                                     open=ScheduledRunsState.show_delete_confirm,
                                 ),
                                 spacing="3",
+                            ),
+                            rx.cond(
+                                ScheduledRunsState.current_scheduled_run_form_editable,
+                                rx.box(),
+                                rx.text(
+                                    ScheduledRunsState.current_scheduled_run_edit_message,
+                                    size="2",
+                                    color=rx.color("amber", 11),
+                                ),
                             ),
                             spacing="3",
                             width="100%",

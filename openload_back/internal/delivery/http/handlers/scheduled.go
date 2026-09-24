@@ -5,21 +5,22 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/gofiber/fiber/v3"
 	appanalytics "openload-backend/internal/application/analytics"
 	appscheduled "openload-backend/internal/application/scheduled"
+
+	"github.com/gofiber/fiber/v3"
 )
 
 // ScheduledHandler handles scheduled run endpoints.
 type ScheduledHandler struct {
-	uc         *appscheduled.UseCase
+	uc          *appscheduled.UseCase
 	analyticsUC *appanalytics.Usecase
 }
 
 // NewScheduledHandler creates a new scheduled handler.
 func NewScheduledHandler(uc *appscheduled.UseCase, analyticsUC *appanalytics.Usecase) *ScheduledHandler {
 	return &ScheduledHandler{
-		uc:         uc,
+		uc:          uc,
 		analyticsUC: analyticsUC,
 	}
 }
@@ -33,7 +34,10 @@ func (h *ScheduledHandler) CreateScheduledRun(c fiber.Ctx) error {
 
 	resp, err := h.uc.CreateScheduledRun(c.Context(), &req)
 	if err != nil {
-		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+		if errors.Is(err, appscheduled.ErrValidation) {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+		}
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"detail": err.Error()})
 	}
 
 	return c.Status(http.StatusCreated).JSON(resp)

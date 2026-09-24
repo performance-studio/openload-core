@@ -1,8 +1,7 @@
 import reflex as rx
 
 from ...shared.components import base_page
-from ...shared.components.tabs import TabButton
-from ...states import LoadTestState, ScheduledRunsState
+from ...states import ScheduledRunsState
 from ..create_test.grpc_tab import grpc_tab
 from ..create_test.http_tab import http_tab
 from ..create_test.websocket_tab import websocket_tab
@@ -23,7 +22,7 @@ def _edit_form() -> rx.Component:
             ),
             rx.spacer(),
             rx.match(
-                LoadTestState.active_tab,
+                ScheduledRunsState.current_scheduled_run.kind,
                 ("http", rx.badge("HTTP", size="2", color_scheme="green")),
                 ("grpc", rx.badge("gRPC", size="2", color_scheme="purple")),
                 ("websocket", rx.badge("WebSocket", size="2", color_scheme="green")),
@@ -32,15 +31,11 @@ def _edit_form() -> rx.Component:
             align="center",
         ),
         rx.divider(),
-        TabButton(
-            tabs=[
-                {"label": "HTTP", "value": "http", "content": http_tab()},
-                {"label": "gRPC", "value": "grpc", "content": grpc_tab()},
-                {"label": "WebSocket", "value": "websocket", "content": websocket_tab()},
-            ],
-            default_value="http",
-            value=LoadTestState.active_tab,
-            on_change=LoadTestState.set_active_tab,
+        rx.match(
+            ScheduledRunsState.current_scheduled_run.kind,
+            ("http", http_tab()),
+            ("grpc", grpc_tab()),
+            ("websocket", websocket_tab()),
         ),
         spacing="5",
         width="100%",

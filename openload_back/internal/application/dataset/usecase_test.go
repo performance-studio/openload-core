@@ -992,11 +992,14 @@ func TestCheckSafeHost_AllowlistHostname_Cached(t *testing.T) {
 }
 
 func TestCheckSafeHost_AllowlistIP_NotCachedByHostname(t *testing.T) {
-	// Even though 127.0.0.1 is IP-allowlisted, the hostname "localhost"
+	// Even though 127.0.0.1 and ::1 are IP-allowlisted, the hostname "localhost"
 	// is NOT in allowHosts → falls through to DNS → IP check → passes.
 	// Subsequent calls use the host-level cache.
-	_, cidr, _ := net.ParseCIDR("127.0.0.0/8")
-	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr}}
+	// Both IPv4 and IPv6 loopback must be allowlisted because net.LookupHost
+	// returns all resolved addresses.
+	_, cidr4, _ := net.ParseCIDR("127.0.0.0/8")
+	_, cidr6, _ := net.ParseCIDR("::1/128")
+	uc := &UseCase{ssrfAllowNets: []*net.IPNet{cidr4, cidr6}}
 	assert.NoError(t, uc.checkSafeHost("http://localhost/path"))
 	assert.NoError(t, uc.checkSafeHost("http://localhost/path"))
 }

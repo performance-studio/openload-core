@@ -1,9 +1,11 @@
 """Load test state - manages all load test creation flow state."""
 
+import contextlib
 import json
 import logging
 import uuid
 
+from collections.abc import Generator
 from copy import deepcopy
 
 import reflex as rx
@@ -28,11 +30,13 @@ from ..shared.models.load_test_config import (
     BodyParamConfig,
     BodyPayloadConfig,
     ExtractorConfig,
+    GlobalHookConfig,
     GRPCRouteConfig,
     HTTPRouteConfig,
     InjectionConfig,
     KeyValueItem,
     ScenarioConfig,
+    SubRunConfig,
     ValidatorConfig,
     WebSocketRouteConfig,
     default_grpc_route,
@@ -41,6 +45,8 @@ from ..shared.models.load_test_config import (
     default_ws_route,
 )
 from ..shared.models.response import MutationResponse
+from ..shared.utils import normalize_editor_config_kind
+from ..shared.utils.load_test import SUPPORTED_EDITOR_KINDS
 from ..shared.utils.url import parse_query_params
 from ..shared.utils.validation import parse_positive_int
 from .grpc_route_state import GrpcRouteState
@@ -51,10 +57,12 @@ logger = logging.getLogger(__name__)
 class LoadTestState(GrpcRouteState):
     active_tab: str = "http"
     test_name: str = ""
+    test_description: str = ""
     target_url: str = ""
     load_profile: str = "smoke"
     load_mode: str = "rps"
     load_value: str = LOAD_PROFILE_DEFAULTS["smoke"]["load_value"]
+    max_concurrency: str = ""
     ramp_up_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["ramp_up_seconds"]
     duration_seconds: str = LOAD_PROFILE_DEFAULTS["smoke"]["duration_seconds"]
     is_submitting: bool = False
@@ -99,6 +107,476 @@ class LoadTestState(GrpcRouteState):
     editing_scenario_id: str = ""
     editing_scenario_label: str = ""
 
+    # --- Global hooks ---
+    # One-shot setup/teardown executed once per entire test (not per-VU).
+    # Only configurable when Main scenario is active; hidden for pre/post scenarios.
+    global_pre_hook_enabled: bool = False
+    global_pre_hook: GlobalHookConfig = GlobalHookConfig()
+    global_post_hook_enabled: bool = False
+    global_post_hook: GlobalHookConfig = GlobalHookConfig()
+
+    def set_global_pre_hook_enabled(self, val: bool) -> None:
+        self.global_pre_hook_enabled = val
+
+    def set_global_post_hook_enabled(self, val: bool) -> None:
+        self.global_post_hook_enabled = val
+
+    def set_pre_hook_target_url(self, val: str) -> None:
+        hook = self.global_pre_hook.model_copy()
+        hook.target_url = val
+        self.global_pre_hook = hook
+
+    def set_pre_hook_timeout(self, val: str) -> None:
+        hook = self.global_pre_hook.model_copy()
+        hook.timeout_seconds = int(val or "0")
+        self.global_pre_hook = hook
+
+    def set_pre_hook_abort(self, val: bool) -> None:
+        hook = self.global_pre_hook.model_copy()
+        hook.abort_on_failure = val
+        self.global_pre_hook = hook
+
+    def set_post_hook_target_url(self, val: str) -> None:
+        hook = self.global_post_hook.model_copy()
+        hook.target_url = val
+        self.global_post_hook = hook
+
+    def set_post_hook_timeout(self, val: str) -> None:
+        hook = self.global_post_hook.model_copy()
+        hook.timeout_seconds = int(val or "0")
+        self.global_post_hook = hook
+
+    def set_post_hook_abort(self, val: bool) -> None:
+        hook = self.global_post_hook.model_copy()
+        hook.abort_on_failure = val
+        self.global_post_hook = hook
+
+    def set_hook_kind(self, is_pre: bool, kind: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.kind = kind
+        # Ensure at least one route of the right type exists.
+        match kind:
+            case "websocket" if not hook.ws_routes:
+                hook.ws_routes = [default_ws_route()]
+            case "http" if not hook.http_routes:
+                hook.http_routes = [default_route()]
+            case "grpc" if not hook.grpc_routes:
+                hook.grpc_routes = [default_grpc_route()]
+        self._set_hook(is_pre, hook)
+
+    # Pre-hook route CRUD
+    def _get_hook(self, is_pre: bool) -> GlobalHookConfig:
+        return self.global_pre_hook if is_pre else self.global_post_hook
+
+    def _set_hook(self, is_pre: bool, hook: GlobalHookConfig) -> None:
+        if is_pre:
+            self.global_pre_hook = hook
+        else:
+            self.global_post_hook = hook
+
+    def set_hook_retry_count(self, is_pre: bool, val: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.retry_count = int(val or "0")
+        self._set_hook(is_pre, hook)
+
+    def add_hook_route(self, is_pre: bool) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        match hook.kind:
+            case "websocket":
+                hook.ws_routes.append(default_ws_route())
+            case "grpc":
+                hook.grpc_routes.append(default_grpc_route())
+            case _:
+                hook.http_routes.append(default_route())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_route(self, is_pre: bool, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        match hook.kind:
+            case "websocket":
+                if len(hook.ws_routes) > 1:
+                    hook.ws_routes.pop(idx)
+            case "grpc":
+                if len(hook.grpc_routes) > 1:
+                    hook.grpc_routes.pop(idx)
+            case _:
+                if len(hook.http_routes) > 1:
+                    hook.http_routes.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def _update_hook_route(self, hook: GlobalHookConfig, idx: int, field: str, value: str) -> GlobalHookConfig:
+        if hook.kind == "websocket":
+            if 0 <= idx < len(hook.ws_routes):
+                route = hook.ws_routes[idx]
+                setattr(route, field, value)
+            return hook
+        elif hook.kind == "grpc":
+            if 0 <= idx < len(hook.grpc_routes):
+                route = hook.grpc_routes[idx]
+                setattr(route, field, value)
+            return hook
+        else:
+            if not (0 <= idx < len(hook.http_routes)):
+                return hook
+            route = hook.http_routes[idx]
+            if field == "body_payload.text_body":
+                route.body_payload.text_body = value
+                route.body_payload.content_type = "json" if value.strip() else "none"
+                route.body_payload.fields = []
+                return hook
+            setattr(route, field, value)
+            return hook
+
+    def update_hook_route(self, is_pre: bool, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook = self._update_hook_route(hook, idx, field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook route item CRUD (headers, query_params, path_params)
+    def _get_hook_routes(self, hook: GlobalHookConfig) -> list:
+        match hook.kind:
+            case "websocket":
+                return hook.ws_routes
+            case "grpc":
+                return hook.grpc_routes
+            case _:
+                return hook.http_routes
+
+    def add_hook_route_item(self, is_pre: bool, route_idx: int, collection: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        routes = self._get_hook_routes(hook)
+        getattr(routes[route_idx], collection).append(default_kv_item())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_route_item(self, is_pre: bool, route_idx: int, collection: str, item_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        routes = self._get_hook_routes(hook)
+        items = getattr(routes[route_idx], collection)
+        if 0 <= item_idx < len(items):
+            items.pop(item_idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_route_item(
+        self, is_pre: bool, route_idx: int, collection: str, item_idx: int, field: str, value: str
+    ) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        routes = self._get_hook_routes(hook)
+        setattr(getattr(routes[route_idx], collection)[item_idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook body payload
+    def set_hook_body_content_type(self, is_pre: bool, route_idx: int, val: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].body_payload.content_type = val
+        self._set_hook(is_pre, hook)
+
+    def set_hook_body_text(self, is_pre: bool, route_idx: int, val: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].body_payload.text_body = val
+        self._set_hook(is_pre, hook)
+
+    def add_hook_body_field(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].body_payload.fields.append(default_kv_item())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_body_field(self, is_pre: bool, route_idx: int, field_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        fields = hook.http_routes[route_idx].body_payload.fields
+        if 0 <= field_idx < len(fields):
+            fields.pop(field_idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_body_field(self, is_pre: bool, route_idx: int, field_idx: int, field_name: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].body_payload.fields[field_idx], field_name, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook extractors
+    def add_hook_extractor(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].extractors.append(ExtractorConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_extractor(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        extractors = hook.http_routes[route_idx].extractors
+        if 0 <= idx < len(extractors):
+            extractors.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_extractor(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].extractors[idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook injections
+    def add_hook_injection(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].injections.append(InjectionConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_injection(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        injections = hook.http_routes[route_idx].injections
+        if 0 <= idx < len(injections):
+            injections.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_injection(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].injections[idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook dataset injections
+    def add_hook_dataset_injection(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].dataset_injections.append(InjectionConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_dataset_injection(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        items = hook.http_routes[route_idx].dataset_injections
+        if 0 <= idx < len(items):
+            items.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_dataset_injection(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].dataset_injections[idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook validators
+    def add_hook_validator(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].validators.append(ValidatorConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_validator(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        validators = hook.http_routes[route_idx].validators
+        if 0 <= idx < len(validators):
+            validators.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_validator(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].validators[idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # Hook body params
+    def add_hook_body_param(self, is_pre: bool, route_idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        hook.http_routes[route_idx].body_params.append(BodyParamConfig())
+        self._set_hook(is_pre, hook)
+
+    def remove_hook_body_param(self, is_pre: bool, route_idx: int, idx: int) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        params = hook.http_routes[route_idx].body_params
+        if 0 <= idx < len(params):
+            params.pop(idx)
+        self._set_hook(is_pre, hook)
+
+    def update_hook_body_param(self, is_pre: bool, route_idx: int, idx: int, field: str, value: str) -> None:
+        hook = self._get_hook(is_pre).model_copy()
+        setattr(hook.http_routes[route_idx].body_params[idx], field, value)
+        self._set_hook(is_pre, hook)
+
+    # --- Composite runs ---
+    is_composite: bool = False
+    sub_runs: list[SubRunConfig] = []
+    active_sub_run_index: int = 0
+    composite_raw_config: dict = {}
+    composite_import_warning: str = ""
+
+    # ── Composite sub-run sync ─────────────────────────────────────────────────
+
+    def _sync_flat_to_sub_run(self) -> None:
+        """Persist current flat form fields into the active sub_run."""
+        if not self.is_composite or self.active_sub_run_index >= len(self.sub_runs):
+            return
+        sr = self.sub_runs[self.active_sub_run_index]
+        sr.kind = self.active_tab
+        sr.target_url = self.target_url
+        sr.load_mode = self.load_mode
+        sr.load_value = self.load_value
+        sr.max_concurrency = self.max_concurrency
+        sr.ramp_up_seconds = self.ramp_up_seconds
+        sr.duration_seconds = self.duration_seconds
+        sr.ws_failure_percentage = self.ws_failure_percentage
+        sr.enable_warmup = self.enable_warmup
+        sr.warmup_duration_seconds = self.warmup_duration_seconds
+        sr.warmup_rps = self.warmup_rps
+        sr.warmup_workers = self.warmup_workers
+        match self.active_tab:
+            case "websocket":
+                sr.ws_routes = deepcopy(self.ws_routes)
+            case "grpc":
+                sr.grpc_routes = deepcopy(self.grpc_routes)
+            case _:
+                sr.http_routes = deepcopy(self.http_routes)
+        sr.scenarios = deepcopy(self.scenarios)
+        self.sub_runs[self.active_sub_run_index] = sr
+
+    def _sync_sub_run_to_flat(self) -> None:
+        """Load the active sub_run's fields into the flat form state."""
+        if not self.is_composite or self.active_sub_run_index >= len(self.sub_runs):
+            return
+        sr = self.sub_runs[self.active_sub_run_index]
+        self.active_tab = sr.kind if sr.kind in SUPPORTED_EDITOR_KINDS else "http"
+        self.target_url = sr.target_url
+        self.load_mode = sr.load_mode
+        self.load_value = sr.load_value
+        self.max_concurrency = sr.max_concurrency
+        self.ramp_up_seconds = sr.ramp_up_seconds
+        self.duration_seconds = sr.duration_seconds
+        self.load_profile = "custom"
+        self.ws_failure_percentage = sr.ws_failure_percentage
+        self.enable_warmup = sr.enable_warmup
+        self.warmup_duration_seconds = sr.warmup_duration_seconds
+        self.warmup_rps = sr.warmup_rps
+        self.warmup_workers = sr.warmup_workers
+        match sr.kind:
+            case "websocket":
+                self.ws_routes = deepcopy(sr.ws_routes) if sr.ws_routes else [default_ws_route()]
+            case "grpc":
+                self.grpc_routes = deepcopy(sr.grpc_routes) if sr.grpc_routes else [default_grpc_route()]
+            case _:
+                self.http_routes = deepcopy(sr.http_routes) if sr.http_routes else [default_route()]
+        self.scenarios = deepcopy(sr.scenarios) if sr.scenarios else []
+        self.active_scenario_id = "main"
+
+    def set_active_sub_run(self, index: int) -> None:
+        """Switch to a different sub-run tab, persisting current edits first."""
+        if index == self.active_sub_run_index:
+            return
+        if 0 <= index < len(self.sub_runs):
+            self._sync_flat_to_sub_run()
+            self.active_sub_run_index = index
+            self._sync_sub_run_to_flat()
+
+    def add_sub_run(self) -> None:
+        """Append a new sub-run to the composite config."""
+        new_sr = SubRunConfig(name=f"Sub-run {len(self.sub_runs) + 1}")
+        self._sync_flat_to_sub_run()
+        self.sub_runs.append(new_sr)
+        self.active_sub_run_index = len(self.sub_runs) - 1
+        self._sync_sub_run_to_flat()
+
+    def remove_sub_run(self, index: int) -> None:
+        """Remove a sub-run from the composite config."""
+        if len(self.sub_runs) <= 1:
+            return
+        if 0 <= index < len(self.sub_runs):
+            self._sync_flat_to_sub_run()
+            self.sub_runs.pop(index)
+            if self.active_sub_run_index >= len(self.sub_runs):
+                self.active_sub_run_index = len(self.sub_runs) - 1
+            self._sync_sub_run_to_flat()
+
+    def move_sub_run(self, index: int, direction: int) -> None:
+        """Reorder a sub-run by swapping it with a neighbour.
+
+        direction is -1 to move left (earlier) or +1 to move right (later).
+        The active tab follows the sub-run it was pointing at so the user keeps
+        editing the same arm after a reorder.
+        """
+        target = index + direction
+        if not (0 <= index < len(self.sub_runs)):
+            return
+        if not (0 <= target < len(self.sub_runs)):
+            return
+        self._sync_flat_to_sub_run()
+        runs = list(self.sub_runs)
+        runs[index], runs[target] = runs[target], runs[index]
+        self.sub_runs = runs
+        if self.active_sub_run_index == index:
+            self.active_sub_run_index = target
+        elif self.active_sub_run_index == target:
+            self.active_sub_run_index = index
+        self._sync_sub_run_to_flat()
+
+    def update_sub_run_name(self, index: int, name: str) -> None:
+        if 0 <= index < len(self.sub_runs):
+            sr = self.sub_runs[index]
+            sr.name = name
+            self.sub_runs[index] = sr
+
+    def update_sub_run_start_after(self, index: int, value: str) -> None:
+        if 0 <= index < len(self.sub_runs):
+            sr = self.sub_runs[index]
+            with contextlib.suppress(ValueError):
+                sr.start_after_seconds = int(value or "0")
+            self.sub_runs[index] = sr
+
+    # Convenience setters for the active sub-run (used as on_change handlers)
+    def set_active_sub_run_name(self, value: str) -> None:
+        self.update_sub_run_name(self.active_sub_run_index, value)
+
+    def set_active_sub_run_start_after(self, value: str) -> None:
+        self.update_sub_run_start_after(self.active_sub_run_index, value)
+
+    def toggle_composite_mode(self, enabled: bool) -> None:
+        """Enable or disable composite mode. Migrates current form state on enable."""
+        if enabled and not self.is_composite:
+            # Turn ON: capture current form as the first sub-run
+            sr = SubRunConfig(
+                name="Sub-run 1",
+                kind=self.active_tab,
+                target_url=self.target_url,
+                load_mode=self.load_mode,
+                load_value=self.load_value,
+                max_concurrency=self.max_concurrency,
+                ramp_up_seconds=self.ramp_up_seconds,
+                duration_seconds=self.duration_seconds,
+                ws_failure_percentage=self.ws_failure_percentage,
+                enable_warmup=self.enable_warmup,
+                warmup_duration_seconds=self.warmup_duration_seconds,
+                warmup_rps=self.warmup_rps,
+                warmup_workers=self.warmup_workers,
+                ws_routes=deepcopy(self.ws_routes) if self.active_tab == "websocket" else [],
+                grpc_routes=deepcopy(self.grpc_routes) if self.active_tab == "grpc" else [],
+                http_routes=deepcopy(self.http_routes) if self.active_tab == "http" else [default_route()],
+                scenarios=deepcopy(self.scenarios),
+            )
+            self.is_composite = True
+            self.sub_runs = [sr]
+            self.active_sub_run_index = 0
+            self.composite_raw_config = {}
+            self.composite_import_warning = ""
+        elif not enabled and self.is_composite:
+            # Turn OFF: restore first sub-run into flat fields
+            if self.sub_runs:
+                self._sync_flat_to_sub_run()  # save any pending edits
+                sr = self.sub_runs[0]
+                self.active_tab = sr.kind if sr.kind in SUPPORTED_EDITOR_KINDS else "http"
+                self.target_url = sr.target_url
+                self.load_mode = sr.load_mode
+                self.load_value = sr.load_value
+                self.max_concurrency = sr.max_concurrency
+                self.ramp_up_seconds = sr.ramp_up_seconds
+                self.duration_seconds = sr.duration_seconds
+                self.load_profile = "custom"
+                self.ws_failure_percentage = sr.ws_failure_percentage
+                self.enable_warmup = sr.enable_warmup
+                self.warmup_duration_seconds = sr.warmup_duration_seconds
+                self.warmup_rps = sr.warmup_rps
+                self.warmup_workers = sr.warmup_workers
+                match sr.kind:
+                    case "websocket":
+                        self.ws_routes = deepcopy(sr.ws_routes) if sr.ws_routes else [default_ws_route()]
+                    case "grpc":
+                        self.grpc_routes = deepcopy(sr.grpc_routes) if sr.grpc_routes else [default_grpc_route()]
+                    case _:
+                        self.http_routes = deepcopy(sr.http_routes) if sr.http_routes else [default_route()]
+                self.scenarios = deepcopy(sr.scenarios) if sr.scenarios else []
+            self.is_composite = False
+            self.sub_runs = []
+            self.active_sub_run_index = 0
+            self.composite_raw_config = {}
+            self.composite_import_warning = ""
+            self.active_scenario_id = "main"
+
     # Paste payload dialog
     paste_dialog_open: bool = False
     paste_payload_text: str = ""
@@ -112,6 +590,10 @@ class LoadTestState(GrpcRouteState):
     def set_test_name(self, value: str) -> None:
         self.test_name = value
 
+    def set_test_description(self, value: str) -> None:
+        # Enforce the backend limit (512 chars) client-side too.
+        self.test_description = value[:512]
+
     def set_target_url(self, value: str) -> None:
         self.target_url = value
 
@@ -123,6 +605,10 @@ class LoadTestState(GrpcRouteState):
 
     def set_load_value(self, value: str) -> None:
         self.load_value = value
+        self._mark_custom_profile()
+
+    def set_max_concurrency(self, value: str) -> None:
+        self.max_concurrency = value
         self._mark_custom_profile()
 
     def set_ramp_up_seconds(self, value: str) -> None:
@@ -944,7 +1430,13 @@ class LoadTestState(GrpcRouteState):
         """Reset all form state to defaults (called after successful submission)."""
         self.active_tab = "http"
         self.test_name = ""
+        self.test_description = ""
         self.target_url = ""
+        self.is_composite = False
+        self.composite_raw_config = {}
+        self.composite_import_warning = ""
+        self.sub_runs = []
+        self.active_sub_run_index = 0
         self.set_load_profile("smoke")
         self.http_routes = [default_route()]
         self.ws_routes = [default_ws_route()]
@@ -957,11 +1449,16 @@ class LoadTestState(GrpcRouteState):
         self.warmup_duration_seconds = "0"
         self.warmup_rps = ""
         self.warmup_workers = ""
+        self.max_concurrency = ""
         self.run_type = "single"
         self.cron_expression = ""
         self.cron_valid = True
         self.is_editing_scheduled_run = False
         self.editing_sched_id = ""
+        self.global_pre_hook_enabled = False
+        self.global_pre_hook = GlobalHookConfig()
+        self.global_post_hook_enabled = False
+        self.global_post_hook = GlobalHookConfig()
         self.selected_project_iid = ""
         self.selected_service_iid = ""
         self.submission_error = False
@@ -974,6 +1471,7 @@ class LoadTestState(GrpcRouteState):
 
     def reset_http_form(self) -> None:
         self.test_name = ""
+        self.test_description = ""
         self.target_url = ""
         self.set_load_profile("smoke")
         self.http_routes = [default_route()]
@@ -983,12 +1481,14 @@ class LoadTestState(GrpcRouteState):
         self.warmup_duration_seconds = "0"
         self.warmup_rps = ""
         self.warmup_workers = ""
+        self.max_concurrency = ""
         self.submission_error = False
         self.submission_message = ""
         self.last_response = ""
 
     def reset_ws_form(self) -> None:
         self.test_name = ""
+        self.test_description = ""
         self.target_url = ""
         self.set_load_profile("smoke")
         self.ws_routes = [default_ws_route()]
@@ -999,12 +1499,14 @@ class LoadTestState(GrpcRouteState):
         self.warmup_mode = "rps"
         self.warmup_rps = ""
         self.warmup_workers = ""
+        self.max_concurrency = ""
         self.submission_error = False
         self.submission_message = ""
         self.last_response = ""
 
     def reset_grpc_form(self) -> None:
         self.test_name = ""
+        self.test_description = ""
         self.target_url = ""
         self.set_load_profile("smoke")
         self.grpc_routes = [default_grpc_route()]
@@ -1014,6 +1516,7 @@ class LoadTestState(GrpcRouteState):
         self.warmup_duration_seconds = "0"
         self.warmup_rps = ""
         self.warmup_workers = ""
+        self.max_concurrency = ""
         self.submission_error = False
         self.submission_message = ""
         self.last_response = ""
@@ -1248,6 +1751,12 @@ class LoadTestState(GrpcRouteState):
 
         load_shape = {
             "load_value": int(self.load_value or "0") if self.load_value else None,
+            # RPS mode is closed-loop: the worker pool, not the rate limiter,
+            # decides whether the target RPS is reachable. Omitted => backend
+            # auto-sizes one worker per unit of target RPS.
+            "max_concurrency": (
+                int(self.max_concurrency or "0") if self.load_mode == "rps" and self.max_concurrency else None
+            ),
             "ramp_up_seconds": int(self.ramp_up_seconds or "0") if self.ramp_up_seconds else None,
             "duration_seconds": int(self.duration_seconds or "0") if self.duration_seconds else None,
         }
@@ -1262,6 +1771,7 @@ class LoadTestState(GrpcRouteState):
 
         payload: dict = {
             "name": self.test_name or "Untitled load test",
+            "description": self.test_description,
             "kind": "http",
             "target_url": self.target_url,
             "load_profile": self.load_profile,
@@ -1273,6 +1783,13 @@ class LoadTestState(GrpcRouteState):
             "service_iid": self.selected_service_iid,
             "run_type": self.run_type,
         }
+
+        # Global hooks
+        if self.global_pre_hook_enabled:
+            payload["global_pre_hook"] = self._build_global_hook_dict(self.global_pre_hook)
+        if self.global_post_hook_enabled:
+            payload["global_post_hook"] = self._build_global_hook_dict(self.global_post_hook)
+
         if self.run_type == "scheduled" and self.cron_expression:
             payload["cron_expression"] = self.cron_expression
         if self.selected_dataset_id:
@@ -1290,7 +1807,7 @@ class LoadTestState(GrpcRouteState):
             if not body_payload and route.message_payload:
                 body_payload = {"content_type": "text", "text_body": route.message_payload}
             rd: dict = {
-                "method": "WS",
+                "method": route.method,
                 "path": route.path,
                 "headers": self._items_to_dict(route.headers),
                 "query_params": self._items_to_dict(route.query_params),
@@ -1304,7 +1821,7 @@ class LoadTestState(GrpcRouteState):
                 "close_code": int(route.close_code or "1000"),
                 "close_reason": route.close_reason or "",
                 "success_criteria": {
-                    "expected_status_code": 200,
+                    "expected_status_code": int(route.expected_status_code or "200"),
                     "p99_latency_ms": int(route.p99_latency_ms or "5000"),
                 },
             }
@@ -1362,6 +1879,12 @@ class LoadTestState(GrpcRouteState):
 
         load_shape = {
             "load_value": int(self.load_value or "0") if self.load_value else None,
+            # RPS mode is closed-loop: the worker pool, not the rate limiter,
+            # decides whether the target RPS is reachable. Omitted => backend
+            # auto-sizes one worker per unit of target RPS.
+            "max_concurrency": (
+                int(self.max_concurrency or "0") if self.load_mode == "rps" and self.max_concurrency else None
+            ),
             "ramp_up_seconds": int(self.ramp_up_seconds or "0") if self.ramp_up_seconds else None,
             "duration_seconds": int(self.duration_seconds or "0") if self.duration_seconds else None,
         }
@@ -1376,6 +1899,7 @@ class LoadTestState(GrpcRouteState):
 
         payload: dict = {
             "name": self.test_name or "Untitled load test",
+            "description": self.test_description,
             "kind": "websocket",
             "target_url": self.target_url,
             "load_profile": self.load_profile,
@@ -1389,6 +1913,10 @@ class LoadTestState(GrpcRouteState):
         }
         if self.selected_dataset_id:
             payload["dataset_id"] = self.selected_dataset_id
+        if self.global_pre_hook_enabled:
+            payload["global_pre_hook"] = self._build_global_hook_dict(self.global_pre_hook)
+        if self.global_post_hook_enabled:
+            payload["global_post_hook"] = self._build_global_hook_dict(self.global_post_hook)
         return payload
 
     @rx.var
@@ -1467,6 +1995,12 @@ class LoadTestState(GrpcRouteState):
 
         load_shape = {
             "load_value": int(self.load_value or "0") if self.load_value else None,
+            # RPS mode is closed-loop: the worker pool, not the rate limiter,
+            # decides whether the target RPS is reachable. Omitted => backend
+            # auto-sizes one worker per unit of target RPS.
+            "max_concurrency": (
+                int(self.max_concurrency or "0") if self.load_mode == "rps" and self.max_concurrency else None
+            ),
             "ramp_up_seconds": int(self.ramp_up_seconds or "0") if self.ramp_up_seconds else None,
             "duration_seconds": int(self.duration_seconds or "0") if self.duration_seconds else None,
         }
@@ -1479,8 +2013,9 @@ class LoadTestState(GrpcRouteState):
             elif self.warmup_mode == "workers" and self.warmup_workers:
                 load_shape["warmup_workers"] = int(self.warmup_workers or "0")
 
-        return {
+        result = {
             "name": self.test_name or "Untitled gRPC test",
+            "description": self.test_description,
             "kind": "grpc",
             "target_url": self.target_url,
             "load_profile": self.load_profile,
@@ -1491,10 +2026,241 @@ class LoadTestState(GrpcRouteState):
             "project_iid": self.selected_project_iid,
             "service_iid": self.selected_service_iid,
         }
+        if self.global_pre_hook_enabled:
+            result["global_pre_hook"] = self._build_global_hook_dict(self.global_pre_hook)
+        if self.global_post_hook_enabled:
+            result["global_post_hook"] = self._build_global_hook_dict(self.global_post_hook)
+        return result
 
     @rx.var
     def grpc_payload_preview(self) -> str:
         return json.dumps(self.grpc_payload, indent=2, ensure_ascii=True)
+
+    @rx.var
+    def composite_payload(self) -> dict:
+        """Build the full composite payload from current sub_runs and global hooks."""
+        if not self.sub_runs:
+            return {
+                "name": self.test_name or "Untitled composite test",
+                "description": self.test_description,
+                "kind": "composite",
+                "sub_runs": [],
+            }
+
+        safe_active_index = self.active_sub_run_index if self.active_sub_run_index < len(self.sub_runs) else 0
+        sub_runs_data = []
+        for i, sr in enumerate(self.sub_runs):
+            if i == safe_active_index:
+                sub_runs_data.append(self._build_sub_run_dict_from_flat())
+            else:
+                sub_runs_data.append(self._build_sub_run_dict(sr))
+
+        payload: dict = {
+            "name": self.test_name or "Untitled composite test",
+            "description": self.test_description,
+            "kind": "composite",
+            "sub_runs": sub_runs_data,
+            "project_iid": self.selected_project_iid,
+            "service_iid": self.selected_service_iid,
+        }
+        if self.run_type == "scheduled" and self.cron_expression:
+            payload["cron_expression"] = self.cron_expression
+        if self.selected_dataset_id:
+            payload["dataset_id"] = self.selected_dataset_id
+        if self.global_pre_hook_enabled:
+            payload["global_pre_hook"] = self._build_global_hook_dict(self.global_pre_hook)
+        if self.global_post_hook_enabled:
+            payload["global_post_hook"] = self._build_global_hook_dict(self.global_post_hook)
+        return payload
+
+    @rx.var
+    def composite_payload_preview(self) -> str:
+        return json.dumps(self.composite_payload, indent=2, ensure_ascii=True)
+
+    @rx.var
+    def sub_run_counter_label(self) -> str:
+        """Return 'Sub-run 2 / 3' style label for the active sub-run position."""
+        total = len(self.sub_runs)
+        if total == 0:
+            return "Sub-run — / —"
+        return f"Sub-run {self.active_sub_run_index + 1} / {total}"
+
+    @rx.var
+    def composite_sub_runs_count_label(self) -> str:
+        """Return '3 sub-runs' style label."""
+        total = len(self.sub_runs)
+        return f"{total} sub-run" if total == 1 else f"{total} sub-runs"
+
+    @rx.var
+    def test_description_counter(self) -> str:
+        """Return 'N / 512' style character counter for the description field."""
+        return f"{len(self.test_description)} / 512"
+
+    @rx.var
+    def timeline_segments(self) -> list[dict]:
+        """Pre-computed timeline data: name, kind, dur, offset for each sub_run.
+
+        Returns plain Python dicts (no Var proxies) safe for rendering.
+        """
+        segments: list[dict] = []
+        for i, sr in enumerate(self.sub_runs):
+            try:
+                dur = max(int(sr.duration_seconds or "60"), 1)
+            except (ValueError, TypeError):
+                dur = 60
+            try:
+                offset = int(sr.start_after_seconds or 0)
+            except (ValueError, TypeError):
+                offset = 0
+            segments.append(
+                {
+                    "index": i,
+                    "name": sr.name or f"Sub-run {i + 1}",
+                    "kind": sr.kind,
+                    "duration": dur,
+                    "offset": offset,
+                    "width_pct": max(dur / 6, 8),
+                    "offset_pct": min(offset / 6, 50),
+                }
+            )
+        return segments
+
+    def _build_sub_run_dict_from_flat(self) -> dict:
+        """Build a sub_run dict from the current flat form fields (active sub-run)."""
+        idx = self.active_sub_run_index
+        safe_idx = idx if idx < len(self.sub_runs) else 0
+        sr_stored = self.sub_runs[safe_idx] if safe_idx < len(self.sub_runs) else None
+
+        load_shape = {
+            "load_value": int(self.load_value or "0"),
+            "ramp_up_seconds": int(self.ramp_up_seconds or "0"),
+            "duration_seconds": int(self.duration_seconds or "0"),
+        }
+        if self.load_mode == "rps" and self.max_concurrency:
+            load_shape["max_concurrency"] = int(self.max_concurrency or "0")
+        # Warmup fields (only included when enabled)
+        if self.enable_warmup:
+            wds = int(self.warmup_duration_seconds or "0")
+            if wds > 0:
+                load_shape["warmup_duration_seconds"] = wds
+            if self.warmup_mode == "rps" and self.warmup_rps:
+                load_shape["warmup_rps"] = int(self.warmup_rps or "0")
+            elif self.warmup_mode == "workers" and self.warmup_workers:
+                load_shape["warmup_workers"] = int(self.warmup_workers or "0")
+
+        sr_dict: dict = {
+            "name": sr_stored.name if sr_stored else "",
+            "kind": self.active_tab,
+            "target_url": self.target_url,
+            "load_mode": self.load_mode,
+            "load_shape": load_shape,
+            "start_after_seconds": sr_stored.start_after_seconds if sr_stored else 0,
+        }
+        # ws_failure_percentage for WebSocket sub-runs
+        ws_fail = int(self.ws_failure_percentage or "5")
+        if ws_fail != 5:
+            sr_dict["ws_failure_percentage"] = ws_fail
+
+        match self.active_tab:
+            case "websocket":
+                sr_dict["routes"] = self._build_ws_route_dicts(self.ws_routes)
+            case "grpc":
+                sr_dict["routes"] = self._build_grpc_route_dicts(self.grpc_routes)
+            case _:
+                sr_dict["routes"] = self._build_route_dicts(self.http_routes)
+
+        scenario_list = []
+        for sc in self.scenarios:
+            scenario_entry = {
+                "role": sc.role,
+                "label": sc.label,
+                "order": sc.order,
+                "target_url": sc.target_url,
+            }
+            if sc.kind == "websocket":
+                scenario_entry["routes"] = self._build_ws_route_dicts(sc.ws_routes)
+            elif sc.kind == "grpc":
+                scenario_entry["routes"] = self._build_grpc_route_dicts(sc.grpc_routes)
+            else:
+                scenario_entry["routes"] = self._build_route_dicts(sc.http_routes)
+            scenario_list.append(scenario_entry)
+        if scenario_list:
+            sr_dict["scenarios"] = scenario_list
+
+        return sr_dict
+
+    def _build_sub_run_dict(self, sr: SubRunConfig) -> dict:
+        """Build a sub_run dict from a stored SubRunConfig (non-active sub-runs)."""
+        load_shape = {
+            "load_value": int(sr.load_value or "0"),
+            "ramp_up_seconds": int(sr.ramp_up_seconds or "0"),
+            "duration_seconds": int(sr.duration_seconds or "0"),
+        }
+        if sr.load_mode == "rps" and sr.max_concurrency:
+            load_shape["max_concurrency"] = int(sr.max_concurrency or "0")
+        # Warmup fields (only included when enabled on the stored sub-run)
+        if sr.enable_warmup:
+            wds = int(sr.warmup_duration_seconds or "0")
+            if wds > 0:
+                load_shape["warmup_duration_seconds"] = wds
+            if sr.warmup_rps:
+                load_shape["warmup_rps"] = int(sr.warmup_rps or "0")
+            if sr.warmup_workers:
+                load_shape["warmup_workers"] = int(sr.warmup_workers or "0")
+
+        sr_dict: dict = {
+            "name": sr.name,
+            "kind": sr.kind,
+            "target_url": sr.target_url,
+            "load_mode": sr.load_mode,
+            "load_shape": load_shape,
+            "start_after_seconds": sr.start_after_seconds,
+        }
+        # ws_failure_percentage for WebSocket sub-runs (omit if default 5)
+        ws_fail = int(sr.ws_failure_percentage or "5")
+        if ws_fail != 5:
+            sr_dict["ws_failure_percentage"] = ws_fail
+
+        match sr.kind:
+            case "websocket":
+                sr_dict["routes"] = self._build_ws_route_dicts(sr.ws_routes)
+            case "grpc":
+                sr_dict["routes"] = self._build_grpc_route_dicts(sr.grpc_routes)
+            case _:
+                sr_dict["routes"] = self._build_route_dicts(sr.http_routes)
+
+        scenario_list = []
+        for sc in sr.scenarios:
+            scenario_entry = {
+                "role": sc.role,
+                "label": sc.label,
+                "order": sc.order,
+                "target_url": sc.target_url,
+            }
+            if sc.kind == "websocket":
+                scenario_entry["routes"] = self._build_ws_route_dicts(sc.ws_routes)
+            elif sc.kind == "grpc":
+                scenario_entry["routes"] = self._build_grpc_route_dicts(sc.grpc_routes)
+            else:
+                scenario_entry["routes"] = self._build_route_dicts(sc.http_routes)
+            scenario_list.append(scenario_entry)
+        if scenario_list:
+            sr_dict["scenarios"] = scenario_list
+
+        return sr_dict
+
+    @rx.var
+    def can_submit(self) -> bool:
+        """Unified submit-eligibility check: composite-aware."""
+        if self.is_composite:
+            return self.can_submit_composite
+        match self.active_tab:
+            case "websocket":
+                return self.can_submit_ws
+            case "grpc":
+                return self.can_submit_grpc
+            case _:
+                return self.can_submit_http
 
     @rx.var
     def can_submit_grpc(self) -> bool:
@@ -1535,6 +2301,124 @@ class LoadTestState(GrpcRouteState):
             return False
         return all(route.path.strip() for route in self.ws_routes)
 
+    @rx.var
+    def can_submit_composite(self) -> bool:
+        """Check if all sub-runs in a composite config are valid for submission."""
+        if not self.is_composite:
+            return False
+        if not self.sub_runs:
+            return False
+        if not self.selected_project_iid or not self.selected_service_iid:
+            return False
+        for i, sr in enumerate(self.sub_runs):
+            # Use flat fields for the active sub-run (live edits), stored data for others
+            if i == self.active_sub_run_index:
+                target = self.target_url
+                lv = self.load_value
+                dur = self.duration_seconds
+                kind = self.active_tab
+                routes = (
+                    self.ws_routes if kind == "websocket" else self.grpc_routes if kind == "grpc" else self.http_routes
+                )
+            else:
+                target = sr.target_url
+                lv = sr.load_value
+                dur = sr.duration_seconds
+                kind = sr.kind
+                routes = sr.ws_routes if kind == "websocket" else sr.grpc_routes if kind == "grpc" else sr.http_routes
+            if not target.strip():
+                return False
+            if not lv.strip() or int(lv or "0") <= 0:
+                return False
+            if not dur.strip() or int(dur or "0") <= 0:
+                return False
+            # Validate routes per kind
+            match kind:
+                case "websocket":
+                    if not routes:
+                        return False
+                    if not all(r.path.strip() for r in routes):
+                        return False
+                case "grpc":
+                    if not routes:
+                        return False
+                    if not all(r.path.strip().startswith("/") for r in routes):
+                        return False
+                case _:
+                    if not routes:
+                        return False
+                    for r in routes:
+                        if not r.path.strip():
+                            return False
+                        if not r.expected_status_code.strip():
+                            return False
+                        if not r.p99_latency_ms.strip():
+                            return False
+        return True
+
+    def _validate_composite_sub_runs(self) -> list[str]:
+        """Validate all sub-runs in a composite config. Returns list of error messages."""
+        errors: list[str] = []
+        for i, sr in enumerate(self.sub_runs):
+            prefix = f"Sub-run '{sr.name or f'#{i + 1}'}'"
+            # Use flat fields for the active sub-run (live edits), stored data for others
+            if i == self.active_sub_run_index:
+                lv = self.load_value
+                ramp = self.ramp_up_seconds
+                dur = self.duration_seconds
+                ew = self.enable_warmup
+                wds = self.warmup_duration_seconds
+                kind = self.active_tab
+                routes = (
+                    self.ws_routes if kind == "websocket" else self.grpc_routes if kind == "grpc" else self.http_routes
+                )
+            else:
+                lv = sr.load_value
+                ramp = sr.ramp_up_seconds
+                dur = sr.duration_seconds
+                ew = sr.enable_warmup
+                wds = sr.warmup_duration_seconds
+                kind = sr.kind
+                routes = sr.ws_routes if kind == "websocket" else sr.grpc_routes if kind == "grpc" else sr.http_routes
+            # Validate load_shape
+            err = parse_positive_int(lv or "", f"{prefix}: Workers / Target RPS", 1)
+            if err:
+                errors.append(err)
+            err = parse_positive_int(ramp or "0", f"{prefix}: Ramp-Up Seconds", 0)
+            if err:
+                errors.append(err)
+            err = parse_positive_int(dur or "", f"{prefix}: Duration Seconds", 1)
+            if err:
+                errors.append(err)
+            if ew:
+                err = parse_positive_int(wds or "", f"{prefix}: Warmup Duration", 1)
+                if err:
+                    errors.append(err)
+            # Validate routes
+            match kind:
+                case "websocket":
+                    rt_label = "WS Route"
+                case "grpc":
+                    rt_label = "gRPC Route"
+                case _:
+                    rt_label = "Route"
+            for j, route in enumerate(routes):
+                label = f"{prefix}: {rt_label} {j + 1}"
+                err = parse_positive_int(route.weight or "", f"{label}: Weight", 1)
+                if err:
+                    errors.append(err)
+                err = parse_positive_int(route.p99_latency_ms or "", f"{label}: P99 Max RT", 1)
+                if err:
+                    errors.append(err)
+                err = parse_positive_int(route.timeout_ms or "0", f"{label}: Request Timeout", 0)
+                if err:
+                    errors.append(err)
+                if kind == "websocket":
+                    err = parse_positive_int(route.read_timeout_ms or "0", f"{label}: Read Timeout", 0)
+                    if err:
+                        errors.append(err)
+        return errors
+
     # ── Submission ─────────────────────────────────────────────────────────────
 
     def _validate_numeric_fields(self) -> list[str]:
@@ -1572,8 +2456,15 @@ class LoadTestState(GrpcRouteState):
 
     def _validate_routes(self, errors: list[str]) -> None:
         """Validate per-route numeric fields. Routes can be HTTP or WebSocket depending on active tab."""
-        routes = self.ws_routes if self.active_tab == "websocket" else self.http_routes
-        route_type = "WS Route" if self.active_tab == "websocket" else "Route"
+        if self.active_tab == "websocket":
+            routes = self.ws_routes
+            route_type = "WS Route"
+        elif self.active_tab == "grpc":
+            routes = self.grpc_routes
+            route_type = "gRPC Route"
+        else:
+            routes = self.http_routes
+            route_type = "Route"
 
         for i, route in enumerate(routes):
             label = f"{route_type} {i + 1}"
@@ -1592,7 +2483,7 @@ class LoadTestState(GrpcRouteState):
                 if err:
                     errors.append(err)
 
-    def submit_http_test(self) -> None:
+    def submit_http_test(self) -> Generator:
         self.is_submitting = True
         self.submission_error = False
         self.submission_message = ""
@@ -1607,6 +2498,16 @@ class LoadTestState(GrpcRouteState):
             self.is_submitting = False
             return
 
+        # For composite runs, validate ALL sub-runs (not just the active one)
+        if self.is_composite:
+            composite_errors = self._validate_composite_sub_runs()
+            if composite_errors:
+                self.submission_error = True
+                for msg in composite_errors:
+                    yield rx.toast.error(msg, duration=5000)
+                self.is_submitting = False
+                return
+
         if self.run_type == "scheduled":
             if not self.cron_expression.strip():
                 self.submission_error = True
@@ -1620,13 +2521,18 @@ class LoadTestState(GrpcRouteState):
                 return
 
         # Select payload based on active tab
-        match self.active_tab:
-            case "websocket":
-                payload = deepcopy(self.ws_payload)
-            case "grpc":
-                payload = deepcopy(self.grpc_payload)
-            case _:
-                payload = deepcopy(self.http_payload)
+        if self.is_composite:
+            # Sync any pending edits from flat fields, then build composite payload
+            self._sync_flat_to_sub_run()
+            payload = deepcopy(self.composite_payload)
+        else:
+            match self.active_tab:
+                case "websocket":
+                    payload = deepcopy(self.ws_payload)
+                case "grpc":
+                    payload = deepcopy(self.grpc_payload)
+                case _:
+                    payload = deepcopy(self.http_payload)
 
         payload["run_type"] = self.run_type
         if self.run_type == "scheduled":
@@ -1671,20 +2577,49 @@ class LoadTestState(GrpcRouteState):
         except Exception as e:
             return MutationResponse(ok=False, error=str(e))
 
-    def submit_scheduled_run_edit(self) -> None:
+    def submit_scheduled_run_edit(self) -> Generator:
         if not self.editing_sched_id:
             self.submission_error = True
             self.submission_message = "No scheduled run ID — cannot save."
             return
 
+        field_errors = self._validate_numeric_fields()
+        if field_errors:
+            self.submission_error = True
+            for msg in field_errors:
+                yield rx.toast.error(msg, duration=5000)
+            return
+
+        # For composite runs, validate ALL sub-runs
+        if self.is_composite:
+            composite_errors = self._validate_composite_sub_runs()
+            if composite_errors:
+                self.submission_error = True
+                for msg in composite_errors:
+                    yield rx.toast.error(msg, duration=5000)
+                return
+
+        if not self.cron_expression.strip():
+            self.submission_error = True
+            self.submission_message = "Cron expression is required for scheduled runs."
+            return
+        if not self.cron_valid:
+            self.submission_error = True
+            self.submission_message = "Cron expression is invalid. Use 5 space-separated fields."
+            return
+
         # Use the full payload builder (includes scenarios, routes, all fields)
-        match self.active_tab:
-            case "websocket":
-                payload = deepcopy(self.ws_payload)
-            case "grpc":
-                payload = deepcopy(self.grpc_payload)
-            case _:
-                payload = deepcopy(self.http_payload)
+        if self.is_composite:
+            self._sync_flat_to_sub_run()
+            payload = deepcopy(self.composite_payload)
+        else:
+            match self.active_tab:
+                case "websocket":
+                    payload = deepcopy(self.ws_payload)
+                case "grpc":
+                    payload = deepcopy(self.grpc_payload)
+                case _:
+                    payload = deepcopy(self.http_payload)
 
         payload["cron_expression"] = self.cron_expression
 
@@ -1734,12 +2669,14 @@ class LoadTestState(GrpcRouteState):
         """Deserialize a route config dict into WebSocketRouteConfig."""
         body_payload = route_config.get("body_payload", {})
         route = WebSocketRouteConfig(
+            method=route_config.get("method", "GET"),
             path=route_config.get("path", "/ws"),
             message_payload=body_payload.get("text_body", ""),
             message_interval_ms=str(route_config.get("message_interval_ms", "0")),
             read_timeout_ms=str(route_config.get("read_timeout_ms", "5000")),
             timeout_ms=str(route_config.get("timeout_ms", "0")),
             weight=str(route_config.get("weight", "100")),
+            expected_status_code=str(route_config.get("success_criteria", {}).get("expected_status_code", "200")),
             p99_latency_ms=str(route_config.get("success_criteria", {}).get("p99_latency_ms", "5000")),
             rotate_on_reconnect=bool(route_config.get("rotate_on_reconnect", False)),
             hold_connection=bool(route_config.get("hold_connection", False)),
@@ -1775,13 +2712,15 @@ class LoadTestState(GrpcRouteState):
                 )
             )
         for inj_config in route_config.get("injections", []):
-            route.injections.append(
-                InjectionConfig(
-                    into=inj_config.get("into", "path"),
-                    key=inj_config.get("key", ""),
-                    var_name=inj_config.get("var_name", ""),
-                )
+            injection = InjectionConfig(
+                into=inj_config.get("into", "path"),
+                key=inj_config.get("key", ""),
+                var_name=inj_config.get("var_name", ""),
             )
+            if injection.var_name in self.selected_dataset_columns:
+                route.dataset_injections.append(injection)
+            else:
+                route.injections.append(injection)
         for val_config in route_config.get("validators", []):
             route.validators.append(
                 ValidatorConfig(
@@ -1812,14 +2751,57 @@ class LoadTestState(GrpcRouteState):
                 )
             )
         for inj_config in route_config.get("injections", []):
-            route.injections.append(
-                InjectionConfig(
-                    into=inj_config.get("into", "path"),
-                    key=inj_config.get("key", ""),
-                    var_name=inj_config.get("var_name", ""),
-                )
+            injection = InjectionConfig(
+                into=inj_config.get("into", "path"),
+                key=inj_config.get("key", ""),
+                var_name=inj_config.get("var_name", ""),
             )
+            if injection.var_name in self.selected_dataset_columns:
+                route.dataset_injections.append(injection)
+            else:
+                route.injections.append(injection)
         return route
+
+    def _load_global_hook_config(self, hook_config: dict | None) -> GlobalHookConfig:
+        """Deserialize a stored global hook config into form state."""
+        if not isinstance(hook_config, dict):
+            return GlobalHookConfig()
+
+        kind = hook_config.get("kind", "http")
+        routes = hook_config.get("routes", [])
+
+        if kind == "websocket":
+            loaded_ws = [self._load_ws_route_config(r) for r in routes] if routes else [default_ws_route()]
+            return GlobalHookConfig(
+                target_url=hook_config.get("target_url", ""),
+                timeout_seconds=int(hook_config.get("timeout_seconds", 30) or 30),
+                retry_count=int(hook_config.get("retry_count", 0) or 0),
+                abort_on_failure=bool(hook_config.get("abort_on_failure", True)),
+                kind=kind,
+                ws_routes=loaded_ws,
+                http_routes=[],
+            )
+        elif kind == "grpc":
+            loaded_grpc = [self._load_grpc_route_config(r) for r in routes] if routes else [default_grpc_route()]
+            return GlobalHookConfig(
+                target_url=hook_config.get("target_url", ""),
+                timeout_seconds=int(hook_config.get("timeout_seconds", 30) or 30),
+                retry_count=int(hook_config.get("retry_count", 0) or 0),
+                abort_on_failure=bool(hook_config.get("abort_on_failure", True)),
+                kind=kind,
+                grpc_routes=loaded_grpc,
+                http_routes=[],
+            )
+        else:
+            loaded_routes = [self._load_route_config(route) for route in routes] if routes else [default_route()]
+            return GlobalHookConfig(
+                target_url=hook_config.get("target_url", ""),
+                timeout_seconds=int(hook_config.get("timeout_seconds", 30) or 30),
+                retry_count=int(hook_config.get("retry_count", 0) or 0),
+                abort_on_failure=bool(hook_config.get("abort_on_failure", True)),
+                kind=kind,
+                http_routes=loaded_routes,
+            )
 
     def _load_route_config(self, route_config: dict) -> HTTPRouteConfig:
         """Helper to deserialize a route config dict into HTTPRouteConfig."""
@@ -1839,6 +2821,15 @@ class LoadTestState(GrpcRouteState):
                 if isinstance(value, dict) and "values" in value:
                     target_list.append(
                         KeyValueItem(key=key, values=value.get("values", []), strategy=value.get("strategy", "single"))
+                    )
+                elif isinstance(value, dict) and value.get("from") == "pre_hook":
+                    target_list.append(
+                        KeyValueItem(
+                            key=key,
+                            from_pre_hook=True,
+                            pre_hook_var_name=value.get("var_name", ""),
+                            strategy=value.get("strategy", "single"),
+                        )
                     )
                 else:
                     target_list.append(KeyValueItem(key=key, value=str(value) if not isinstance(value, str) else value))
@@ -1909,7 +2900,157 @@ class LoadTestState(GrpcRouteState):
 
     def _apply_config_dict(self, config: dict) -> None:
         """Apply a parsed config dict to form state. Shared by repeat-run and paste-import."""
+        config, import_warning = normalize_editor_config_kind(config)
+
+        # Detect composite: populate sub_runs list and show the first sub-run in the form.
+        raw_kind = str(config.get("kind", "http") or "http").strip().lower()
+        if raw_kind == "composite":
+            self.is_composite = True
+            self.composite_raw_config = dict(config)
+            self.composite_raw_config.pop("_preview_kind", None)
+            self.composite_import_warning = import_warning
+
+            # Parse every sub_run into SubRunConfig models
+            raw_sub_runs = config.get("sub_runs", [])
+            parsed_sub_runs: list[SubRunConfig] = []
+            if isinstance(raw_sub_runs, list):
+                for sr in raw_sub_runs:
+                    if not isinstance(sr, dict):
+                        continue
+                    sr_kind = str(sr.get("kind", "http") or "http").strip().lower()
+                    load_shape = sr.get("load_shape", {})
+                    wds = load_shape.get("warmup_duration_seconds", 0)
+                    parsed = SubRunConfig(
+                        name=sr.get("name", ""),
+                        kind=sr_kind if sr_kind in SUPPORTED_EDITOR_KINDS else "http",
+                        target_url=sr.get("target_url", ""),
+                        load_mode=sr.get("load_mode", "workers"),
+                        load_value=str(load_shape.get("load_value", "10")),
+                        max_concurrency=(
+                            str(load_shape.get("max_concurrency", "")) if load_shape.get("max_concurrency") else ""
+                        ),
+                        ramp_up_seconds=str(load_shape.get("ramp_up_seconds", "10")),
+                        duration_seconds=str(load_shape.get("duration_seconds", "60")),
+                        start_after_seconds=int(sr.get("start_after_seconds", 0)),
+                        ws_failure_percentage=str(sr.get("ws_failure_percentage", "5")),
+                        enable_warmup=bool(wds and int(wds) > 0),
+                        warmup_duration_seconds=str(wds) if wds else "0",
+                        warmup_rps=str(load_shape.get("warmup_rps", "")),
+                        warmup_workers=str(load_shape.get("warmup_workers", "")),
+                    )
+                    # Parse routes
+                    routes = sr.get("routes", [])
+                    match parsed.kind:
+                        case "websocket":
+                            parsed.ws_routes = (
+                                [self._load_ws_route_config(r) for r in routes] if routes else [default_ws_route()]
+                            )
+                        case "grpc":
+                            parsed.grpc_routes = (
+                                [self._load_grpc_route_config(r) for r in routes] if routes else [default_grpc_route()]
+                            )
+                        case _:
+                            parsed.http_routes = (
+                                [self._load_route_config(r) for r in routes] if routes else [default_route()]
+                            )
+                    # Parse sub-run scenarios
+                    sr_scenarios = sr.get("scenarios", [])
+                    if sr_scenarios:
+                        loaded_scenarios = []
+                        for sc in sr_scenarios:
+                            sc_routes_raw = sc.get("routes", [])
+                            if parsed.kind == "websocket":
+                                sc_routes = [self._load_ws_route_config(r) for r in sc_routes_raw]
+                                loaded_scenarios.append(
+                                    ScenarioConfig(
+                                        scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                        label=sc.get("label", ""),
+                                        role=sc.get("role", "pre"),
+                                        order=sc.get("order", 0),
+                                        kind="websocket",
+                                        target_url=sc.get("target_url", ""),
+                                        ws_routes=sc_routes,
+                                    )
+                                )
+                            elif parsed.kind == "grpc":
+                                sc_routes = [self._load_grpc_route_config(r) for r in sc_routes_raw]
+                                loaded_scenarios.append(
+                                    ScenarioConfig(
+                                        scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                        label=sc.get("label", ""),
+                                        role=sc.get("role", "pre"),
+                                        order=sc.get("order", 0),
+                                        kind="grpc",
+                                        target_url=sc.get("target_url", ""),
+                                        grpc_routes=sc_routes,
+                                    )
+                                )
+                            else:
+                                sc_routes = [self._load_route_config(r) for r in sc_routes_raw]
+                                loaded_scenarios.append(
+                                    ScenarioConfig(
+                                        scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                        label=sc.get("label", ""),
+                                        role=sc.get("role", "pre"),
+                                        order=sc.get("order", 0),
+                                        kind="http",
+                                        target_url=sc.get("target_url", ""),
+                                        http_routes=sc_routes,
+                                    )
+                                )
+                        parsed.scenarios = loaded_scenarios
+                    parsed_sub_runs.append(parsed)
+            self.sub_runs = parsed_sub_runs if parsed_sub_runs else [SubRunConfig(name="Sub-run 1")]
+            self.active_sub_run_index = 0
+
+            # Load the first sub-run into flat fields for editing
+            self._sync_sub_run_to_flat()
+
+            # Top-level fields (not per-sub-run)
+            self.test_name = config.get("name", "")
+            # Imported configs may carry null or over-long descriptions — keep
+            # the same 512-char invariant as the create form.
+            self.test_description = str(config.get("description") or "")[:512]
+            self.run_type = config.get("run_type", "single")
+            self.cron_expression = config.get("cron_expression", "")
+            cron_fields = self.cron_expression.strip().split()
+            self.cron_valid = len(cron_fields) == 5 or self.cron_expression.strip() == ""
+
+            self.global_pre_hook_enabled = False
+            self.global_pre_hook = GlobalHookConfig()
+            if config.get("global_pre_hook"):
+                self.global_pre_hook_enabled = True
+                self.global_pre_hook = self._load_global_hook_config(config.get("global_pre_hook"))
+
+            self.global_post_hook_enabled = False
+            self.global_post_hook = GlobalHookConfig()
+            if config.get("global_post_hook"):
+                self.global_post_hook_enabled = True
+                self.global_post_hook = self._load_global_hook_config(config.get("global_post_hook"))
+
+            if import_warning:
+                self.submission_error = False
+                self.submission_message = import_warning
+
+            # Dataset — needs explicit handling since we skip the non-composite path
+            dataset_id = config.get("dataset_id", "")
+            if dataset_id:
+                self.on_select_dataset(dataset_id)
+            else:
+                self.selected_dataset_id = ""
+                self.selected_dataset_name = ""
+                self.selected_dataset_columns = []
+
+            return  # skip the rest — flat fields already loaded via _sync_sub_run_to_flat
+        else:
+            self.is_composite = False
+            self.composite_raw_config = {}
+            self.composite_import_warning = ""
+
         self.test_name = config.get("name", "")
+        # Imported configs may carry null or over-long descriptions — keep
+        # the same 512-char invariant as the create form.
+        self.test_description = str(config.get("description") or "")[:512]
         self.target_url = config.get("target_url", "")
         self.active_tab = config.get("kind", "http")
         self.load_profile = config.get("load_profile", "smoke")
@@ -1919,8 +3060,25 @@ class LoadTestState(GrpcRouteState):
         cron_fields = self.cron_expression.strip().split()
         self.cron_valid = len(cron_fields) == 5 or self.cron_expression.strip() == ""
 
+        self.global_pre_hook_enabled = False
+        self.global_pre_hook = GlobalHookConfig()
+        if config.get("global_pre_hook"):
+            self.global_pre_hook_enabled = True
+            self.global_pre_hook = self._load_global_hook_config(config.get("global_pre_hook"))
+
+        self.global_post_hook_enabled = False
+        self.global_post_hook = GlobalHookConfig()
+        if config.get("global_post_hook"):
+            self.global_post_hook_enabled = True
+            self.global_post_hook = self._load_global_hook_config(config.get("global_post_hook"))
+
+        if import_warning:
+            self.submission_error = False
+            self.submission_message = import_warning
+
         load_shape = config.get("load_shape", {})
         self.load_value = str(load_shape.get("load_value", "10"))
+        self.max_concurrency = str(load_shape.get("max_concurrency", "")) if load_shape.get("max_concurrency") else ""
         self.ramp_up_seconds = str(load_shape.get("ramp_up_seconds", "10"))
         self.duration_seconds = str(load_shape.get("duration_seconds", "60"))
 
@@ -2009,6 +3167,42 @@ class LoadTestState(GrpcRouteState):
                 self.grpc_routes = (
                     [self._load_grpc_route_config(r) for r in routes] if routes else [default_grpc_route()]
                 )
+                self.scenarios = []
+                scenarios_data = config.get("scenarios", [])
+                if scenarios_data:
+                    loaded_scenarios = []
+                    for sc in scenarios_data:
+                        scenario_routes = sc.get("routes", [])
+                        is_grpc_scenario = any(str(r.get("encoding", "") or "").strip() for r in scenario_routes)
+                        if is_grpc_scenario:
+                            loaded_scenarios.append(
+                                ScenarioConfig(
+                                    scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                    label=sc.get("label", ""),
+                                    role=sc.get("role", "pre"),
+                                    order=sc.get("order", 0),
+                                    kind="grpc",
+                                    target_url=sc.get("target_url", ""),
+                                    test_name="",
+                                    grpc_routes=[self._load_grpc_route_config(r) for r in scenario_routes],
+                                    http_routes=[],
+                                )
+                            )
+                        else:
+                            loaded_scenarios.append(
+                                ScenarioConfig(
+                                    scenario_id=f"{sc.get('role', 'pre')}_{len(loaded_scenarios)}",
+                                    label=sc.get("label", ""),
+                                    role=sc.get("role", "pre"),
+                                    order=sc.get("order", 0),
+                                    kind="http",
+                                    target_url=sc.get("target_url", ""),
+                                    test_name="",
+                                    http_routes=[self._load_route_config(r) for r in scenario_routes],
+                                    grpc_routes=[],
+                                )
+                            )
+                    self.scenarios = loaded_scenarios
 
         dataset_id = config.get("dataset_id", "")
         if dataset_id:
@@ -2057,25 +3251,37 @@ class LoadTestState(GrpcRouteState):
         try:
             self.is_editing_scheduled_run = True
             self.editing_sched_id = run_data.get("scheduled_run_id", "")
-            self.run_type = "scheduled"
-            self.cron_expression = run_data.get("cron_expression", "")
             self._load_projects()
+
+            dataset_id = run_data.get("dataset_id", "")
+            if dataset_id:
+                self.on_select_dataset(dataset_id)
+
+            load_shape = run_data.get("load_shape") or {
+                "load_value": run_data.get("load_value", 10),
+                "ramp_up_seconds": run_data.get("ramp_up_seconds", 10),
+                "duration_seconds": run_data.get("duration_seconds", 60),
+            }
 
             # Build a config dict in _apply_config_dict format so routes,
             # scenarios, warmup and all other fields are loaded correctly.
             config = {
                 "name": run_data.get("name", ""),
+                "description": run_data.get("description", ""),
                 "kind": run_data.get("kind", "http"),
                 "target_url": run_data.get("target_url", ""),
                 "load_profile": run_data.get("load_profile", "smoke"),
                 "load_mode": run_data.get("load_mode", "workers"),
-                "load_shape": {
-                    "load_value": run_data.get("load_value", 10),
-                    "ramp_up_seconds": run_data.get("ramp_up_seconds", 10),
-                    "duration_seconds": run_data.get("duration_seconds", 60),
-                },
+                "run_type": "scheduled",
+                "cron_expression": run_data.get("cron_expression", ""),
+                "load_shape": load_shape,
                 "routes": run_data.get("routes", []),
                 "scenarios": run_data.get("scenarios", []),
+                "global_pre_hook": run_data.get("global_pre_hook", {}),
+                "global_post_hook": run_data.get("global_post_hook", {}),
+                "ws_failure_percentage": run_data.get("ws_failure_percentage", 5),
+                "sub_runs": run_data.get("sub_runs", []),
+                "dataset_id": dataset_id,
             }
             self._apply_config_dict(config)
 
@@ -2145,7 +3351,13 @@ class LoadTestState(GrpcRouteState):
             key = item.key.strip()
             if not key:
                 continue
-            if item.values and len(item.values) > 1:
+            if item.from_pre_hook and item.pre_hook_var_name:
+                payload[key] = {
+                    "from": "pre_hook",
+                    "var_name": item.pre_hook_var_name,
+                    "strategy": item.strategy if item.strategy != "single" else "round-robin",
+                }
+            elif item.values and len(item.values) > 1:
                 payload[key] = {"values": item.values, "strategy": item.strategy}
             else:
                 payload[key] = item.values[0] if item.values else item.value
@@ -2170,3 +3382,20 @@ class LoadTestState(GrpcRouteState):
         if body_config.content_type in ("form-data", "urlencoded"):
             return {"content_type": body_config.content_type, "fields": self._items_to_dict(body_config.fields)}
         return {}
+
+    def _build_global_hook_dict(self, hook: GlobalHookConfig) -> dict:
+        """Build the API payload dict for a GlobalHookConfig."""
+        if hook.kind == "websocket":
+            routes = self._build_ws_route_dicts(hook.ws_routes)
+        elif hook.kind == "grpc":
+            routes = self._build_grpc_route_dicts(hook.grpc_routes)
+        else:
+            routes = self._build_route_dicts(hook.http_routes)
+        return {
+            "kind": hook.kind,
+            "target_url": hook.target_url,
+            "timeout_seconds": hook.timeout_seconds,
+            "retry_count": hook.retry_count,
+            "abort_on_failure": hook.abort_on_failure,
+            "routes": routes,
+        }

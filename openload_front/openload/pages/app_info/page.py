@@ -546,6 +546,89 @@ def _scheduler_panel() -> rx.Component:
 
 
 # ---------------------------------------------------------------------------
+# Worker fleet — distributed load generation
+# ---------------------------------------------------------------------------
+
+
+def _fleet_worker_row(w: rx.Var) -> rx.Component:
+    """One worker in the fleet table."""
+    return rx.table.row(
+        rx.table.cell(
+            rx.hstack(
+                rx.badge(w["status"], color_scheme=w["color"], variant="soft", size="1"),
+                rx.text(w["id"], size="1", weight="medium"),
+                spacing="2",
+                align="center",
+            )
+        ),
+        rx.table.cell(rx.text(w["run_label"], size="1", font_family="monospace")),
+        rx.table.cell(rx.text(w["shard_index"], size="1")),
+        rx.table.cell(rx.text(w["vu_count"], size="1")),
+        rx.table.cell(rx.text(w["requests"], size="1")),
+        rx.table.cell(rx.text(w["failures"], size="1", color=rx.color(w["failures_color"], 11))),
+        rx.table.cell(rx.text(w["pressure_label"], size="1")),
+        rx.table.cell(rx.text(w["heartbeat_label"], size="1", color=rx.color("gray", 10))),
+    )
+
+
+def _fleet_panel() -> rx.Component:
+    """Worker-fleet table.
+
+    Hidden entirely when the fleet is off rather than rendered empty: a
+    single-pod deployment has no fleet to report, and an empty worker table
+    reads as "every worker is gone" — the one thing here that must not be
+    misread.
+    """
+    return rx.cond(
+        AppInfoState.fleet_enabled,
+        rx.vstack(
+            _section_label("Worker Fleet"),
+            rx.hstack(
+                _metric_tile("Live Workers", AppInfoState.fleet_live_workers, "green"),
+                _metric_tile("Busy", AppInfoState.fleet_busy_workers, "blue"),
+                _metric_tile("Master Pressure", AppInfoState.fleet_master_pressure_label, "amber"),
+                _metric_tile("Master Share", AppInfoState.fleet_master_share_label, "purple"),
+                spacing="3",
+                width="100%",
+                flex_wrap="wrap",
+            ),
+            rx.cond(
+                AppInfoState.fleet_workers.length() > 0,
+                rx.card(
+                    rx.table.root(
+                        rx.table.header(
+                            rx.table.row(
+                                rx.table.column_header_cell("Worker"),
+                                rx.table.column_header_cell("Run"),
+                                rx.table.column_header_cell("Shard"),
+                                rx.table.column_header_cell("VUs"),
+                                rx.table.column_header_cell("Requests"),
+                                rx.table.column_header_cell("Failures"),
+                                rx.table.column_header_cell("Pressure"),
+                                rx.table.column_header_cell("Heartbeat"),
+                            )
+                        ),
+                        rx.table.body(rx.foreach(AppInfoState.fleet_workers, _fleet_worker_row)),
+                        variant="surface",
+                        size="1",
+                        width="100%",
+                    ),
+                    width="100%",
+                ),
+                rx.callout(
+                    text="Fleet coordination is enabled, but no workers have registered yet.",
+                    icon="info",
+                    color_scheme="amber",
+                    size="1",
+                ),
+            ),
+            spacing="3",
+            width="100%",
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Bottom two-column row
 # ---------------------------------------------------------------------------
 
@@ -652,6 +735,13 @@ def app_info() -> rx.Component:
                 _health_section(),
                 rx.divider(),
                 _load_section(),
+                # The fleet panel renders nothing at all unless the fleet is
+                # enabled, so the divider goes inside the same rx.cond — a bare
+                # divider above an invisible section leaves a stray line.
+                rx.cond(
+                    AppInfoState.fleet_enabled,
+                    rx.vstack(rx.divider(), _fleet_panel(), spacing="5", width="100%"),
+                ),
                 rx.divider(),
                 _history_chart(),
                 rx.divider(),

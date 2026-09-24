@@ -1,32 +1,17 @@
 package execution
 
 import (
-	"fmt"
 	"math/rand"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 )
 
-// generateUUID returns a random v4 UUID (RFC 4122) using math/rand.
-// Values are synthetic test data, not security tokens; math/rand is sufficient.
+// generateUUID returns a random v4 UUID (RFC 9562) via the standard library.
 func generateUUID() string {
-	// time_low (32 bits) | time_mid (16 bits)
-	// time_hi_and_version: upper nibble = 0x4 (version 4)
-	// clock_seq_hi_and_reserved: upper two bits = 0b10 (variant 1)
-	// clock_seq_low (8 bits) | node (48 bits)
-	timeHiVer := (rand.Uint32()>>16)&0x0fff | 0x4000
-	clockSeqHi := (rand.Uint32()>>24)&0x3f | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%02x%02x-%08x%04x",
-		rand.Uint32(),
-		rand.Uint32()>>16,
-		timeHiVer,
-		clockSeqHi,
-		rand.Uint32()>>24,
-		rand.Uint32(),
-		rand.Uint32()>>16,
-	)
+	return uuid.NewV4().String()
 }
 
 // randomAlphaString returns an n-character random alphanumeric string.

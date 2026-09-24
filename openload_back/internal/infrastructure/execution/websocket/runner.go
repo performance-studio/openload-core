@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 	infraexec "openload-backend/internal/infrastructure/execution"
 	"openload-backend/internal/infrastructure/execution/helpers/injector"
 	execstatus "openload-backend/internal/infrastructure/execution/helpers/status"
+	httprunner "openload-backend/internal/infrastructure/execution/http"
 	seqpkg "openload-backend/internal/infrastructure/execution/sequence"
 
 	"github.com/coder/websocket"
@@ -56,9 +58,23 @@ func (r *Runner) Execute(ctx context.Context, plan domexec.Plan) (domexec.Result
 }
 
 // Reservoir sizes mirror the HTTP runner — cap memory and sort cost regardless of run length.
+// These are the sample counts of the *merged* result: one route, or one history second.
 const routeReservoirSize = 10_000
 const historyReservoirSize = 500
 const maxStoredErrors = 10_000
+
+// Per-shard reservoir capacities. Unlike the HTTP runner, this runner splits
+// metrics across accumulatorShards independent accumulators and concatenates
+// them in mergeRoutes/mergeHistory, so one shard only needs its 1/N share of the
+// figures above. Sizing every shard at the full figure kept accumulatorShards
+// times more samples than the result ever reports and cost accumulatorShards
+// times the heap — with 16 shards that was ~345 MB of history buckets per
+// WebSocket sub-run, charged even to a 48-connection sub-run, because a bucket
+// is allocated per shard per second of the run.
+//
+// Rounded up so the merged capacity is never below the figure above.
+const shardRouteReservoirSize = (routeReservoirSize + accumulatorShards - 1) / accumulatorShards
+const shardHistoryReservoirSize = (historyReservoirSize + accumulatorShards - 1) / accumulatorShards
 
 type routeAccumulator struct {
 	Method             string
@@ -88,15 +104,15 @@ func newRouteAccumulator(method, path string, sla domexec.RouteSLA) *routeAccumu
 		Method:             method,
 		Path:               path,
 		SLA:                sla,
-		ResponseTimes:      infraexec.NewReservoir(routeReservoirSize),
-		PassResponseTimes:  infraexec.NewReservoir(routeReservoirSize),
-		FailResponseTimes:  infraexec.NewReservoir(routeReservoirSize),
-		HandshakeTimes:     infraexec.NewReservoir(routeReservoirSize),
-		PassHandshakeTimes: infraexec.NewReservoir(routeReservoirSize),
-		FailHandshakeTimes: infraexec.NewReservoir(routeReservoirSize),
-		MessageTimes:       infraexec.NewReservoir(routeReservoirSize),
-		PassMessageTimes:   infraexec.NewReservoir(routeReservoirSize),
-		FailMessageTimes:   infraexec.NewReservoir(routeReservoirSize),
+		ResponseTimes:      infraexec.NewReservoir(shardRouteReservoirSize),
+		PassResponseTimes:  infraexec.NewReservoir(shardRouteReservoirSize),
+		FailResponseTimes:  infraexec.NewReservoir(shardRouteReservoirSize),
+		HandshakeTimes:     infraexec.NewReservoir(shardRouteReservoirSize),
+		PassHandshakeTimes: infraexec.NewReservoir(shardRouteReservoirSize),
+		FailHandshakeTimes: infraexec.NewReservoir(shardRouteReservoirSize),
+		MessageTimes:       infraexec.NewReservoir(shardRouteReservoirSize),
+		PassMessageTimes:   infraexec.NewReservoir(shardRouteReservoirSize),
+		FailMessageTimes:   infraexec.NewReservoir(shardRouteReservoirSize),
 	}
 }
 
@@ -123,15 +139,15 @@ type historyAccumulator struct {
 func newHistoryAccumulator(ts int) *historyAccumulator {
 	return &historyAccumulator{
 		Timestamp:          ts,
-		ResponseTimes:      infraexec.NewReservoir(historyReservoirSize),
-		PassResponseTimes:  infraexec.NewReservoir(historyReservoirSize),
-		FailResponseTimes:  infraexec.NewReservoir(historyReservoirSize),
-		HandshakeTimes:     infraexec.NewReservoir(historyReservoirSize),
-		PassHandshakeTimes: infraexec.NewReservoir(historyReservoirSize),
-		FailHandshakeTimes: infraexec.NewReservoir(historyReservoirSize),
-		MessageTimes:       infraexec.NewReservoir(historyReservoirSize),
-		PassMessageTimes:   infraexec.NewReservoir(historyReservoirSize),
-		FailMessageTimes:   infraexec.NewReservoir(historyReservoirSize),
+		ResponseTimes:      infraexec.NewReservoir(shardHistoryReservoirSize),
+		PassResponseTimes:  infraexec.NewReservoir(shardHistoryReservoirSize),
+		FailResponseTimes:  infraexec.NewReservoir(shardHistoryReservoirSize),
+		HandshakeTimes:     infraexec.NewReservoir(shardHistoryReservoirSize),
+		PassHandshakeTimes: infraexec.NewReservoir(shardHistoryReservoirSize),
+		FailHandshakeTimes: infraexec.NewReservoir(shardHistoryReservoirSize),
+		MessageTimes:       infraexec.NewReservoir(shardHistoryReservoirSize),
+		PassMessageTimes:   infraexec.NewReservoir(shardHistoryReservoirSize),
+		FailMessageTimes:   infraexec.NewReservoir(shardHistoryReservoirSize),
 	}
 }
 
@@ -624,10 +640,28 @@ func (a *runAccumulator) toResult() domexec.Result {
 	}
 }
 
+// normalizeMainRoutes marks all main routes in a websocket plan as WS.
+//
+// The plan kind already chooses the transport for main routes, but historical
+// and manual API payloads can still send method GET to describe the upgrade
+// request. The websocket runner uses Method == "WS" internally for dispatch
+// and metric classification, so normalize only main routes here and leave
+// pre/post scenarios untouched because they may contain real HTTP requests.
+func normalizeMainRoutes(routes []domexec.RouteDefinition) []domexec.RouteDefinition {
+	normalized := make([]domexec.RouteDefinition, len(routes))
+	copy(normalized, routes)
+	for i := range normalized {
+		normalized[i].Method = "WS"
+	}
+	return normalized
+}
+
 func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (domexec.Result, error) {
 	durationSec := infraexec.MaxInt(plan.DurationSeconds, 1)
 	rampUpSec := infraexec.MaxInt(plan.RampUpSeconds, 0)
 	loadValue := infraexec.MaxInt(plan.LoadValue, 1)
+
+	plan.Routes = normalizeMainRoutes(plan.Routes)
 
 	// WebSocket only supports workers mode
 	numWorkers := loadValue
@@ -642,6 +676,42 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 
 	activeUsers := atomic.Int32{}
 	var wg sync.WaitGroup
+
+	// Run-scoped counters for pre-hook array round-robin, shared by every VU.
+	preHookCounters := injector.NewPreHookCounters()
+
+	// ── Global Pre-Hook (one-shot, before any VU) ──────────────────────
+	preHookVars := plan.PreHookVars
+	if preHookVars == nil {
+		preHookVars = domexec.PreHookResult{}
+	}
+	if plan.GlobalPreHook != nil {
+		hookClient := &http.Client{Timeout: time.Duration(plan.GlobalPreHook.TimeoutSeconds) * time.Second}
+		if hookClient.Timeout == 0 {
+			hookClient.Timeout = 30 * time.Second
+		}
+		var err error
+		preHookVars, err = httprunner.ExecuteGlobalHook(ctx, hookClient, *plan.GlobalPreHook, nil)
+		if err != nil && plan.GlobalPreHook.AbortOnFailure {
+			return domexec.Result{}, fmt.Errorf("global pre-hook failed: %w", err)
+		}
+		plan.PreHookVars = preHookVars
+	}
+	// Resolve path_params, body_payload, headers, and query_params entries
+	// that reference pre-hook variables into inline values/strategy envelopes.
+	if len(preHookVars) > 0 {
+		plan.Routes = injector.ResolvePreHookPathParams(plan.Routes, preHookVars)
+		plan.Routes = injector.ResolvePreHookBodyPayload(plan.Routes, preHookVars)
+		plan.Routes = injector.ResolvePreHookHeaders(plan.Routes, preHookVars)
+		plan.Routes = injector.ResolvePreHookQueryParams(plan.Routes, preHookVars)
+		for i, sc := range plan.Scenarios {
+			plan.Scenarios[i].Routes = injector.ResolvePreHookPathParams(sc.Routes, preHookVars)
+			plan.Scenarios[i].Routes = injector.ResolvePreHookBodyPayload(sc.Routes, preHookVars)
+			plan.Scenarios[i].Routes = injector.ResolvePreHookHeaders(sc.Routes, preHookVars)
+			plan.Scenarios[i].Routes = injector.ResolvePreHookQueryParams(sc.Routes, preHookVars)
+		}
+	}
+	// ── End Global Pre-Hook ────────────────────────────────────────────
 
 	// Staggered startup. Start the first worker immediately so ramp-up only delays
 	// additional workers instead of inserting an artificial pause before the test begins.
@@ -672,7 +742,7 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 
 			ws := &workerState{id: vuID, transport: newWSTransport()}
 			defer ws.transport.CloseIdleConnections()
-			r.executeVU(ctx, plan, accumulator, &activeUsers, durationSec, ws)
+			r.executeVU(ctx, plan, accumulator, &activeUsers, durationSec, ws, preHookCounters)
 		}(i)
 	}
 
@@ -703,6 +773,20 @@ func (r *Runner) executeWebSocketRun(ctx context.Context, plan domexec.Plan) (do
 
 	result := accumulator.toResult()
 	execstatus.ApplyFailureStatus(&result, plan.WebSocketFailurePercentage)
+
+	// ── Global Post-Hook (one-shot, after all VUs) ─────────────────────
+	if plan.GlobalPostHook != nil {
+		hookClient := &http.Client{Timeout: time.Duration(plan.GlobalPostHook.TimeoutSeconds) * time.Second}
+		if hookClient.Timeout == 0 {
+			hookClient.Timeout = 30 * time.Second
+		}
+		// Post-hook failure is non-fatal.
+		if _, err := httprunner.ExecuteGlobalHook(context.Background(), hookClient, *plan.GlobalPostHook, preHookVars); err != nil {
+			log.Printf("global post-hook warning: %v", err)
+		}
+	}
+	// ── End Global Post-Hook ───────────────────────────────────────────
+
 	return result, nil
 }
 
@@ -771,8 +855,15 @@ func (b *backoff) next() time.Duration {
 
 func (b *backoff) reset() { b.attempt = 0 }
 
-func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccumulator, activeUsers *atomic.Int32, durationSec int, ws *workerState) {
+func (r *Runner) executeVU(ctx context.Context, plan domexec.Plan, acc *runAccumulator, activeUsers *atomic.Int32, durationSec int, ws *workerState, preHookCounters *injector.PreHookCounters) {
 	vars := make(map[string]string)
+
+	// Inject global pre-hook variables so that {{var_name}} placeholders in
+	// text_body, headers, and other template fields resolve correctly.
+	// Scalar values seed the map; array values use round-robin across calls.
+	// The counter set is shared across all VUs of this run so the round-robin
+	// distribution is isolated from other concurrent runs and starts at index 0.
+	injector.InjectPreHookVars(vars, plan.PreHookVars, preHookCounters)
 
 	// Execute pre-scenarios (setup/auth)
 	for _, scenario := range plan.Scenarios {
@@ -1368,8 +1459,17 @@ func (r *Runner) executeMessageLoop(ctx context.Context, route domexec.RouteDefi
 			}
 		}
 
-		// Sleep for message interval
-		if messageInterval > 0 {
+		// Sleep for message interval.
+		//
+		// This paces the classic request/response loop, where this loop owns
+		// sending: send → read reply → wait out the interval. It must NOT apply to
+		// holdPeriodic, where sending belongs to holdPeriodicWriter and this loop
+		// only reads — sleeping there clamps intake to one frame per interval
+		// regardless of how fast the server pushes, which both understates inbound
+		// throughput and turns the VU into a slow client whose buffered fan-out
+		// eventually gets it dropped. The sleep predates hold mode (it comes from
+		// the original request/response runner) and was simply never scoped to it.
+		if messageInterval > 0 && !holdPeriodic {
 			select {
 			case <-ctx.Done():
 				_ = conn.Close(closeCode, closeReason)

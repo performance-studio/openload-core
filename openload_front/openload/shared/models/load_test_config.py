@@ -51,6 +51,8 @@ class KeyValueItem(BaseModel):
     value: str = ""
     values: list[str] = Field(default_factory=list)
     strategy: str = "single"
+    from_pre_hook: bool = False  # When True, source values from global pre-hook instead of inline
+    pre_hook_var_name: str = ""  # Name of the pre-hook extractor variable to read from
 
 
 class BodyPayloadConfig(BaseModel):
@@ -102,6 +104,7 @@ class HTTPRouteConfig(BaseModel):
 
 
 class WebSocketRouteConfig(BaseModel):
+    method: str = "GET"  # "GET" or "WS" — preserved from original config
     path: str = "/ws"
     headers: list[KeyValueItem] = Field(default_factory=list)
     query_params: list[KeyValueItem] = Field(default_factory=list)
@@ -110,6 +113,7 @@ class WebSocketRouteConfig(BaseModel):
     message_interval_ms: str = "0"
     read_timeout_ms: str = "5000"
     weight: str = "100"
+    expected_status_code: str = "200"
     p99_latency_ms: str = "5000"
     timeout_ms: str = "0"
     rotate_on_reconnect: bool = False
@@ -145,6 +149,42 @@ class ScenarioConfig(BaseModel):
     http_routes: list[HTTPRouteConfig] = Field(default_factory=lambda: [HTTPRouteConfig()])
     ws_routes: list[WebSocketRouteConfig] = Field(default_factory=list)
     grpc_routes: list[GRPCRouteConfig] = Field(default_factory=list)
+
+
+class GlobalHookConfig(BaseModel):
+    """One-shot setup/teardown phase executed once per entire run (not per-VU)."""
+
+    target_url: str = ""
+    timeout_seconds: int = 30
+    retry_count: int = 0
+    abort_on_failure: bool = True
+    kind: str = "http"  # "http" | "websocket" | "grpc"
+    http_routes: list[HTTPRouteConfig] = Field(default_factory=lambda: [HTTPRouteConfig()])
+    ws_routes: list[WebSocketRouteConfig] = Field(default_factory=list)
+    grpc_routes: list[GRPCRouteConfig] = Field(default_factory=list)
+
+
+class SubRunConfig(BaseModel):
+    """One arm of a composite load test."""
+
+    name: str = ""
+    kind: str = "http"  # "http" | "websocket" | "grpc"
+    target_url: str = ""
+    load_mode: str = "rps"
+    load_value: str = "10"
+    max_concurrency: str = ""
+    ramp_up_seconds: str = "10"
+    duration_seconds: str = "60"
+    start_after_seconds: int = 0
+    ws_failure_percentage: str = "5"
+    enable_warmup: bool = False
+    warmup_duration_seconds: str = "0"
+    warmup_rps: str = ""
+    warmup_workers: str = ""
+    http_routes: list[HTTPRouteConfig] = Field(default_factory=lambda: [HTTPRouteConfig()])
+    ws_routes: list[WebSocketRouteConfig] = Field(default_factory=list)
+    grpc_routes: list[GRPCRouteConfig] = Field(default_factory=list)
+    scenarios: list[ScenarioConfig] = Field(default_factory=list)
 
 
 def default_kv_item() -> KeyValueItem:

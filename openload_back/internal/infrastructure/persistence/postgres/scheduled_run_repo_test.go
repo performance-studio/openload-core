@@ -99,6 +99,55 @@ func TestScheduledRunUpdate_RollsBackOnError(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestScheduledRunUpdate_PersistsNilForeignKeys(t *testing.T) {
+	t.Parallel()
+	db, mock := newMockDB(t)
+	repo := NewScheduledRunRepository(db)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE "scheduled_runs"`).
+		WithArgs(
+			"{}",
+			"0 * * * *",
+			60,
+			true,
+			"http",
+			"workers",
+			"smoke",
+			"Updated",
+			nil,
+			nil,
+			5,
+			nil,
+			"http://example.com",
+			10,
+			sqlmock.AnyArg(),
+			1,
+		).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	err := repo.Update(ctxScheduled, &domscheduled.ScheduledRun{
+		ID:              1,
+		Name:            "Updated",
+		Kind:            "http",
+		TargetURL:       "http://example.com",
+		LoadProfile:     "smoke",
+		LoadMode:        "workers",
+		LoadValue:       10,
+		RampUpSeconds:   5,
+		DurationSeconds: 60,
+		ConfigJSON:      "{}",
+		CronExpression:  "0 * * * *",
+		IsActive:        true,
+		ProjectID:       nil,
+		ServiceID:       nil,
+		NextRunAt:       nil,
+	})
+	assert.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 // ── Delete ────────────────────────────────────────────────────────────────────
 
 func TestScheduledRunDelete_CommitsTransaction(t *testing.T) {

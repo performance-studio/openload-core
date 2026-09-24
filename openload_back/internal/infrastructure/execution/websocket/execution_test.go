@@ -16,6 +16,7 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domexec "openload-backend/internal/domain/execution"
 	infraexec "openload-backend/internal/infrastructure/execution"
+	"openload-backend/internal/infrastructure/execution/helpers/injector"
 )
 
 // newTestRunner builds a Runner suitable for unit tests.
@@ -243,7 +244,7 @@ func TestExecuteVU_PreScenarioHTTP_RecordsRequests(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker())
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters())
 
 	result := acc.toResult()
 	require.Len(t, result.Routes, 1, "pre-scenario route should be recorded")
@@ -282,7 +283,7 @@ func TestExecuteVU_PostScenarioHTTP_RecordsRequests(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker())
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters())
 
 	assert.True(t, postCalled, "post-scenario cleanup route should have been called")
 }
@@ -300,7 +301,7 @@ func TestExecuteVU_NoScenarios_ExitsCleanly(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
-	r.executeVU(ctx, plan, acc, users, 1, testWorker()) // should return immediately with no routes
+	r.executeVU(ctx, plan, acc, users, 1, testWorker(), injector.NewPreHookCounters()) // should return immediately with no routes
 
 	result := acc.toResult()
 	assert.Len(t, result.Routes, 0)
@@ -353,6 +354,35 @@ func TestExecuteWebSocketRun_MultipleWorkers_AllComplete(t *testing.T) {
 	result, err := r.executeWebSocketRun(context.Background(), plan)
 	require.NoError(t, err)
 	assert.Equal(t, domanalytics.RunStatusCompleted, result.Status)
+}
+
+func TestExecuteWebSocketRun_GETMainRoute_ExecutesAsWebSocket(t *testing.T) {
+	t.Parallel()
+	srv := newEchoWSServer(t)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "ws-run-get-main-route",
+		TargetURL:       srv.URL,
+		DurationSeconds: 1,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{{
+			Method:            "GET",
+			Path:              "/",
+			ReadTimeoutMS:     500,
+			MessageIntervalMS: 10,
+			BodyPayload:       map[string]any{"text_body": "ping"},
+		}},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, "WS", result.Routes[0].Method)
+	assert.Greater(t, result.Routes[0].Requests, 0)
+	assert.Greater(t, result.Routes[0].HandshakeCount, 0)
+	assert.Greater(t, result.Routes[0].MessageCount, 0)
 }
 
 // -- Execute (top-level) ------------------------------------------------------
@@ -586,6 +616,174 @@ func TestExecuteWebSocketRun_HoldConnection_PeriodicSend(t *testing.T) {
 	assert.Equal(t, 0, rr.Failures, "idle reads between periodic sends are not failures")
 }
 
+// TestExecuteWebSocketRun_HoldPeriodic_ReadsNotThrottledByInterval is the
+// regression test for the read-loop throttle bug.
+//
+// In holdPeriodic mode (hold + payload + interval) sending is owned by
+// holdPeriodicWriter, so the main loop only reads. It must therefore read
+// continuously. The bug: the loop also slept message_interval after every read —
+// a leftover from classic request/response pacing, which predates hold mode —
+// clamping intake to 1 frame per interval no matter how fast the server pushes.
+//
+// Here the server pushes every 20ms for ~2s (≈100 frames) while the client's
+// interval is 500ms. Throttled, the client can record at most ~4; unthrottled it
+// records most of the stream. The threshold of 20 sits far above the throttled
+// ceiling and far below the ideal, so the test states the bug rather than
+// pinning an exact schedule-sensitive count.
+func TestExecuteWebSocketRun_HoldPeriodic_ReadsNotThrottledByInterval(t *testing.T) {
+	srv, _ := newPushStreamAndCountServer(t, 20*time.Millisecond)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "hold-periodic-read-throttle",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:            "WS",
+				Path:              "/",
+				ReadTimeoutMS:     100,
+				MessageIntervalMS: 500,
+				HoldConnection:    true,
+				BodyPayload:       map[string]any{"text_body": "ping"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+	require.Len(t, result.Routes, 1)
+
+	rr := result.Routes[0]
+	const throttledCeiling = 4 // ≈ 2s / 500ms — what the bug allows
+	assert.Greater(t, rr.MessageCount, 20,
+		"holdPeriodic must read continuously: sending is the writer goroutine's job, "+
+			"so the read loop must not sleep message_interval. Got %d frames, which is at or "+
+			"near the throttled ceiling of ~%d (2s / 500ms interval)", rr.MessageCount, throttledCeiling)
+	assert.Equal(t, 1, rr.HandshakeCount, "single held connection — no reconnect churn")
+}
+
+// TestExecuteWebSocketRun_HoldPeriodic_ReceivesComparablyToPassive is the A/B
+// form of the same property: a periodic sender and a passive receiver on the
+// same push stream should absorb frames at a comparable rate, since both only
+// read in their main loop. A large asymmetry means the interval is throttling
+// intake — which also makes the sender an artificial slow client, buffering
+// fan-out until the server drops it.
+func TestExecuteWebSocketRun_HoldPeriodic_ReceivesComparablyToPassive(t *testing.T) {
+	pushEvery := 20 * time.Millisecond
+
+	runOne := func(name string, intervalMS int, payload map[string]any) int {
+		srv, _ := newPushStreamAndCountServer(t, pushEvery)
+		r := newTestRunner()
+		plan := domexec.Plan{
+			RunID:           name,
+			TargetURL:       srv.URL,
+			DurationSeconds: 2,
+			LoadValue:       1,
+			Routes: []domexec.RouteDefinition{
+				{
+					Method:            "WS",
+					Path:              "/",
+					ReadTimeoutMS:     100,
+					MessageIntervalMS: intervalMS,
+					HoldConnection:    true,
+					BodyPayload:       payload,
+				},
+			},
+			WebSocketFailurePercentage: 100,
+		}
+		result, err := r.executeWebSocketRun(context.Background(), plan)
+		require.NoError(t, err)
+		require.Len(t, result.Routes, 1)
+		return result.Routes[0].MessageCount
+	}
+
+	passive := runOne("ab-passive", 0, nil)
+	periodic := runOne("ab-periodic", 500, map[string]any{"text_body": "ping"})
+
+	require.Greater(t, passive, 0, "passive receiver should absorb the push stream")
+	// Generous ratio: periodic does extra write work, so it may trail somewhat.
+	// The bug produces a ratio near 25x (≈100 vs ≈4), nowhere near 4x.
+	assert.Greater(t, periodic*4, passive,
+		"a periodic sender must absorb fan-out at a rate comparable to a passive receiver "+
+			"(passive=%d, periodic=%d). A large gap means message_interval is throttling reads, "+
+			"which also turns senders into slow clients", passive, periodic)
+}
+
+// TestExecuteWebSocketRun_HoldPeriodic_StillSendsOnCadence guards the other side
+// of the fix: removing the read-loop sleep must not disturb send pacing, which
+// holdPeriodicWriter owns. Interval 300ms over ~2s ⇒ several sends.
+func TestExecuteWebSocketRun_HoldPeriodic_StillSendsOnCadence(t *testing.T) {
+	srv, inbound := newPushStreamAndCountServer(t, 20*time.Millisecond)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "hold-periodic-send-cadence",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:            "WS",
+				Path:              "/",
+				ReadTimeoutMS:     100,
+				MessageIntervalMS: 300,
+				HoldConnection:    true,
+				BodyPayload:       map[string]any{"text_body": "ping"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	assert.GreaterOrEqual(t, inbound.Load(), int64(3),
+		"holdPeriodicWriter must keep sending on cadence regardless of read-loop pacing")
+	// Sends stay paced by the interval — the writer must not busy-loop.
+	assert.LessOrEqual(t, inbound.Load(), int64(20),
+		"sends must remain interval-paced, not fire per read")
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, 0, result.Routes[0].Failures, "periodic send over a held connection is not a failure")
+}
+
+// TestExecuteWebSocketRun_NonHold_IntervalStillPacesLoop pins the scope of the
+// fix. Outside hold mode the loop genuinely owns pacing — it sends, reads the
+// reply, then waits out message_interval — so the sleep must stay. Interval
+// 400ms over ~2s allows ~5 request/response cycles; without the sleep this
+// server would see far more.
+func TestExecuteWebSocketRun_NonHold_IntervalStillPacesLoop(t *testing.T) {
+	srv, inbound := newEchoAndCountServer(t)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "non-hold-interval-pacing",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:            "WS",
+				Path:              "/",
+				ReadTimeoutMS:     500,
+				MessageIntervalMS: 400,
+				// HoldConnection deliberately false → classic request/response.
+				BodyPayload: map[string]any{"text_body": "ping"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	_, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	assert.LessOrEqual(t, inbound.Load(), int64(12),
+		"non-hold mode must still be paced by message_interval (~2s/400ms ≈ 5 cycles); "+
+			"got %d, which means the pacing sleep was removed too broadly", inbound.Load())
+}
+
 // TestExecuteWebSocketRun_HoldConnection_ReconnectsOnServerClose verifies that
 // hold mode still reconnects on a *real* server close (here a 1008 policy
 // violation), so a VU keeps trying to maintain its held connection for the whole
@@ -618,4 +816,106 @@ func TestExecuteWebSocketRun_HoldConnection_ReconnectsOnServerClose(t *testing.T
 	// The server closes each connection, so the VU must redial repeatedly
 	// (throttled by backoff) rather than give up — more than one handshake.
 	assert.GreaterOrEqual(t, rr.HandshakeCount, 2, "VU should reconnect on real server close to maintain load")
+}
+
+// ── Regression: composite sub-run PreHookVars ───────────────────────────────
+// A composite run injects pre-hook vars into Plan.PreHookVars and leaves
+// Plan.GlobalPreHook nil (the composite runner owns hook execution). The WS
+// sub-runner must not overwrite that field with an empty result when it has no
+// hook of its own to run.
+
+func TestExecuteWebSocketRun_CompositeInjectedPreHookVars_ResolveInTextBody(t *testing.T) {
+	srv, got := newExpectMessageThenHoldServer(t)
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "composite-subrun-prehookvars",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		// GlobalPreHook is nil, as the composite runner strips it from sub-plans —
+		// it already ran the hook itself and propagates the result via PreHookVars.
+		PreHookVars: domexec.PreHookResult{"chat_ids": "chat-42"},
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:         "WS",
+				Path:           "/",
+				ReadTimeoutMS:  200,
+				HoldConnection: true,
+				BodyPayload:    map[string]any{"text_body": `{"type":"sendUserTyping","payload":{"chatId":"{{chat_ids}}"}}`},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	select {
+	case msg := <-got:
+		assert.Equal(t, `{"type":"sendUserTyping","payload":{"chatId":"chat-42"}}`, msg,
+			"composite-injected PreHookVars must resolve {{chat_ids}} — not be clobbered with an empty result")
+	default:
+		t.Fatal("server never received the configured message")
+	}
+
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, 0, result.Routes[0].Failures)
+}
+
+func TestExecuteWebSocketRun_GlobalPreHookPresent_OverridesInjectedPreHookVars(t *testing.T) {
+	srv, got := newExpectMessageThenHoldServer(t)
+
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"chat_ids":"from-hook"}`))
+	}))
+	defer hookSrv.Close()
+
+	r := newTestRunner()
+	plan := domexec.Plan{
+		RunID:           "standalone-ws-global-prehook",
+		TargetURL:       srv.URL,
+		DurationSeconds: 2,
+		LoadValue:       1,
+		// A stale/irrelevant PreHookVars value must not survive when this runner
+		// executes its own GlobalPreHook — the freshly-extracted value wins.
+		PreHookVars: domexec.PreHookResult{"chat_ids": "stale-value"},
+		GlobalPreHook: &domexec.GlobalHook{
+			Routes: []domexec.RouteDefinition{
+				{
+					Method: "GET",
+					Path:   "/",
+					Extractors: []domexec.Extractor{
+						{Source: "body", Rule: "$.chat_ids", VarName: "chat_ids"},
+					},
+				},
+			},
+			TimeoutSeconds: 5,
+			TargetURL:      hookSrv.URL,
+		},
+		Routes: []domexec.RouteDefinition{
+			{
+				Method:         "WS",
+				Path:           "/",
+				ReadTimeoutMS:  200,
+				HoldConnection: true,
+				BodyPayload:    map[string]any{"text_body": "chat={{chat_ids}}"},
+			},
+		},
+		WebSocketFailurePercentage: 100,
+	}
+
+	result, err := r.executeWebSocketRun(context.Background(), plan)
+	require.NoError(t, err)
+
+	select {
+	case msg := <-got:
+		assert.Equal(t, "chat=from-hook", msg, "this runner's own GlobalPreHook result must win over any pre-existing PreHookVars")
+	default:
+		t.Fatal("server never received the configured message")
+	}
+
+	require.Len(t, result.Routes, 1)
+	assert.Equal(t, 0, result.Routes[0].Failures)
 }

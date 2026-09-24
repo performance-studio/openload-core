@@ -15,6 +15,7 @@ from ..core.services.analytics_service import (
     get_history_data,
     get_request_stats,
     get_run,
+    get_run_shards,
 )
 from ..shared.constants.run_status import TERMINAL_STATUSES
 from ..shared.models import RequestStatEntity, RunEntity
@@ -64,12 +65,27 @@ def _enrich_event(e: dict) -> dict:
     }
 
 
+# Shard outcome -> badge colour. A shard that never reported reads "failed",
+# and that is the row an operator is looking for.
+_SHARD_STATUS_COLORS = {
+    "completed": "green",
+    "running": "blue",
+    "failed": "red",
+    "aborted": "orange",
+}
+
+
 class RunAnalyticsState(rx.State):
     _current_run_id: str = ""
     run_data: RunEntity | None = None
     request_stats: list[RequestStatEntity] = []
     error_events: list[dict[str, Any]] = []
     analytics_chart_data: list[dict[str, Any]] = []
+    # Per-shard breakdown of a distributed run; empty for single-process runs.
+    # This is the attribution the merged run destroys: merging unions every
+    # shard's samples to compute true run percentiles, which is correct and
+    # also erases the answer to "which pod dragged it".
+    run_shards: list[dict[str, Any]] = []
     _loading: bool = False
     _is_polling: bool = False
     _poll_generation: int = 0
@@ -123,7 +139,49 @@ class RunAnalyticsState(rx.State):
             self.selected_route = main_routes[0].name
         self._fetch_error_page(0)
         self.analytics_chart_data = get_analytics_chart_data(get_history_data(run_id))
+        self._load_shards(run_id)
         self._loading = False
+
+    @rx.var
+    def shard_count_label(self) -> str:
+        n = len(self.run_shards)
+        return f"{n} shards" if n != 1 else "1 shard"
+
+    def _load_shards(self, run_id: str) -> None:
+        """Load the per-shard breakdown; empty for a single-process run."""
+        self._apply_shards(get_run_shards(run_id))
+
+    def _apply_shards(self, raw: list[dict]) -> None:
+        """Map an already-fetched per-shard payload into render-ready rows."""
+        # Colour and labels are precomputed here because Reflex Vars cannot do
+        # arithmetic comparisons inline in the template.
+        shards: list[dict] = []
+        for rec in raw:
+            if not isinstance(rec, dict):
+                continue
+            status = str(rec.get("status", ""))
+            worker = str(rec.get("worker_id", "")) or "master"
+            failures = int(rec.get("failures", 0))
+            error = str(rec.get("error", "") or "")
+            # Every comparison is resolved HERE, not in the template. Items of a
+            # list[dict] state var arrive in rx.foreach as untyped
+            # ObjectItemOperation, and `var > 0` raises TypeError at compile
+            # time — which crash-loops the whole frontend, because Reflex
+            # compiles every page at boot.
+            shards.append(
+                {
+                    **rec,
+                    "worker_label": worker,
+                    "color": _SHARD_STATUS_COLORS.get(status, "gray"),
+                    "failures_color": "red" if failures > 0 else "gray",
+                    "error_label": error or "—",
+                    "p50_label": f"{float(rec.get('p50_ms', 0)):.0f} ms",
+                    "p95_label": f"{float(rec.get('p95_ms', 0)):.0f} ms",
+                    "p99_label": f"{float(rec.get('p99_ms', 0)):.0f} ms",
+                }
+            )
+        shards.sort(key=lambda s: s.get("shard_index", 0))
+        self.run_shards = shards
 
     def _fetch_error_page(self, page: int) -> None:
         """Fetch exactly one page (25 events) from the server and update state."""
@@ -142,9 +200,11 @@ class RunAnalyticsState(rx.State):
         # to avoid rebuilding large state arrays on every chart tick.
         stats_refresh_interval = 30  # request_stats: every 30s
         errors_refresh_interval = 30  # error_events: every 30s
+        shards_refresh_interval = 30  # shard rows: every 30s, distributed runs only
 
         _last_stats_at: float = 0.0
         _last_errors_at: float = 0.0
+        _last_shards_at: float = 0.0
 
         while True:
             async with self:
@@ -161,6 +221,9 @@ class RunAnalyticsState(rx.State):
                 if self._poll_generation != generation or not self._is_polling:
                     return
                 updates_enabled = self.live_updates_enabled
+                # Only distributed runs have shard rows worth refreshing; for a
+                # single-process run the endpoint has nothing to say.
+                track_shards = bool(self.run_shards)
 
             now = _time.monotonic()
 
@@ -174,6 +237,13 @@ class RunAnalyticsState(rx.State):
             if now - _last_stats_at >= stats_refresh_interval:
                 request_stats = get_request_stats(run_id, "")
                 _last_stats_at = now
+
+            # Throttled: a shard's row changes when it finishes, which for a
+            # ramp-aligned fleet happens a handful of times per run.
+            shards = None
+            if track_shards and now - _last_shards_at >= shards_refresh_interval:
+                shards = get_run_shards(run_id)
+                _last_shards_at = now
 
             # Error events during a live run come from the snapshot (included in the
             # progress response as "error_events").  Only fall back to a DB fetch
@@ -219,6 +289,9 @@ class RunAnalyticsState(rx.State):
                         self.error_events_total = error_events_total_live
                     if request_stats is not None:
                         self.request_stats = request_stats
+
+                    if shards is not None:
+                        self._apply_shards(shards)
 
                     # Update live counters; accurate aggregate stats (min/max/avg/median)
                     # come from the final DB reload below — don't compute them from the snapshot.
@@ -455,7 +528,7 @@ class RunAnalyticsState(rx.State):
 
     @rx.var
     def is_websocket_run(self) -> bool:
-        if self.run_data is not None and self.run_data.kind.lower() == "ws":
+        if self.run_data is not None and self.run_data.kind.lower() == "websocket":
             return True
         return any((s.type or "").upper() == "WS" for s in (self.request_stats or []))
 
@@ -748,6 +821,9 @@ class RunAnalyticsState(rx.State):
 
         if data is not None:
             status = data.status or "running"
+            # A manual refresh reloads the shard rows too, so the table cannot
+            # report a stale "running" shard the user just watched finish.
+            self._load_shards(self._current_run_id)
 
             raw_history = getattr(data, "history", [])
             if raw_history:

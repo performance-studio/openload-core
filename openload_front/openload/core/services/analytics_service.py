@@ -47,6 +47,11 @@ def get_history_data(run_id: str):
     return AnalyticsAPIClient.get_run_history(run_id)
 
 
+def get_run_shards(run_id: str) -> list[dict]:
+    """Get the per-shard breakdown of a distributed run. Empty if not distributed."""
+    return AnalyticsAPIClient.get_run_shards(run_id)
+
+
 def get_analytics_chart_data(history: list[HistoryDataEntity], max_points: int = 300) -> list[dict]:
     """Transform history data into chart data format, downsampled to max_points.
 

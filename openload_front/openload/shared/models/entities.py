@@ -6,8 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class RunEntity(BaseModel):
     """Run entity representing a single load test execution."""
 
+    model_config = ConfigDict(extra="ignore")
+
     run_id: str
     name: str
+    description: str = ""
     total_requests: int = 0
     failures: int = 0
     median_time: float = 0.0
@@ -29,6 +32,14 @@ class RunEntity(BaseModel):
     @classmethod
     def normalise_status(cls, v: object) -> str:
         return (str(v) if v is not None else "").lower()
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def normalise_kind(cls, v: object) -> str:
+        kind = (str(v) if v is not None else "").lower().strip()
+        if kind == "ws":
+            return "websocket"
+        return kind or "http"
 
 
 class RequestStatEntity(BaseModel):
@@ -164,6 +175,19 @@ class AggregatedErrorEntity(BaseModel):
     latest_timestamp: str = ""
 
 
+class SubRunProgressEntity(BaseModel):
+    """Live progress for a single sub-run arm within a composite run."""
+
+    name: str = ""
+    run_id: str = ""
+    status: str = ""
+    elapsed_sec: int = 0
+    duration_sec: int = 0
+    total_requests: int = 0
+    total_failures: int = 0
+    model_config = ConfigDict(extra="ignore")
+
+
 class RunProgressEntity(BaseModel):
     """Live progress snapshot for a running test."""
 
@@ -178,6 +202,7 @@ class RunProgressEntity(BaseModel):
     # An empty list means the backend explicitly reported zero error events.
     error_events: list[ErrorEventEntity] | None = None
     history: list[HistoryDataEntity] | None = None
+    sub_run_progress: list[SubRunProgressEntity] = Field(default_factory=list)
     model_config = ConfigDict(extra="ignore")
 
     @field_validator("status", mode="before")
@@ -199,6 +224,11 @@ class ScheduledRunEntity(BaseModel):
     load_shape: dict = {}
     routes: list[dict] = []
     scenarios: list[dict] = []
+    global_pre_hook: dict = {}
+    global_post_hook: dict = {}
+    sub_runs: list[dict] = []
+    ws_failure_percentage: int = 0
+    dataset_id: str = ""
     project_iid: str = ""
     service_iid: str = ""
     is_active: bool = True

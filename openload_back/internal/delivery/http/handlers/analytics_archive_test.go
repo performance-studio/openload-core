@@ -55,9 +55,9 @@ func (m *archMockRepo) DeleteRunsByScheduledRunID(string) ([]string, error) { re
 func (m *archMockRepo) GetRunsByScheduledRunIDPaginated(string, int, int) ([]string, int, error) {
 	return nil, 0, nil
 }
-func (m *archMockRepo) ListRunIDsForRetention(time.Time) ([]string, error)   { return nil, nil }
-func (m *archMockRepo) ListRunIDsForPurge(time.Time) ([]string, error)       { return nil, nil }
-func (m *archMockRepo) CountRunsByStatus(string) (int64, error)              { return 0, nil }
+func (m *archMockRepo) ListRunIDsForRetention(time.Time) ([]string, error) { return nil, nil }
+func (m *archMockRepo) ListRunIDsForPurge(time.Time) ([]string, error)     { return nil, nil }
+func (m *archMockRepo) CountRunsByStatus(string) (int64, error)            { return 0, nil }
 
 // -- mock: domanalytics.TimeSeriesRepository ----------------------------------
 

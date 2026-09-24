@@ -15,6 +15,21 @@ type RunSnapshot struct {
 	History       []HistorySnapshotPoint
 	Routes        []RouteSnapshotStat
 	RecentErrors  []ErrorEvent // Last N error events, for live progress display
+
+	// Composite runs: per-sub-run snapshots for live progress breakdown.
+	SubRunSnapshots []SubRunSnapshot // populated only by composite runner
+}
+
+// SubRunSnapshot is the live progress of a single sub-run arm within a composite run.
+type SubRunSnapshot struct {
+	Name          string
+	ElapsedSec    int
+	DurationSec   int
+	TotalRequests int
+	TotalFailures int
+	History       []HistorySnapshotPoint
+	Routes        []RouteSnapshotStat
+	RecentErrors  []ErrorEvent
 }
 
 // HistorySnapshotPoint represents metrics for a 1-second bucket.

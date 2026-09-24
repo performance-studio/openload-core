@@ -13,6 +13,7 @@ import (
 	domanalytics "openload-backend/internal/domain/analytics"
 	domscheduled "openload-backend/internal/domain/scheduled"
 	infraapimetrics "openload-backend/internal/infrastructure/apimetrics"
+	infrafleet "openload-backend/internal/infrastructure/fleet"
 	infrascheduler "openload-backend/internal/infrastructure/scheduler"
 )
 
@@ -25,6 +26,7 @@ type AppInfoHandler struct {
 	archiver      domanalytics.RunArchiver
 	scheduler     *infrascheduler.Scheduler
 	collector     *infraapimetrics.Collector
+	coordinator   *infrafleet.Coordinator
 	cfg           config.Config
 	startedAt     time.Time
 }
@@ -40,6 +42,7 @@ type AppInfoDeps struct {
 	Scheduler     *infrascheduler.Scheduler
 	Cfg           config.Config
 	Collector     *infraapimetrics.Collector
+	Coordinator   *infrafleet.Coordinator
 }
 
 func NewAppInfoHandler(d AppInfoDeps) *AppInfoHandler {
@@ -51,9 +54,77 @@ func NewAppInfoHandler(d AppInfoDeps) *AppInfoHandler {
 		archiver:      d.Archiver,
 		scheduler:     d.Scheduler,
 		collector:     d.Collector,
+		coordinator:   d.Coordinator,
 		cfg:           d.Cfg,
 		startedAt:     time.Now(),
 	}
+}
+
+// fleetWorkerInfo is one row of the worker-fleet table.
+type fleetWorkerInfo struct {
+	ID              string  `json:"id"`
+	Hostname        string  `json:"hostname"`
+	Address         string  `json:"address"`
+	Status          string  `json:"status"`
+	RunID           string  `json:"run_id,omitempty"`
+	ShardIndex      int     `json:"shard_index"`
+	VUCount         int     `json:"vu_count"`
+	Requests        int     `json:"requests"`
+	Failures        int     `json:"failures"`
+	Pressure        float64 `json:"pressure"`
+	HeartbeatAgeSec float64 `json:"heartbeat_age_sec"`
+}
+
+// fleetInfo is the worker-fleet section of /app-info.
+//
+// Enabled distinguishes "coordinating a fleet that has no workers yet" from
+// "not a distributed deployment at all" — two states that look identical if you
+// only count workers.
+type fleetInfo struct {
+	Enabled        bool              `json:"enabled"`
+	Role           string            `json:"role"`
+	LiveWorkers    int               `json:"live_workers"`
+	BusyWorkers    int               `json:"busy_workers"`
+	MasterPressure float64           `json:"master_pressure"`
+	MasterShare    float64           `json:"master_load_share"`
+	ActiveRuns     []string          `json:"active_runs"`
+	Workers        []fleetWorkerInfo `json:"workers"`
+}
+
+func (h *AppInfoHandler) collectFleet() fleetInfo {
+	out := fleetInfo{Role: h.cfg.Role, Workers: []fleetWorkerInfo{}, ActiveRuns: []string{}}
+	if h.coordinator == nil {
+		return out
+	}
+
+	live, busy := h.coordinator.Registry().Count()
+	out.Enabled = true
+	out.LiveWorkers = live
+	out.BusyWorkers = busy
+	out.MasterPressure = r2(h.coordinator.Pressure())
+	out.MasterShare = h.cfg.MasterLoadShare
+	out.ActiveRuns = h.coordinator.ActiveRuns()
+
+	now := time.Now()
+	for _, w := range h.coordinator.Registry().List() {
+		out.Workers = append(out.Workers, fleetWorkerInfo{
+			ID:         w.ID,
+			Hostname:   w.Hostname,
+			Address:    w.Address,
+			Status:     w.Status,
+			RunID:      w.RunID,
+			ShardIndex: w.ShardIndex,
+			VUCount:    w.VUCount,
+			Requests:   w.Requests,
+			Failures:   w.Failures,
+			Pressure:   r2(w.Pressure),
+			// Heartbeat age rather than the raw timestamp: "12s ago" is what
+			// tells you a pod is in trouble, and it needs no clock-skew
+			// reasoning from whoever reads it.
+			HeartbeatAgeSec: r2(now.Sub(w.LastHeartbeat).Seconds()),
+		})
+	}
+	return out
 }
 
 type serviceStatus struct {
@@ -113,6 +184,7 @@ type appInfoResponse struct {
 	Process       processMetrics                   `json:"process"`
 	APIHistory    []infraapimetrics.DailyAPIStats  `json:"api_history"`
 	APIErrorCodes []infraapimetrics.ErrorCodeCount `json:"api_error_codes"`
+	Fleet         fleetInfo                        `json:"fleet"`
 }
 
 func r2(f float64) float64 { return math.Round(f*100) / 100 }
@@ -230,6 +302,7 @@ func (h *AppInfoHandler) GetAppInfo(c fiber.Ctx) error {
 		Scheduler:     h.scheduler.Stats(),
 		APIHistory:    apiHistory,
 		APIErrorCodes: apiErrorCodes,
+		Fleet:         h.collectFleet(),
 		Process: func() processMetrics {
 			p := h.collectProcess()
 			if s3Err == nil {

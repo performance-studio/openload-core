@@ -8,10 +8,11 @@ import (
 
 	"github.com/gofiber/fiber/v3/log"
 
-	"github.com/robfig/cron/v3"
 	appanalytics "openload-backend/internal/application/analytics"
 	appscheduled "openload-backend/internal/application/scheduled"
 	domscheduled "openload-backend/internal/domain/scheduled"
+
+	"github.com/robfig/cron/v3"
 )
 
 const retentionInterval = 24 * time.Hour
@@ -162,7 +163,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 		shouldExecute := false
 		if run.LastRunAt == nil {
 			// Never run before: execute if current time >= next_run_at
-			if run.NextRunAt != nil && now.After(*run.NextRunAt) {
+			if run.NextRunAt != nil && (now.After(*run.NextRunAt) || now.Equal(*run.NextRunAt)) {
 				shouldExecute = true
 			}
 		} else {

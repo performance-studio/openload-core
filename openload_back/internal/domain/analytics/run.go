@@ -14,10 +14,14 @@ const (
 	RunStatusCompletedWithErrors = "COMPLETED_WITH_ERRORS"
 )
 
+// MaxDescriptionLength bounds the optional run description field (characters).
+const MaxDescriptionLength = 512
+
 type Run struct {
 	ID              uint          `gorm:"primaryKey" json:"id"`
 	RunID           string        `gorm:"uniqueIndex;not null" json:"run_id"`
 	Name            string        `gorm:"not null" json:"name"`
+	Description     string        `gorm:"type:text" json:"description,omitempty"`
 	Status          string        `gorm:"not null;default:QUEUED" json:"status"`
 	Kind            string        `json:"kind,omitempty"`
 	TargetURL       string        `json:"target_url,omitempty"`

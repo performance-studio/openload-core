@@ -4,11 +4,11 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/gofiber/fiber/v3"
 	appanalytics "openload-backend/internal/application/analytics"
 	domanalytics "openload-backend/internal/domain/analytics"
 	domdataset "openload-backend/internal/domain/dataset"
 	domproj "openload-backend/internal/domain/project"
-	"github.com/gofiber/fiber/v3"
 )
 
 func WriteError(c fiber.Ctx, err error) error {
