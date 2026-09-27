@@ -1,6 +1,6 @@
 # OpenLoad — Architecture
 
-One page. Read this before the code, then read `openload_back/cmd/main/main.go`.
+One page. Read this before the code, then read `cmd/openload/main.go`.
 
 ## What the product is
 
@@ -35,12 +35,12 @@ cmd   →  everything        ← the only place that wires things together
 
 | Kind | Current path | What belongs here | Rule |
 |---|---|---|---|
-| **core** — the vocabulary | `openload_back/internal/domain/**` | Entities, sentinel errors, and **ports** (interfaces). | Imports nothing outside the standard library and other `core` packages. |
-| **app** — the use cases | `openload_back/internal/application/**` | Orchestration: it knows the sequence of steps a business action takes, and nothing about how I/O happens. | Imports `core` only. **Never** imports `adapters`. |
-| **adapters** — the implementations | `openload_back/internal/infrastructure/**`, `openload_back/internal/delivery/**` | Postgres/ClickHouse repositories, protocol runners, the fleet coordinator, the S3 archiver, the HTTP API, the scheduler. | May import `core` and `platform`. Never imports another adapter's internals. |
-| **platform** — the shared kit | `openload_back/config/**`, `openload_back/pkg/**`, `openload_back/internal/database/**` | Config loading, logging setup, DB connection helpers, small utilities. | Used by adapters and `cmd`. |
+| **core** — the vocabulary | `core/**` | Entities, sentinel errors, and **ports** (interfaces). | Imports nothing outside the standard library and other `core` packages. |
+| **app** — the use cases | `app/**` | Orchestration: it knows the sequence of steps a business action takes, and nothing about how I/O happens. | Imports `core` only. **Never** imports `adapters`. |
+| **adapters** — the implementations | `adapters/**`, `adapters/**` | Postgres/ClickHouse repositories, protocol runners, the fleet coordinator, the S3 archiver, the HTTP API, the scheduler. | May import `core` and `platform`. Never imports another adapter's internals. |
+| **platform** — the shared kit | `platform/config/**`, `platform/**`, `platform/database/**` | Config loading, logging setup, DB connection helpers, small utilities. | Used by adapters and `cmd`. |
 
-`cmd/main/main.go` is the **composition root** and the product's table of contents: it is the only
+`cmd/openload/main.go` is the **composition root** and the product's table of contents: it is the only
 file allowed to construct concrete implementations. That is what makes the rest swappable.
 
 ## The ports
@@ -69,15 +69,15 @@ implementations, chosen at boot from whether S3 credentials are present.
 
 | I want to change… | Go to |
 |---|---|
-| a domain type, a port, an error | `openload_back/internal/domain/<concept>/` |
-| the steps of a business action | `openload_back/internal/application/<concept>/` |
-| how a protocol generates load | `openload_back/internal/infrastructure/execution/<protocol>/` |
-| how records are stored | `openload_back/internal/infrastructure/persistence/` |
-| how a run is spread across workers | `openload_back/internal/infrastructure/fleet/` |
-| an HTTP endpoint or its request/response shape | `openload_back/internal/delivery/http/{router,handlers}/` |
-| the API contract itself | `openload_back/internal/delivery/http/openapi/spec/openapi.yaml` |
-| config or environment variables | `openload_back/config/config.go` |
-| what is wired to what | `openload_back/cmd/main/main.go` |
+| a domain type, a port, an error | `core/<concept>/` |
+| the steps of a business action | `app/<concept>/` |
+| how a protocol generates load | `adapters/execution/<protocol>/` |
+| how records are stored | `adapters/persistence/` |
+| how a run is spread across workers | `adapters/fleet/` |
+| an HTTP endpoint or its request/response shape | `adapters/http/{router,handlers}/` |
+| the API contract itself | `adapters/http/openapi/spec/openapi.yaml` |
+| config or environment variables | `platform/config/config.go` |
+| what is wired to what | `cmd/openload/main.go` |
 | how anything is deployed | `deployment/` |
 
 ## How a run flows
@@ -120,16 +120,21 @@ is the exception, not the default.
 
 ## Known debts (in priority order)
 
-1. **The tree is organised by layer, not by the four kinds.** `internal/domain`, `internal/application`,
-   `internal/infrastructure`, `internal/delivery` say which *pattern* a package follows, not what the
-   product does. Renaming the top level to `core/`, `app/`, `adapters/`, `platform/` is the single
-   biggest legibility win available. A script for it lives in `scripts/`.
+1. **The k8s manifests still build from the frozen monorepo.** `deployment/kubectl-{deploy,fleet}.yaml`
+   clone `performance-studio/openload` and build `openload_back/cmd/main`, because that repository's
+   layout has not changed. Repoint them at `openload-core` with `./cmd/openload` — and the UI step at
+   `openload-ui-reflex` — once this branch is merged into `openload-core`'s `main`.
 2. **The internal fleet API is undocumented.** Eight endpoints, no schema; the payload types are in
    `core/fleet/fleet.go` and `core/execution/snapshot.go`.
-3. **`openload_back/` is a redundant directory level** — this repository *is* the backend. Folding it
-   up to the root is part of step 1.
+3. **`internal/` visibility is gone.** The Go tree is no longer under an `internal/` directory, so Go
+   no longer stops other modules from importing these packages. Irrelevant while this is an application
+   module; it matters if any of it is ever published as a library.
 4. **Four overlapping compose files** (root `docker-compose.yaml`, `.override`, `.prod`,
    `deployment/docker-compose.yaml`). Collapsing them to one base plus explicit overrides is part of
-   step 1.
-5. **No Python/UI code here anymore**, but the UI's Pydantic models still mirror backend DTOs by hand.
+   stThe UI's Pydantic models still mirror backend DTOs by hand.** Generating them from
+   `openapi.yaml` would remove the last drift risk between the two repositories.
+
+Settled, for the record: the tree was renamed to `core/` / `app/` / `adapters/` / `platform/`; the
+`openload_back/` level is gone and the Go module is at the repository root; the stale tracked binary
+and the duplicate `.gitignore` are deleted; and `AGENTS.md` is tracked rather than gitignoredll mirror backend DTOs by hand.
    Generating them from `openapi.yaml` would remove the last drift risk.

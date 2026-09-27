@@ -10,11 +10,11 @@ help:
 
 build:
 	@echo "Building openload backend..."
-	go build -o bin/openload-backend ./cmd/main
+	go build -o bin/openload-backend ./cmd/openload
 
 run:
 	@echo "Running openload backend..."
-	go run ./cmd/main
+	go run ./cmd/openload
 
 test:
 	@echo "Running tests..."

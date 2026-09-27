@@ -7,9 +7,9 @@ import "context"
 //
 // Implementations live in internal/infrastructure (execution.Registry,
 // execution.RunContextManager, execution.ProgressRegistry, fleet.Coordinator)
-// and are wired exactly once, in cmd/main. A use case that depends on these can
+// and are wired exactly once, in cmd/openload. A use case that depends on these can
 // be run against any implementation — in-memory, distributed, or a stub in a
-// test — and swapping one is a change in cmd/main plus one new adapter.
+// test — and swapping one is a change in cmd/openload plus one new adapter.
 
 // RunnerLookup resolves a protocol kind ("http", "grpc", "websocket",
 // "sequence", "composite") to the Runner that executes plans of that kind.

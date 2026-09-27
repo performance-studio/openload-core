@@ -165,7 +165,7 @@ original's `master`, that PR shows the whole transformation and nothing else.
 
 ## Verified state
 
-Run from `openload-core/openload_back`:
+Run from the `openload-core` repository root:
 
 | Check | Result |
 |---|---|

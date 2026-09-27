@@ -9,7 +9,7 @@ import (
 // Ports for the worker fleet.
 //
 // The implementation is internal/infrastructure/fleet.Coordinator, wired once
-// in cmd/main. The analytics use case depends on these two interfaces only, so
+// in cmd/openload. The analytics use case depends on these two interfaces only, so
 // a run can be spread across workers, kept inside a single process, or handed
 // to a remote engine without the application layer changing.
 

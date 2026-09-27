@@ -10,15 +10,15 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: openload_back
+        working-directory: .
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
           # Reads the toolchain version from go.mod (currently 1.27).
-          go-version-file: openload_back/go.mod
-          cache-dependency-path: openload_back/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
 
       - name: Build
         run: go build ./...

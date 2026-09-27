@@ -22,7 +22,7 @@ venv/
 # openload-ui-reflex repository, so nothing frontend-related needs ignoring here.
 
 # Go build artifacts
-openload_back/bin/
+bin/
 *.test
 *.out
 
