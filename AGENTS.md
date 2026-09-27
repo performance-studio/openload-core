@@ -37,8 +37,8 @@ All commands run from the repository root, where the Go module now lives.
 | lint | `go vet ./...` |
 | run master | `go run ./cmd/openload` |
 | run worker | `OPENLOAD_ROLE=worker go run ./cmd/openload` |
-| compose, local dev (sibling UI checkout) | `docker compose -f docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build` |
-| compose, published UI image | `docker compose up -d` |
+| compose, the whole stack | `docker compose up -d --build` (the UI is built from `UI_CONTEXT`, default `../openload-ui-reflex`) |
+| compose, a different UI | `UI_CONTEXT=../openload-my-ui docker compose up -d --build` |
 | compose, with a fleet | `docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale openload-worker=4` |
 
 Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres` are ~27 s each.

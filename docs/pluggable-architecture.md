@@ -179,7 +179,7 @@ Each row is the thing you said you want. "Files in core" is the number that matt
 
 | # | Swap | Work | Files in core |
 |---|---|---|---|
-| R1 | **Swap the UI** (any framework; Reflex is the current one) | new UI repo; `deployment/ui.<ui>.yaml`; `docker compose -f docker-compose.yaml -f deployment/ui.<ui>.yaml up` | **1** |
+| R1 | **Swap the UI** (any framework; Reflex is the current one) | new UI repo with a root Dockerfile; `UI_CONTEXT=../<ui> docker compose up -d --build` | **1** |
 | R2 | Add a protocol (GraphQL) | `adapters/runner/graphql/` + 1 line in `main.go` | 1 |
 | R3 | Postgres → MySQL | new `adapters/mysql/`, 1 line | ~1 (see caveat) |
 | R4 | ClickHouse → Timescale / Parquet | new adapter folder, 1 line | ~1 |
@@ -312,17 +312,17 @@ compose up -d --build` behaves identically at every commit; `kubectl-deploy.yaml
 
 | | Before | After |
 |---|---|---|
-| compose (local dev) | `context: .` + `dockerfile: deployment/Dockerfile.frontend` | `-f deployment/ui.reflex.yaml` → `context: ../../openload-ui-reflex` |
-| compose (deploy) | built from the monorepo | `image: ghcr.io/…/openload-ui-reflex:${UI_VERSION}` |
-| k8s | UI Deployment image = the app image | UI Deployment image = the UI image + `${UI_VERSION}` |
+| compose | `context: .` + `dockerfile: deployment/Dockerfile.frontend` | `build.context: ${UI_CONTEXT:-../openload-ui-reflex}` — built from a checkout, never pulled |
+| a different UI | would have meant editing the compose file | `UI_CONTEXT=../openload-my-ui docker compose up -d --build` |
+| k8s | UI Deployment image = the app image | UI Deployment clones `openload-ui-reflex` and builds at pod start, as before |
 | backend, workers, k8s fleet | — | unchanged |
 
 The manifests stay in the main repo: `deployment/` **is** the integration point, which is exactly why no
-umbrella repo is needed. The UI repo only publishes an image.
+umbrella repo is needed. Nothing is published — the UI container is built from a checkout — so what pins
+a UI version is the checkout, or the branch named in a git URL, rather than an image tag.
 
-Re-plugging is therefore `docker compose -f docker-compose.yaml -f deployment/ui.<ui>.yaml up -d`, with
-`<ui>` ∈ {`reflex`, …}. That is the "few changes" mechanism, and it does not depend on which framework you
-choose later.
+Re-plugging is therefore one variable, `UI_CONTEXT=../<ui> docker compose up -d --build`. That is the
+"few changes" mechanism, and it does not depend on which framework you choose later.
 
 Two things found while checking this:
 
@@ -331,9 +331,10 @@ Two things found while checking this:
   *before* the UI repo is extracted, so it does not inherit the ambiguity.
 - **Four compose files (done).** Root `docker-compose.yaml`, `.override.yaml`, `.prod.yaml`, and
   `deployment/docker-compose.yaml` overlapped. There is now one base (`docker-compose.yaml`, the only
-  definition of the UI, the backend and storage), one production override
-  (`docker-compose.prod.yaml`), and two single-purpose fragments in `deployment/`: `ui.reflex.yaml`
-  for a sibling UI checkout, `fleet.yaml` for the fleet. The drifted second stack is gone.
+  definition of the UI, the backend and storage), one production override (`docker-compose.prod.yaml`),
+  and one fragment, `deployment/fleet.yaml`, which adds the fleet. `ui.reflex.yaml` went with them: once
+  the base builds the UI from `UI_CONTEXT`, a file that only restates the default is a third definition
+  of the same thing.
 
 ## 11. Decisions I need from you
 
