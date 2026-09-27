@@ -122,10 +122,10 @@ Compose was rewired so *which UI runs is configuration, not which source tree is
 
 ```powershell
 # local development, UI built from the sibling checkout
-docker compose -f deployment/docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build
+docker compose -f docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build
 
 # published UI image (UI_IMAGE selects which one)
-docker compose -f deployment/docker-compose.yaml up -d
+docker compose up -d
 ```
 
 Confirmed with `docker compose config`: the UI build context resolves to
@@ -134,10 +134,10 @@ Confirmed with `docker compose config`: the UI build context resolves to
 ## What changed in `openload-ui-reflex`
 
 Extracted with `git subtree split -P openload_front`, so the **102 commits that touched the UI** are
-prePushing (done — kept for reference)
+preserved with their history rather than squashed into a single import commit.
 
-Both branches are pushed. `origin` points at the new GitHub repository; `main` there is identical to
-the original's `master`, and the refactor is on `refactor/pluggable-architecture`. To push again
+Added on top:
+
 - `Dockerfile` at the root (was `deployment/Dockerfile.frontend`; the `openload_front/` COPY prefix is
   gone now that this repository is the build context)
 - `Makefile` — one command per intent
@@ -172,7 +172,7 @@ Run from the `openload-core` repository root:
 | `go build ./...` | clean |
 | `go vet ./...` | clean |
 | `go test ./...` | **every package passes** |
-| `docker compose config` (both files) | resolves correctly |
+| `docker compose config`, every file combination | all resolve |
 | UI: `ruff check`, `ruff format --check`, `pytest` | clean, 20/20 |
 
 ### Sync verification
@@ -206,26 +206,25 @@ commit's own tests are part of the suite that passes, which is what validates th
 
 ---
 
-## What I did not do, deliberately
+## What is still open
 
-1. **The tree rename (`core/`, `app/`, `adapters/`, `platform/`).** The script is written, committed
-   and dry-run tested: `scripts/rename-tree.ps1`. It is dry-run by default — `-Apply` performs it and
-   then runs build/vet/test. I stopped short because the **folder names are a decision worth your
-   sign-off**, and the change touches ~180 files, so it deserves its own reviewable commit.
-2. **Documenting the 8 fleet control-plane endpoints** in `openapi.yaml`. They remain undocumented;
-   the payload types are in `core/fleet/fleet.go` and `core/execution/snapshot.go`.
-3. **CI in `openload-core`.** There is still none — `go build`, `go vet`, `go test` are run by hand.
-4. **The guardrail scripts** (`check-layering`, `check-ports`, `check-contract-drift`). The rules they
-   would enforce are written down in `AGENTS.md`; nothing verifies them automatically yet.
-5. **Generating the UI's Pydantic models from `openapi.yaml`.** They are still hand-written mirrors of
-   the backend DTOs — the last remaining drift risk between the two repositories.
-6. **The four overlapping compose files.** Only the frontend service changed; the duplication
-   (root `docker-compose.yaml`, `.override`, `.prod`, `deployment/docker-compose.yaml`) is untouched.
+Everything on the original list here is now done: the tree was renamed, the internal fleet API is
+documented in `docs/fleet-api.md`, CI exists and runs the guardrail scripts, and the compose files are
+collapsed. What remains:
 
-## Suggested next three steps
+1. **Generating the UI's Pydantic models from `openapi.yaml`.** They are still hand-written mirrors of
+   the backend DTOs - the last remaining drift risk between the two repositories. The spec is finally
+   safe to generate from: `scripts/check-contract-drift.ps1` keeps it honest, and it is now complete
+   for everything the router registers.
+2. **The fleet control plane has no authentication.** Documented in `docs/fleet-api.md`; the
+   deployment must keep that listener on a private network until it changes.
 
-1. **Approve the folder names**, then `./scripts/rename-tree.ps1 -Apply` — this is the single biggest
-   legibility win available and it is already written and tested.
-2. **Add CI to `openload-core`** (three commands, one workflow file) so the gate stops being manual.
-3. **Document the fleet API** — it is the one contract with no schema, and it is the boundary a future
-   "engine as a service" split would sit on.
+## Where to start next
+
+1. **Generate the UI's Pydantic models from `openapi.yaml`** - see item 1 above for why it is
+   unblocked now.
+2. **Build the knowledge graph in the new repositories.** `graphify-out/` still lives only in the
+   frozen original, so the graphify-first instruction in `.github/copilot-instructions.md` finds
+   nothing here until `/graphify` is run.
+3. **Housekeeping:** `refactor/pluggable-architecture` is merged into `main` and can be deleted both
+   locally and on `origin`.

@@ -110,9 +110,9 @@ is the exception, not the default.
 
 ## Deliberate simplifications
 
-- **No HTTP layer of its own for the fleet's internal API** — it is a private control plane on its
-  own port, and it is intentionally **not** in the public OpenAPI spec. Documenting it is an open
-  item: a UI author reading `openapi.yaml` cannot currently see `/runs/:id/shards`' data source.
+- **No HTTP layer of its own for the fleet's internal API** - it is a private control plane on its
+  own port, and it is intentionally **not** in the public OpenAPI spec: a UI author should not be
+  able to call it. It is documented separately, in `docs/fleet-api.md`.
 - **No separate API module** — handlers sit next to the use cases they serve. Splitting them across
   repositories would mean one feature touches several repositories for no isolation gain.
 - **In-process composition, not services.** `core`'s ports would allow turning the engine into a
@@ -120,21 +120,18 @@ is the exception, not the default.
 
 ## Known debts (in priority order)
 
-1. **The k8s manifests still build from the frozen monorepo.** `deployment/kubectl-{deploy,fleet}.yaml`
-   clone `performance-studio/openload` and build `openload_back/cmd/main`, because that repository's
-   layout has not changed. Repoint them at `openload-core` with `./cmd/openload` — and the UI step at
-   `openload-ui-reflex` — once this branch is merged into `openload-core`'s `main`.
-2. **The internal fleet API is undocumented.** Eight endpoints, no schema; the payload types are in
-   `core/fleet/fleet.go` and `core/execution/snapshot.go`.
+1. **Four overlapping compose files** (root `docker-compose.yaml`, `.override`, `.prod`,
+   `deployment/docker-compose.yaml`). Collapsing them to one base plus explicit overrides is part of
+   settling this.
+2. **The UI's Pydantic models still mirror backend DTOs by hand.** Generating them from
+   `openapi.yaml` would remove the last drift risk between the two repositories.
 3. **`internal/` visibility is gone.** The Go tree is no longer under an `internal/` directory, so Go
    no longer stops other modules from importing these packages. Irrelevant while this is an application
    module; it matters if any of it is ever published as a library.
-4. **Four overlapping compose files** (root `docker-compose.yaml`, `.override`, `.prod`,
-   `deployment/docker-compose.yaml`). Collapsing them to one base plus explicit overrides is part of
-   stThe UI's Pydantic models still mirror backend DTOs by hand.** Generating them from
-   `openapi.yaml` would remove the last drift risk between the two repositories.
+4. **The fleet control plane has no authentication.** See `docs/fleet-api.md` - the deployment must
+   keep it on a private network until that changes.
 
-Settled, for the record: the tree was renamed to `core/` / `app/` / `adapters/` / `platform/`; the
-`openload_back/` level is gone and the Go module is at the repository root; the stale tracked binary
-and the duplicate `.gitignore` are deleted; and `AGENTS.md` is tracked rather than gitignoredll mirror backend DTOs by hand.
-   Generating them from `openapi.yaml` would remove the last drift risk.
+Settled, for the record: the tree was renamed to `core/` / `app/` / `adapters/` / `platform/`, and the
+Go module now sits at the repository root; the k8s manifests build from the new repositories; the
+internal fleet API is documented in `docs/fleet-api.md`; the stale tracked binary and the duplicate
+`.gitignore` are deleted; and `AGENTS.md` is tracked rather than gitignored.

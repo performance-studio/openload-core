@@ -37,8 +37,9 @@ All commands run from the repository root, where the Go module now lives.
 | lint | `go vet ./...` |
 | run master | `go run ./cmd/openload` |
 | run worker | `OPENLOAD_ROLE=worker go run ./cmd/openload` |
-| compose, local dev (sibling UI checkout) | `docker compose -f deployment/docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build` |
-| compose, published UI image | `docker compose -f deployment/docker-compose.yaml up -d` |
+| compose, local dev (sibling UI checkout) | `docker compose -f docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build` |
+| compose, published UI image | `docker compose up -d` |
+| compose, with a fleet | `docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale openload-worker=4` |
 
 Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres` are ~27 s each.
 
@@ -68,6 +69,17 @@ Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres`
 
 ## Before opening a PR
 
-`go build ./...`, `go vet ./...`, `go test ./...` — all three must be clean. There is no CI in this
-repository yet (see `HANDOVER.md`), so the commands above are the gate.CI
-(`.github/workflows/ci.yaml`) runs exactly those three, so it is the sam
+Run one command:
+
+```pwsh
+./scripts/verify.ps1
+```
+
+It runs `go build ./...`, `go vet ./...` and `go test ./...`, then the three architecture checks:
+`check-layering.ps1`, `check-ports.ps1` and `check-contract-drift.ps1`. CI
+(`.github/workflows/ci.yaml`) calls that same script, so a local pass and a green check mean the same
+thing rather than being two lists that drift apart.
+
+One of those checks is a contract gate: if you add a route, `check-contract-drift.ps1` fails until
+`adapters/http/openapi/spec/openapi.yaml` documents it. That is deliberate - the UI lives in another
+repository, and the spec is the only part of this one it can read.
