@@ -57,8 +57,8 @@ merely discouraged, it is impossible from these clones. Confirm with `git remote
 
 ## Layout on disk
 
-Both new repositories are siblings of the original, which is what `deployment/ui.reflex.yaml`
-expects:
+Both new repositories are siblings of the original, which is what the default UI build context expects
+(`UI_CONTEXT`; it also accepts a git URL):
 
 ```
 C:\Users\flitch\
@@ -118,14 +118,15 @@ the seams are now real, so parts can be swapped.
 Verified while checking it: `deployment/Dockerfile.frontend` copied **only** from `openload_front/`,
 and the UI referenced nothing else in the monorepo. The extraction could not break anything else.
 
-Compose was rewired so *which UI runs is configuration, not which source tree is checked out*:
+Compose was rewired so *which UI runs is one build context* - not which image tag to pull, because
+nothing is published, and not a file to remember to pass:
 
 ```powershell
-# local development, UI built from the sibling checkout
-docker compose -f docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build
+# the whole stack; the UI is built from the sibling checkout
+docker compose up -d --build
 
-# published UI image (UI_IMAGE selects which one)
-docker compose up -d
+# a different UI - a fork, a rewrite, a pinned working copy
+UI_CONTEXT=../openload-my-ui docker compose up -d --build
 ```
 
 Confirmed with `docker compose config`: the UI build context resolves to

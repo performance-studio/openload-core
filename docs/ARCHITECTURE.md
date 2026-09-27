@@ -18,8 +18,8 @@ comparison over time.
 
 The only coupling between them is `BACKEND_URL` and the REST contract: 27 endpoints under
 `/api/v1`, no auth, CORS `*`, and **no websocket between UI and backend** (live progress is HTTP
-polling). That is narrow on purpose — swapping the UI is a change to one image reference in
-`deployment/`, not a change to the backend.
+polling). That is narrow on purpose — swapping the UI is one build context (`UI_CONTEXT`, which
+defaults to the sibling checkout), not a change to the backend.
 
 ## Four kinds of code
 
@@ -140,6 +140,21 @@ is the exception, not the default.
    module; it matters if any of it is ever published as a library.
 4. **The fleet control plane has no authentication.** See `docs/fleet-api.md` - the deployment must
    keep it on a private network until that changes.
+5. **The k8s UI container builds itself at pod start, duplicating the UI repository's `Dockerfile`.**
+   `deployment/kubectl-deploy.yaml` clones `openload-ui-reflex` over SSH, installs pip packages,
+   downloads bun and runs `reflex init`/`compile` before starting - which is the same recipe as that
+   repository's `Dockerfile`, written a second time. Two definitions of how the UI is built will drift,
+   and every pod start pays for the build. With no image published, removing the duplication means
+   either a cluster-side build once (BuildKit/kaniko) instead of per pod, or revisiting publishing.
+   That container also disables TLS verification (`GIT_SSL_NO_VERIFY`, `http.sslVerify false`) to get
+   through its clone and install.
+
+6. **The bundled object store has no pullable image.** `docker-compose.yaml` keeps a MinIO service for
+   local archival testing, but MinIO retired its registry images: `docker.io/minio/minio` no longer
+   exists, `quay.io/minio/minio` answers 401 to anonymous pulls, and `bitnami/minio` has gone the same
+   way. The image is a variable (`MINIO_IMAGE`) so a mirror is one line, but the real choice is whether
+   to keep bundling an object store at all or point `S3_ENDPOINT` at one the operator runs -
+   `scality/s3server` and `dxflrs/garage` both resolve today if a replacement is wanted.
 
 Settled, for the record: the tree was renamed to `core/` / `app/` / `adapters/` / `platform/`, and the
 Go module now sits at the repository root; the k8s manifests build from the new repositories; the

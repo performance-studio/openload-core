@@ -9,11 +9,22 @@ networks:
 
 services:
   openload-frontend:
-    # The UI is its own repository (openload-ui-reflex) and is consumed as an
-    # image, so UI_IMAGE is what selects which UI runs. For local development
-    # against a sibling checkout, add the build override:
-    #   docker compose -f docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build
-    image: ${UI_IMAGE:-ghcr.io/performance-studio/openload-ui-reflex:latest}
+    # The UI is its own repository (openload-ui-reflex) and is always built from
+    # a checkout - nothing pulls a published image, because none is published.
+    #
+    # UI_CONTEXT is the entire swap mechanism. Point it at a fork, at a rewrite in
+    # another framework, or at a pinned working copy, and nothing else changes:
+    #
+    #   docker compose up -d --build
+    #   UI_CONTEXT=../openload-my-ui docker compose up -d --build
+    #   UI_CONTEXT=https://github.com/performance-studio/openload-ui-reflex.git#main docker compose up -d --build
+    #
+    # A swapped UI has to provide a Dockerfile at the root of its context, and to
+    # serve 8180. Anything else it needs (another port, a build arg, an entrypoint)
+    # is a two-line override file passed with -f - see deployment/fleet.yaml for
+    # the pattern.
+    build:
+      context: ${UI_CONTEXT:-../openload-ui-reflex}
     networks: [app]
     ports:
       - "${FRONTEND_PORT:-8180}:8180"
@@ -119,11 +130,24 @@ services:
       retries: 10
       start_period: 30s
 
-  # ── MinIO (S3-compatible object store for run history archival) ──────────────
+  # ── Bundled S3-compatible object store, for run-history archival ──────────────
+  #
+  # Opt-in twice over. It sits behind its own `s3` profile rather than sharing
+  # `local-storage` with the databases, because a database is required to start
+  # the backend at all and an object store is not: the default profile brings up
+  # Postgres and ClickHouse, this one adds archival, and /api/v1/app-info says
+  # "S3 Storage: disabled" until the S3_* variables are set in .env.
+  #
+  # The image is a variable because MinIO retired its registry images:
+  # docker.io/minio/minio no longer exists, quay.io/minio/minio answers 401 for
+  # anonymous pulls, and bitnami/minio has gone the same way. Point MINIO_IMAGE at
+  # a mirror you can pull, or replace this service with another S3-compatible
+  # store - scality/s3server and dxflrs/garage both resolve today. Nothing in the
+  # backend cares which: it needs an endpoint, a bucket and credentials.
   minio:
-    image: minio/minio:latest
+    image: ${MINIO_IMAGE:-minio/minio:latest}
     container_name: openload-minio
-    profiles: [local-storage]
+    profiles: [s3]
     networks: [app, storage]
     ports:
       - "${MINIO_API_PORT:-9000}:9000"
@@ -147,9 +171,9 @@ services:
 
   # Creates the S3_BUCKET on first start; exits 0 immediately after.
   minio-init:
-    image: minio/mc:latest
+    image: ${MINIO_MC_IMAGE:-minio/mc:latest}
     container_name: openload-minio-init
-    profiles: [local-storage]
+    profiles: [s3]
     networks: [storage]
     depends_on:
       minio:

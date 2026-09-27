@@ -22,13 +22,28 @@ OpenLoad is a modern load-testing analytics tool designed to:
 
 Works on Linux, macOS, and Windows. Requires only Docker Desktop — no language runtimes needed.
 
+The UI is a separate repository, and it is **built from a checkout** rather than pulled from a
+registry (nothing publishes an image). Clone the two side by side:
+
+```
+~/src/openload-core          # this repository
+~/src/openload-ui-reflex     # the UI
+```
+
 ```bash
 # 1. Copy the environment template (one-time)
 cp .env.example .env          # Linux / macOS
 copy .env.example .env        # Windows cmd / PowerShell
 
-# 2. Start the full stack (builds images on first run)
+# 2. Start the full stack (builds both images on first run)
 docker compose up -d --build
+```
+
+Got the UI somewhere else — a fork, a rewrite in another framework, a pinned working copy? Point
+`UI_CONTEXT` at it and nothing else in this repository changes:
+
+```bash
+UI_CONTEXT=../openload-my-ui docker compose up -d --build
 ```
 
 Services:
@@ -38,8 +53,8 @@ Services:
 - **Backend Health Check**: [http://localhost:8182/health](http://localhost:8182/health)
 - **PostgreSQL**: `localhost:5432` (dev only — not exposed in production)
 - **ClickHouse TCP**: `localhost:9001` (dev only — not exposed in production)
-- **MinIO S3 API**: `localhost:9000` (`local-storage` profile only — use as `S3_ENDPOINT`)
-- **MinIO Console**: [http://localhost:9002](http://localhost:9002) (`local-storage` profile only — default login: `openload` / `openload123`)
+- **S3 API**: `localhost:9000` (`s3` profile only — use as `S3_ENDPOINT`)
+- **S3 Console**: [http://localhost:9002](http://localhost:9002) (`s3` profile only — default login: `openload` / `openload123`)
 
 The backend auto-migrates the database schema on every start.
 
@@ -65,16 +80,22 @@ docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale ope
 The master takes at most `MASTER_LOAD_SHARE` of a run and hands the rest to the workers. With no
 workers alive it runs the whole plan itself, so turning the fleet on costs nothing.
 
-**With bundled S3-compatible storage (MinIO)**:
+**With bundled S3-compatible storage** (for trying archival without an AWS account):
 ```bash
-# Start the full stack + local MinIO instance (S3-compatible object store)
-docker compose --profile local-storage up -d --build
+# adds the object store to the stack; it has its own profile, so the stack runs without it
+docker compose --profile s3 up -d --build
 ```
 
-MinIO services (only active with the `local-storage` profile):
+> **MinIO no longer publishes pullable images** (as of September 2026): `minio/minio` is gone from
+> Docker Hub, `quay.io/minio/minio` refuses anonymous pulls, and `bitnami/minio` has gone the same way.
+> Set `MINIO_IMAGE` (and `MINIO_MC_IMAGE`) in `.env` to a mirror you can pull, or skip this profile and
+> point `S3_ENDPOINT` at any S3-compatible store you already run — the backend needs an endpoint, a
+> bucket and credentials, and nothing else.
 
-- **MinIO API**: `localhost:9000` (S3-compatible endpoint — use as `S3_ENDPOINT`)
-- **MinIO Console**: [http://localhost:9002](http://localhost:9002) (browser UI — default login: `openload` / `openload123`)
+Object store services (only active with the `s3` profile):
+
+- **S3 API**: `localhost:9000` (use as `S3_ENDPOINT`)
+- **Console**: [http://localhost:9002](http://localhost:9002) (default login: `openload` / `openload123`)
 
 Enable archival by setting the S3 block in `.env`:
 ```dotenv
@@ -88,7 +109,7 @@ RETENTION_DAYS=7   # 0 = disabled; 7–14 recommended
 
 > **After `docker compose down -v`** (volume deleted) the `minio-init` bucket-creation container does not re-run automatically. Re-create the bucket manually:
 > ```bash
-> docker compose --profile local-storage up minio-init
+> docker compose --profile s3 up minio-init
 > ```
 
 ---
@@ -337,7 +358,7 @@ Terminal runs (completed, failed, stopped) can be moved out of ClickHouse into S
 - Archive format: gzip-compressed NDJSON per run (history + error events stored separately)
 - Restore is idempotent — re-running it on already-present ClickHouse data is safe
 
-**Local development**: use the `local-storage` Docker Compose profile to spin up a bundled MinIO instance as a drop-in S3 replacement — no AWS account needed.
+**Local development**: use the `s3` Docker Compose profile to add a bundled S3-compatible store, so archival can be tried without an AWS account. (The bundled image may need `MINIO_IMAGE` pointed at a pullable mirror — see the caveat under Quick Start.)
 
 ### 🖥️ App Info Dashboard (`/app-info`)
 
@@ -473,7 +494,7 @@ openload/
 - ✅ **S3 Run Archival**: gzip-compressed NDJSON archive/restore per run; safe fail-order (S3 confirmed before ClickHouse delete)
 - ✅ **Batch Service Archival**: `POST /projects/:iid/services/:iid/runs/archive` bulk-archives all eligible runs for a service
 - ✅ **Retention Policy**: `RETENTION_DAYS` config drives a daily scheduler pass; partial failures never abort the batch
-- ✅ **MinIO dev integration**: `local-storage` Docker Compose profile spins up MinIO + auto-creates the bucket
+- ✅ **S3 dev integration**: the `s3` Docker Compose profile adds a bundled S3-compatible store and auto-creates the bucket
 - ✅ **App Info Dashboard** (`/app-info`): live admin panel — service health probes, live load tiles (projects, services, runs), resource usage (memory, goroutines, connection pools), 7-day API activity chart, scheduler/retention status; 1-second auto-refresh with play/pause toggle
 - ✅ **API telemetry collector**: buffered async request logger — batched inserts, non-blocking channel drop on full, select/default drain on shutdown, daily 7-day cleanup; `errors4xx`/`errors5xx` GORM column-tag fix (fields were always 0 before)
 
