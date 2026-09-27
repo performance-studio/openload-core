@@ -17,9 +17,9 @@ servers:
 #
 # Enriching one response is mechanical: read the Go response struct, add it under
 # components/schemas, then replace the bare `type: object` with a `$ref` to it. Do that for the
-# endpoints a client actually parses and generation becomes worth doing. Nothing here is checked by
-# scripts/check-contract-drift.ps1, which only compares routes - so this can be done one endpoint at
-# a time, with no gate to keep green in the meantime.
+# endpoints a client actually parses and generation becomes worth doing. None of this is checked by
+# the contract check (`go run ./tools/checks contract`), which compares routes rather than bodies, so
+# responses can be enriched one endpoint at a time with no gate to keep green in the meantime.
 paths:
   /health:
     get:

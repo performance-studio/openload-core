@@ -18,12 +18,12 @@ jobs:
           cache-dependency-path: go.sum
 
       # The same single command a contributor runs locally, so the two can never
-      # disagree: build, vet and test, then the layering, port and API-contract checks.
-      # pwsh is preinstalled on the ubuntu runners.
+      # disagree: build, vet and test, then the layering, port and API-contract
+      # checks. Both entry points call the same Go program, so this runner needs no
+      # PowerShell and a Windows developer needs no POSIX shell.
       #
-      # Deliberately no gofmt check: every Go file in this repository uses CRLF line
-      # endings, so gofmt -l reports the entire tree. go vet is the linting gate.
+      # Deliberately no gofmt check: every Go file here is CRLF in the working tree,
+      # so gofmt -l reports the whole tree on Windows. go vet is the linting gate.
       # See AGENTS.md.
       - name: Verify
-        shell: pwsh
-        run: ./scripts/verify.ps1
+        run: ./scripts/verify.sh

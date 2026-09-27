@@ -43,6 +43,12 @@ cmd   →  everything        ← the only place that wires things together
 `cmd/openload/main.go` is the **composition root** and the product's table of contents: it is the only
 file allowed to construct concrete implementations. That is what makes the rest swappable.
 
+Two directories sit outside the four kinds, and both are load-bearing. `cmd/openload/` is the
+composition root. `tools/checks/` is the alarm system: one Go program that checks the rules in the
+table above, run as `go run ./tools/checks`, `./scripts/verify.sh`, `scripts/verify.ps1` or
+`make verify`. It imports nothing from this module, so it can still tell you what is wrong when the
+tree itself is broken.
+
 ## The ports
 
 A port is an interface in `core` that an adapter implements. This is the complete list — if you
@@ -78,6 +84,7 @@ implementations, chosen at boot from whether S3 credentials are present.
 | the API contract itself | `adapters/http/openapi/spec/openapi.yaml` |
 | config or environment variables | `platform/config/config.go` |
 | what is wired to what | `cmd/openload/main.go` |
+| the architecture rules themselves | `tools/checks/` |
 | how anything is deployed | `deployment/` |
 
 ## How a run flows

@@ -198,7 +198,7 @@ different UI framework is a **new repo with a new compose override** — not a c
 Four gaps to close so that stays a 10-minute job:
 
 1. **Publish the contract.** `openapi.yaml` is hand-written and already 1053 lines. Every route the
-   router registers is now documented (`scripts/check-contract-drift.ps1` fails otherwise), and the
+   router registers is now documented (`go run ./tools/checks contract` fails otherwise), and the
    fleet control plane has its own document, `docs/fleet-api.md`, because it is private and a UI must
    not call it. What is still missing is **generated types**: the UI's models are hand-written
    mirrors of the backend DTOs, so a renamed field still needs a human to notice. Generation is
@@ -242,17 +242,23 @@ Add the folder-count test to your vocabulary:
 
 ## 8. Guardrails (what keeps this honest)
 
-Two scripts replace the entire cross-repo apparatus of the earlier plan:
+One program replaces the entire cross-repo apparatus of the earlier plan. It is Go source in
+`tools/checks`, run as `go run ./tools/checks` (`layering`, `ports` and `contract` for a single rule),
+so every platform runs the same rules instead of a script each:
 
-| Script | Rule |
+| Check | Rule |
 |---|---|
-`scripts/check-layering.sh` | `core` imports nothing; `app` imports `core` only; `adapters` import `core` + `platform`; only `cmd/` imports `adapters`; no adapter imports another adapter
-`scripts/check-ports.sh` | every `adapters/*` folder is constructed in `cmd/`; no `init()` wiring; no package-level singletons
+`layering` | `core` imports nothing else in the module; `app` never imports `adapters/`; `platform` never imports `app/` or `adapters/`. Adapters may import each other and `app` (a driver calling a use case is normal), and `cmd/` may import anything, because it is the composition root.
+`ports` | no `func init()` outside `cmd/` (one allow-listed gRPC codec registration); `core` imports no web framework, ORM, cloud SDK, database driver or `net/http`.
+`contract` | every route the router registers is documented as METHOD + path, and every documented operation is registered.
 
-Plus, carried over from the earlier plan because they are genuinely valuable here:
-`check-contract-drift.sh` (regenerate clients → diff must be clean), `contract-tests/` (every
-documented route exists with the documented shape — catches UI/backend drift), and `e2e/` (compose up,
-real run, assert the fleet aggregation + archive/restore invariants).
+Deliberately not built, having measured what is there: **client regeneration**, because the spec names
+no response bodies for 46 of its 51 operations, so a regenerated client would be almost empty; and
+`contract-tests/`, because a table that duplicates the routes is a second thing to keep in sync with
+the two sources of truth the contract check already compares.
+
+Still worth adding when the fleet matters operationally: `e2e/` - compose up, real run, assert the
+fleet aggregation and the archive/restore invariants.
 
 ### Agent artifacts needed: 6, not 20
 
@@ -264,8 +270,8 @@ disappears with one module:
 | 1 | `AGENTS.md` — routing table: *task → folder → port → command* | One file answers "where does this go" |
 | 2 | The composition root (`cmd/openload/main.go`) | The agent's entry point; replaces `repos.yaml` + `go.work` |
 | 3 | `docs/ARCHITECTURE.md` mirroring the tree | 1 page; stops re-discovery |
-| 4 | `check-layering.sh` + `check-ports.sh` | An agent cannot hold the boundary rules in context, but it can run one script that says "illegal edge" |
-| 5 | `check-contract-drift.sh` + `contract-tests/` | Turns "did I forget the UI?" into pass/fail |
+| 4 | `tools/checks` - the `layering` and `ports` rules | An agent cannot hold the boundary rules in context, but it can run one command that says "illegal edge" |
+| 5 | `tools/checks contract` | Turns "did I forget the UI?" into pass/fail |
 | 6 | `docs/adr/` incl. this document's rejected 7-repo alternative | Stops the plan being re-litigated |
 
 ## 9. Migration phases (small, each independently reversible)

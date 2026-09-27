@@ -411,6 +411,8 @@ openload/
 │   ├── storage/s3/             # S3 archiver (gzip NDJSON, fakeS3 for tests, s3API interface)
 │   └── apimetrics/             # Buffered API telemetry collector (batched inserts, 7-day cleanup)
 ├── platform/                   # Shared kit: config, database, randutil, storage helpers
+├── tools/checks/               # The architecture rules (layering, ports, contract) as Go source
+├── scripts/                    # Entry points to them: verify.sh (POSIX), verify.ps1 (Windows)
 ├── go.mod, go.sum, Makefile    # The Go module lives at the repository root
 │
 ├── (the UI that used to be listed here now lives in the separate repository

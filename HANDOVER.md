@@ -214,7 +214,7 @@ collapsed. What remains:
 
 1. **Generating the UI's Pydantic models from `openapi.yaml`.** They are still hand-written mirrors of
    the backend DTOs - the last remaining drift risk between the two repositories. The spec is finally
-   safe to generate from: `scripts/check-contract-drift.ps1` keeps it honest and every route is
+   safe to generate from: the contract check in `tools/checks` keeps it honest and every route is
    documented. But generation is blocked on the spec being **descriptive**, not on tooling: only 5 of
    the 51 operations name a response schema, so a generator would emit the app-info and shard models
    and nothing else. Enrich the response bodies first (see the note at the top of `openapi.yaml`).

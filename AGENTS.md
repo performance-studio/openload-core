@@ -71,15 +71,23 @@ Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres`
 
 Run one command:
 
-```pwsh
-./scripts/verify.ps1
+```sh
+./scripts/verify.sh          # Linux and macOS
+.\scripts\verify.ps1         # Windows
+make verify                  # any platform with make
 ```
 
-It runs `go build ./...`, `go vet ./...` and `go test ./...`, then the three architecture checks:
-`check-layering.ps1`, `check-ports.ps1` and `check-contract-drift.ps1`. CI
-(`.github/workflows/ci.yaml`) calls that same script, so a local pass and a green check mean the same
-thing rather than being two lists that drift apart.
+They all run the same program, `go run ./tools/checks`: `go build ./...`, `go vet ./...` and
+`go test ./...`, then the three architecture checks - layering, ports and contract. The rules are Go
+source in `tools/checks` rather than one script per platform, so Linux, macOS and Windows cannot drift
+into enforcing subtly different things, and CI (`.github/workflows/ci.yaml`) calls `scripts/verify.sh`
+so that a local pass and a green check mean the same thing.
 
-One of those checks is a contract gate: if you add a route, `check-contract-drift.ps1` fails until
-`adapters/http/openapi/spec/openapi.yaml` documents it. That is deliberate - the UI lives in another
-repository, and the spec is the only part of this one it can read.
+One of the checks is a contract gate: if you add a route, the contract check fails until
+`adapters/http/openapi/spec/openapi.yaml` documents it, as METHOD + path. That is deliberate - the UI
+lives in another repository, and the spec is the only part of this one it can read. To run one rule on
+its own: `go run ./tools/checks layering` (or `ports`, or `contract`).
+
+The shebang in `scripts/verify.sh` requires LF line endings, which `.gitattributes` enforces: the
+Windows default is to check out text as CRLF, and a CRLF shebang dies on Linux with
+"bad interpreter: /bin/sh^M".

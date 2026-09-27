@@ -9,44 +9,27 @@
         build              go build ./...
         vet                go vet ./...
         test               go test ./...
-        layering           scripts/check-layering.ps1
-        ports              scripts/check-ports.ps1
-        contract           scripts/check-contract-drift.ps1
+        layering           the core/app/platform dependency rules
+        ports              no func init() outside cmd/, no frameworks inside core
+        contract           registered routes and documented operations must agree
 
-    Run from the repository root. Exits 1 on the first failure.
-    Full run is roughly two minutes; platform/database and platform/storage/db/postgres
-    dominate that.
+    The rules themselves live in Go, under tools/checks, so Linux, macOS and
+    Windows run one implementation rather than three copies that drift apart.
+    This script is the Windows entry point; scripts/verify.sh is its POSIX twin,
+    and both just call the same program.
+
+    Run from anywhere in the checkout. Exits 1 if any step failed, 2 if the
+    command line or the checkout is unusable. A full run is roughly a minute;
+    platform/database and platform/storage/db/postgres dominate that.
 #>
 $ErrorActionPreference = 'Stop'
-$root = (Get-Location).Path
 
-# name -> command. The checks are invoked in-process rather than through a child shell,
-# so this works identically under Windows PowerShell and under pwsh on the CI runner.
-$steps = [ordered]@{
-    'build'    = { & go build ./... }
-    'vet'      = { & go vet ./... }
-    'test'     = { & go test ./... }
-    'layering' = { & "$root/scripts/check-layering.ps1" }
-    'ports'    = { & "$root/scripts/check-ports.ps1" }
-    'contract' = { & "$root/scripts/check-contract-drift.ps1" }
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location $root
+try {
+    & go run ./tools/checks @args
+    exit $LASTEXITCODE
 }
-
-$failed = @()
-$started = Get-Date
-
-foreach ($name in $steps.Keys) {
-    Write-Host ''
-    Write-Host "--- $name ---" -ForegroundColor Cyan
-    & $steps[$name]
-    if ($LASTEXITCODE -ne 0) {
-        $failed += $name
-    }
+finally {
+    Pop-Location
 }
-
-$elapsed = [int]((Get-Date) - $started).TotalSeconds
-Write-Host ''
-if ($failed.Count -gt 0) {
-    Write-Host "FAILED: $($failed -join ', ')  (${elapsed}s)" -ForegroundColor Red
-    exit 1
-}
-Write-Host "all checks passed  (${elapsed}s)" -ForegroundColor Green

@@ -1,0 +1,19 @@
+# Line endings are not uniform in this repository, and the difference is
+# load-bearing rather than cosmetic. Everything is normalised to LF in the index;
+# on checkout git writes whatever the platform wants, which is CRLF on Windows
+# (core.autocrlf=true) and LF everywhere else.
+#
+# Three files cannot follow that default, because a CRLF copy of them fails in a
+# way that looks like a typo rather than an encoding problem:
+#
+#   *.sh      a CRLF shebang fails on Linux and macOS with
+#             "bad interpreter: /bin/sh^M". Forcing eol=lf means a Windows
+#             checkout gets an LF shell script, which is the only kind that runs
+#             in Git Bash, WSL and CI alike.
+#   Makefile  make reads its input line by line, so CRLF becomes part of the
+#             recipe and the target fails with a confusing "missing separator".
+#   *.ps1     Windows-first by definition: keep them CRLF so they open correctly
+#             in editors that assume the local convention.
+*.sh      text eol=lf
+Makefile  text eol=lf
+*.ps1     text eol=crlf
