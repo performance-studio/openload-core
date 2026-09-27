@@ -124,7 +124,10 @@ is the exception, not the default.
    `deployment/docker-compose.yaml`). Collapsing them to one base plus explicit overrides is part of
    settling this.
 2. **The UI's Pydantic models still mirror backend DTOs by hand.** Generating them from
-   `openapi.yaml` would remove the last drift risk between the two repositories.
+   `openapi.yaml` would remove the last drift risk between the two repositories, but generation is
+   blocked on the spec rather than on tooling: only 5 of the 51 operations name a response schema, so
+   a generator would emit almost nothing. Enrich the responses first - a schema under
+   `components/schemas`, then a `$ref` instead of the bare `type: object`.
 3. **`internal/` visibility is gone.** The Go tree is no longer under an `internal/` directory, so Go
    no longer stops other modules from importing these packages. Irrelevant while this is an application
    module; it matters if any of it is ever published as a library.

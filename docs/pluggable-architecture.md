@@ -201,8 +201,11 @@ Four gaps to close so that stays a 10-minute job:
    router registers is now documented (`scripts/check-contract-drift.ps1` fails otherwise), and the
    fleet control plane has its own document, `docs/fleet-api.md`, because it is private and a UI must
    not call it. What is still missing is **generated types**: the UI's models are hand-written
-   mirrors of the backend DTOs, so a renamed field still needs a human to notice. Generate them from
-   the spec and that last drift risk goes away.
+   mirrors of the backend DTOs, so a renamed field still needs a human to notice. Generation is
+   blocked on the spec, not on tooling - only 5 of the 51 operations name a response schema, and the
+   other 46 answer with a generic object, so a generator would emit the app-info and shard models and
+   nothing else. Enriching responses is the prerequisite, and it is mechanical: read the Go struct,
+   add the schema, replace the bare `type: object` with a `$ref`.
 2. **One compose override per UI**, so re-plugging is swapping one `-f` flag rather than editing
    `docker-compose.yaml`.
 3. **Keep `BACKEND_URL` the only coupling** — it already is (`core/api/_base.py`, default

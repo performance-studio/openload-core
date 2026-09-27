@@ -9,6 +9,17 @@ servers:
   - url: http://localhost:8182
     description: Local development
 
+# MAINTAINER NOTE on response schemas: most response bodies below are documented as generic
+# objects rather than as typed schemas - only 5 of the 51 operations name a response model, because
+# the rest were written before anything needed the fields. That is enough for a human reading the
+# docs and not enough to generate client models from, which is why the UI's Pydantic models are
+# still written by hand.
+#
+# Enriching one response is mechanical: read the Go response struct, add it under
+# components/schemas, then replace the bare `type: object` with a `$ref` to it. Do that for the
+# endpoints a client actually parses and generation becomes worth doing. Nothing here is checked by
+# scripts/check-contract-drift.ps1, which only compares routes - so this can be done one endpoint at
+# a time, with no gate to keep green in the meantime.
 paths:
   /health:
     get:
