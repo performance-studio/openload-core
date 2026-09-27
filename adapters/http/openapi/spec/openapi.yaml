@@ -9,17 +9,16 @@ servers:
   - url: http://localhost:8182
     description: Local development
 
-# MAINTAINER NOTE on response schemas: most response bodies below are documented as generic
-# objects rather than as typed schemas - only 5 of the 51 operations name a response model, because
-# the rest were written before anything needed the fields. That is enough for a human reading the
-# docs and not enough to generate client models from, which is why the UI's Pydantic models are
-# still written by hand.
+# MAINTAINER NOTE on response schemas: several response bodies below are still documented as generic
+# objects rather than as typed schemas. The paginated list family (runs, projects, services) is typed
+# now, including the fact that the projects and services lists answer with a bare array when no `page`
+# parameter is sent and with a paginated object when one is.
 #
-# Enriching one response is mechanical: read the Go response struct, add it under
-# components/schemas, then replace the bare `type: object` with a `$ref` to it. Do that for the
-# endpoints a client actually parses and generation becomes worth doing. None of this is checked by
-# the contract check (`go run ./tools/checks contract`), which compares routes rather than bodies, so
-# responses can be enriched one endpoint at a time with no gate to keep green in the meantime.
+# Enriching the rest is mechanical and safe to do one at a time: read the Go response struct, add it
+# under components/schemas, then replace the bare `type: object` with a `$ref`. Nothing here is checked
+# by the contract check (`go run ./tools/checks contract`), which compares routes rather than bodies, so
+# there is no gate to keep green while the work is in progress. The largest remaining gaps are the run
+# detail endpoint (request_stats and history, two big per-route tables) and the dataset family.
 paths:
   /health:
     get:
@@ -133,7 +132,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/RunsPage'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -427,10 +426,17 @@ paths:
             default: 20
       responses:
         '200':
-          description: Project list
+          description: |
+            A paginated object when a `page` parameter is sent, a bare array when it is not -
+            the bare form is what the UI's dropdowns and caches fetch. Both are real.
           content:
             application/json:
-              schema: {}
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ProjectsPage'
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/Project'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -525,10 +531,16 @@ paths:
             default: 20
       responses:
         '200':
-          description: Service list
+          description: |
+            A paginated object when a `page` parameter is sent, a bare array when it is not.
           content:
             application/json:
-              schema: {}
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ServicesPage'
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/Service'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1422,3 +1434,212 @@ components:
           type: boolean
         s3_latency_ms:
           type: integer
+
+    PageMeta:
+      type: object
+      description: The counters a paginated response carries alongside its items.
+      properties:
+        total:
+          type: integer
+          description: Items matching the query, across every page
+        page:
+          type: integer
+          description: 1-based
+        page_size:
+          type: integer
+
+    Project:
+      type: object
+      description: |
+        `meta` is free-form JSON that the API stores and returns unchanged. `services` appears when
+        the project was loaded with them - it is present in the list response, and the Go field is
+        omitted entirely when nil.
+      properties:
+        id:
+          type: integer
+        iid:
+          type: string
+          description: Public identifier used in URLs
+        name:
+          type: string
+        description:
+          type: string
+        meta:
+          type: object
+          additionalProperties: true
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/Service'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Service:
+      type: object
+      description: |
+        An endpoint under a project. `http_urls` and `grpc_methods` are free-form JSON arrays whose
+        shape depends on `protocol`; they are not schema'd here yet.
+      properties:
+        id:
+          type: integer
+        project_id:
+          type: integer
+          description: Database id of the owning project, not its iid
+        iid:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        protocol:
+          type: string
+          description: Currently http or grpc
+        http_base_url:
+          type: string
+        grpc_base_url:
+          type: string
+        http_urls:
+          type: array
+          description: Populated from the stored JSON; element shape is not schema'd yet
+          items:
+            type: object
+            additionalProperties: true
+        grpc_methods:
+          type: array
+          description: Populated from the stored JSON; element shape is not schema'd yet
+          items:
+            type: object
+            additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Run:
+      type: object
+      description: |
+        A load test execution. The Go struct tags most fields omitempty, so they are absent rather
+        than null - which is why most are optional here. `request_stats` and `history` are populated
+        only by the single-run endpoint, and their element shapes are still undocumented; see the
+        note at the top of this file.
+      properties:
+        id:
+          type: integer
+        run_id:
+          type: string
+          description: Public identifier used in URLs
+        name:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          description: Uppercase, as the backend stores it; the UI lowercases it on read
+          enum: [QUEUED, RUNNING, FAILED, COMPLETED, STOPPED, COMPLETED_WITH_ERRORS]
+        kind:
+          type: string
+          description: The load protocol, for example http, ws or scenario
+        target_url:
+          type: string
+        load_profile:
+          type: string
+        load_mode:
+          type: string
+        load_value:
+          type: integer
+          description: Workers or requests per second, depending on load_mode
+        ramp_up_seconds:
+          type: integer
+        duration_seconds:
+          type: integer
+        config_json:
+          type: string
+          description: The scenario as submitted, as a JSON string
+        total_requests:
+          type: integer
+        failures:
+          type: integer
+        median_time:
+          type: number
+        avg_time:
+          type: number
+        min_time:
+          type: number
+        max_time:
+          type: number
+        sla_passed:
+          type: integer
+        sla_failed:
+          type: integer
+        has_report:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        archived_at:
+          type: string
+          format: date-time
+        scheduled_run_id:
+          type: string
+          description: Set when this run was triggered by a schedule
+        project_iid:
+          type: string
+        service_iid:
+          type: string
+        request_stats:
+          type: array
+          description: Per-route statistics, on the single-run endpoint only
+          items:
+            type: object
+            additionalProperties: true
+        history:
+          type: array
+          description: Per-second timeseries, on the single-run endpoint only
+          items:
+            type: object
+            additionalProperties: true
+
+    RunsPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [runs]
+          properties:
+            runs:
+              type: array
+              items:
+                $ref: '#/components/schemas/Run'
+
+    ProjectsPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [projects]
+          properties:
+            projects:
+              type: array
+              items:
+                $ref: '#/components/schemas/Project'
+
+    ServicesPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [services]
+          properties:
+            services:
+              type: array
+              items:
+                $ref: '#/components/schemas/Service'

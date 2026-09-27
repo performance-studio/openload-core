@@ -156,6 +156,12 @@ is the exception, not the default.
    to keep bundling an object store at all or point `S3_ENDPOINT` at one the operator runs -
    `scality/s3server` and `dxflrs/garage` both resolve today if a replacement is wanted.
 
+7. **The projects and services list endpoints answer with two shapes.** Without a `page` query
+   parameter they return a bare array; with one, a paginated object. Both are documented (the spec
+   uses `oneOf`), and both have real callers - the UI's dropdowns take the array, its tables take the
+   page - but a client has to handle two shapes for one operation, and a generator produces a union
+   type. Normalising it would break the bare-array callers, so it is recorded rather than changed.
+
 Settled, for the record: the tree was renamed to `core/` / `app/` / `adapters/` / `platform/`, and the
 Go module now sits at the repository root; the k8s manifests build from the new repositories; the
 internal fleet API is documented in `docs/fleet-api.md`; the stale tracked binary and the duplicate
