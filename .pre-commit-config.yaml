@@ -1,20 +1,12 @@
-# Pre-commit hooks for OpenLoad
-# Install: pip install pre-commit
-# Setup: pre-commit install
-# Run manually: pre-commit run --all-files
+# Pre-commit hooks for the OpenLoad backend.
+#
+# The ruff hooks that used to live here linted openload_front/ — that code and its
+# lint configuration moved to the openload-ui-reflex repository, which now owns
+# its own ruff.toml and CI. Install it there:
+#   cd ../openload-ui-reflex && pre-commit install
+#
+# There are deliberately no Go hooks. Every Go file in this repository uses CRLF
+# line endings, so `gofmt -l` reports the entire tree and a gofmt hook would
+# either fail constantly or rewrite every file. Use `make lint` (go vet) instead.
 
-repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.4.0
-    hooks:
-      - id: ruff
-        args: [--fix, --config=openload_front/ruff.toml]
-        name: "Ruff - Fix Python issues"
-        language_version: python3
-        exclude: ^openload_front/(\.web|\.states|__pycache__)
-
-      - id: ruff-format
-        args: [--config=openload_front/ruff.toml]
-        name: "Ruff - Format Python code"
-        language_version: python3
-        exclude: ^openload_front/(\.web|\.states|__pycache__)
+repos: []

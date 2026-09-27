@@ -95,7 +95,7 @@ architecture becomes uniformly pluggable. Plus two smaller ones already noted:
 
 ## 4. The composition root is the product's table of contents
 
-`cmd/main/main.go` is already 223 lines and already reads like a wiring list — that instinct is right.
+`cmd/openload/main.go` is already 223 lines and already reads like a wiring list — that instinct is right.
 It should become the **one file you read to understand the entire product**, ~110 lines, one block per
 plug, each block naming its adapter:
 

@@ -18,12 +18,11 @@ __pycache__/
 venv/
 *.egg-info/
 
-# Reflex build artifacts (can be 500 MB+; rebuilt inside the image)
-openload_front/.web/
-openload_front/.states/
+# The UI — including its Reflex build output, which can be 500 MB+ — lives in the
+# openload-ui-reflex repository, so nothing frontend-related needs ignoring here.
 
 # Go build artifacts
-openload_back/bin/
+bin/
 *.test
 *.out
 

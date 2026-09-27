@@ -1,6 +1,6 @@
 ---
-description: "Use when writing, editing, or reviewing Go code in openload_back/. Covers clean-architecture conventions, handler patterns, repository patterns, error handling, testing patterns, and common pitfalls."
-applyTo: "openload_back/**/*.go"
+description: "Use when writing, editing, or reviewing Go code in . Covers clean-architecture conventions, handler patterns, repository patterns, error handling, testing patterns, and common pitfalls."
+applyTo: "**/*.go"
 ---
 
 # Go Conventions — openload-backend
@@ -62,7 +62,7 @@ ClickHouse stores **analytics time-series only**; all metadata stays in PostgreS
 
 ### Runner Registry
 
-Register new protocol runners in `cmd/main/main.go`:
+Register new protocol runners in `cmd/openload/main.go`:
 ```go
 runners.Register("myprotocol", myrunner.New(progressRegistry))
 ```
@@ -96,7 +96,7 @@ Register new routes in `internal/delivery/http/router/router.go` (single file, a
 2. `internal/application/<name>/` — usecase, dto
 3. `internal/infrastructure/persistence/postgres/<name>_repo.go`
 4. `internal/delivery/http/handlers/<name>.go`
-5. Wire everything in `cmd/main/main.go` following the existing sequence
+5. Wire everything in `cmd/openload/main.go` following the existing sequence
 
 ## IID vs UUID
 
@@ -122,7 +122,7 @@ Do not cache endpoints that return live/mutable state. Add a `Next` guard in the
 
 ## Graceful Shutdown
 
-`cmd/main/main.go` stops the cron scheduler first, then calls `server.ShutdownWithTimeout(5s)`.
+`cmd/openload/main.go` stops the cron scheduler first, then calls `server.ShutdownWithTimeout(5s)`.
 New background workers must hook into the same signal handler — don't add `os.Exit` calls.
 
 ## Testing

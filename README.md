@@ -112,36 +112,43 @@ docker compose up -d --build
 # Start only databases (exposes ports for local tooling)
 docker compose up -d postgres clickhouse
 
-# Backend — from openload_back/
-go run ./cmd/main
+# Backend — from 
+go run ./cmd/openload
 
-# Frontend — from openload_front/
-pip install -r requirements.txt
-reflex run
+# UI — separate repository (openload-ui-reflex)
+#   git clone https://github.com/performance-studio/openload-ui-reflex
+#   cd openload-ui-reflex && pip install -r requirements.txt
+#   BACKEND_URL=http://localhost:8182 reflex run
 ```
 
 ---
 
 ### Option 4: Fully Local Development
 
-#### Backend (Go) — from `openload_back/`
+#### Backend (Go) — from ``
 ```bash
-go run ./cmd/main       # Run
+go run ./cmd/openload       # Run
 go test ./...           # Tests
-go build -o bin/openload-backend ./cmd/main   # Build binary
+go build -o bin/openload-backend ./cmd/openload   # Build binary
 ```
 
 The Fiber server listens on [http://localhost:8182](http://localhost:8182).
 
-#### Frontend (Python/Reflex) — from `openload_front/`
+#### UI (Python/Reflex) — in the separate `openload-ui-reflex` repository
+
+The UI is its own repository and a replaceable consumer of this API:
 
 ```bash
+git clone https://github.com/performance-studio/openload-ui-reflex
+cd openload-ui-reflex
 pip install -r requirements.txt
 reflex init      # One-time setup
-reflex run       # Start dev server (auto-compiles on change)
+BACKEND_URL=http://localhost:8182 reflex run
 ```
 
 The Reflex dev server listens on [http://localhost:8180](http://localhost:8180).
+`BACKEND_URL` is the only coupling between the two repositories — see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -195,24 +202,21 @@ graph TB
 ### Backend (Go) — Clean Architecture with DDD
 - **Framework**: Fiber v3 HTTP server
 - **Database**: PostgreSQL for metadata, ClickHouse for hot analytics, S3 for cold archival
-- **Architecture**: 4-layer clean architecture (domain → application → infrastructure → delivery)
+- **Architecture**: four kinds of code — `core` (entities + ports) → `app` (use cases) → `adapters` (implementations), wired in `cmd/openload`. See docs/ARCHITECTURE.md
 - **Protocols**: HTTP, WebSocket, and gRPC fully implemented; GraphQL/SOAP stubs registered
-- **Scheduling**: Background cron scheduler (`infrastructure/scheduler/`) for automated test execution and daily retention archival
-- **API telemetry**: `infrastructure/apimetrics/` — buffered collector logs every non-diagnostic request asynchronously; batched inserts (200 entries / 5 s), daily 7-day retention cleanup
-- **Location**: `openload_back/`
+- **Scheduling**: Background cron scheduler (`adapters/scheduler/`) for automated test execution and daily retention archival
+- **API telemetry**: `adapters/apimetrics/` — buffered collector logs every non-diagnostic request asynchronously; batched inserts (200 entries / 5 s), daily 7-day retention cleanup
+- **Location**: the repository root — the Go module lives at the top level
 
-### Frontend (Python/Reflex) — Layered Modular Architecture
+### UI (Python/Reflex) — separate repository
+
 - **Framework**: Reflex 0.9+ (reactive Python → compiled React)
-- **Location**: `openload_front/openload/`
-- **Layers**:
-  - `core/api/` — per-domain HTTP clients returning typed Pydantic models
-  - `core/services/` — thin wrappers over API clients
-  - `core/protocols/` — load-test protocol plugin system (HTTP, WebSocket, gRPC)
-  - `shared/models/` — Pydantic models for all API types (entities, responses)
-  - `shared/components/` — common UI (sidebar, charts, cards, badges)
-  - `core/api/app_info_client.py` — typed client for the `/api/v1/app-info` endpoint
-  - `states/` — one state class per feature (includes `app_info_state.py`)
-  - `pages/` — thin routing layer, one subdirectory per route group (includes `app_info/`)
+- **Location**: `performance-studio/openload-ui-reflex`
+
+The UI was part of this repository until it was split out. It is now an independent consumer of
+this API: 27 REST endpoints under `/api/v1`, no auth, CORS `*`, and no websocket between UI and
+backend — live progress is HTTP polling. `BACKEND_URL` is the only coupling. Its layout,
+conventions and CI live in that repository.
 
 ### Data Flow
 ```mermaid
@@ -377,60 +381,34 @@ openload/
 ├── .env.example                # Environment template — copy to .env
 ├── deployment/                 # Dockerfiles
 │
-├── openload_back/              # Go backend (Fiber + Clean Architecture)
-│   ├── cmd/main/               # Entry point
-│   ├── internal/
-│   │   ├── domain/             # Pure business logic (no external deps)
-│   │   │   ├── dataset/        # Dataset entity, repo interface, status constants
-│   │   │   ├── execution/      # Runner interface, plan, injector
-│   │   │   ├── project/        # Project aggregate, errors
-│   │   │   └── scheduled/      # Scheduled run entity
-│   │   ├── application/        # Use cases, DTOs, orchestration
-│   │   │   ├── analytics/      # Run creation, progress, error events
-│   │   │   ├── dataset/        # Dataset CRUD, execution, extraction, SSRF guard
-│   │   │   ├── project/        # Project/service use cases
-│   │   │   └── scheduled/      # Scheduled run use cases
-│   │   ├── infrastructure/
-│   │   │   ├── execution/      # Protocol runners (HTTP ✅, WebSocket ✅, gRPC ✅, GraphQL/SOAP stubs)
-│   │   │   ├── apimetrics/     # Buffered API telemetry collector (batched inserts, 7-day cleanup)
-│   │   │   ├── persistence/    # PostgreSQL + ClickHouse repositories
-│   │   │   ├── scheduler/      # Cron-based background scheduler + daily retention tick
-│   │   │   └── storage/s3/     # S3 archiver (gzip NDJSON, fakeS3 for tests, s3API interface)
-│   │   └── delivery/http/      # Fiber handlers, router (thin adapter layer)
-│   └── Makefile
+├── cmd/openload/               # The composition root — read this first
+├── core/                       # Entities + ports. Imports nothing.
+│   ├── analytics/              # Run entity, repository + archiver ports
+│   ├── dataset/                # Dataset entity, repository port
+│   ├── execution/              # Plan, Result, Runner, and the ports the app layer uses
+│   ├── fleet/                  # Worker, ShardRecord, Coordinator + RunHandle ports
+│   ├── project/                # Project aggregate, service, errors
+│   ├── scheduled/              # Scheduled run entity, repository port
+│   └── sequence/               # Sequence entity, repository port
+├── app/                        # Use cases. Imports core only, never adapters.
+│   ├── analytics/              # Run creation, progress, error events, archival
+│   ├── dataset/                # Dataset CRUD, execution, extraction, SSRF guard
+│   ├── project/                # Project/service use cases
+│   ├── scheduled/              # Scheduled run use cases
+│   └── sequence/               # Sequence use cases
+├── adapters/                   # Every implementation. Imports core + platform.
+│   ├── execution/              # Protocol runners (HTTP ✅, WebSocket ✅, gRPC ✅, GraphQL/SOAP stubs)
+│   ├── fleet/                  # Coordinator + worker agent
+│   ├── http/                   # Fiber handlers, router, embedded OpenAPI (the public API)
+│   ├── persistence/            # PostgreSQL + ClickHouse repositories
+│   ├── scheduler/              # Cron-based background scheduler + daily retention tick
+│   ├── storage/s3/             # S3 archiver (gzip NDJSON, fakeS3 for tests, s3API interface)
+│   └── apimetrics/             # Buffered API telemetry collector (batched inserts, 7-day cleanup)
+├── platform/                   # Shared kit: config, database, randutil, storage helpers
+├── go.mod, go.sum, Makefile    # The Go module lives at the repository root
 │
-├── openload_front/             # Python frontend (Reflex)
-│   ├── openload/
-│   │   ├── core/
-│   │   │   ├── api/            # Per-domain HTTP clients (_base, analytics, project, scheduled, prepare_data)
-│   │   │   ├── services/       # Service wrappers (analytics, project, scheduled)
-│   │   │   └── protocols/      # Load-test protocol plugins (HTTP, WebSocket, gRPC)
-│   │   ├── shared/
-│   │   │   ├── components/     # Common UI (sidebar, charts, cards, badges, text)
-│   │   │   ├── models/         # Pydantic models (entities, responses, prepare_data, load_test_config)
-│   │   │   ├── utils/          # format_date, parse_query_param, validation helpers
-│   │   │   └── constants/      # Routes, filter values, run statuses
-│   │   ├── states/             # One state class per feature
-│   │   │   ├── analytics_state.py
-│   │   │   ├── app_info_state.py   # 1-second auto-refresh loop; process + API telemetry vars
-│   │   │   ├── compare_state.py / compare_selection_state.py
-│   │   │   ├── dataset_state.py
-│   │   │   ├── load_test_state.py
-│   │   │   ├── prep_data_state.py / prep_data_wizard_state.py
-│   │   │   ├── project_state.py
-│   │   │   ├── run_analytics_state.py
-│   │   │   ├── scheduled_state.py
-│   │   │   └── sidebar_state.py
-│   │   └── pages/              # Thin routing layer
-│   │       ├── analytics/      # Run list
-│   │       ├── analytics_run/  # Single run detail + live polling
-│   │       ├── app_info/       # Admin dashboard (health, live load, resources, 7-day telemetry)
-│   │       ├── compare/        # Side-by-side comparison
-│   │       ├── create_test/    # Load-test wizard (HTTP, WebSocket, gRPC tabs)
-│   │       ├── prepare_data/   # Dataset list, detail, create wizard, route editor
-│   │       ├── project_detail/ / service_detail/
-│   │       └── scheduled_runs/ # List, detail, edit
-│   └── requirements.txt
+├── (the UI that used to be listed here now lives in the separate repository
+│    performance-studio/openload-ui-reflex)
 │
 └── docs/
 ```
@@ -515,11 +493,11 @@ openload/
 ## Contributing
 
 ### Backend (Go)
-1. Follow clean architecture: Domain → Application → Infrastructure → Delivery
-2. Keep domain layer free of external dependencies
-3. Implement repository interfaces in infrastructure layer
-4. Add protocol runners to `internal/infrastructure/execution/` (implement `domain.execution.Runner`)
-5. Register new runners in `cmd/main/main.go`
+1. Follow the four kinds of code — `core` → `app` → `adapters`, wired in `cmd/openload`. See docs/ARCHITECTURE.md
+2. Keep `core/` free of external dependencies: entities and ports only
+3. Implement ports in `adapters/`; `app/` must never import `adapters/`
+4. Add protocol runners to `adapters/execution/` (implement `core/execution.Runner`)
+5. Register new runners in `cmd/openload/main.go`
 6. Use status constants from domain packages (e.g., `domdataset.StatusDraft`) — never string literals
 7. Use `log/slog` for structured logging — `slog.Info/Warn/Error("message", "key", value)`, never `log.Printf`
 8. Use `slices.Sort` / `slices.SortFunc` / `slices.Contains` from the `slices` package instead of the `sort` package
@@ -529,30 +507,18 @@ openload/
 12. For new external clients (S3, email, etc.) extract a narrow Go interface and provide a `fake*` in-memory implementation for tests — never depend on concrete SDK types in domain or application layers
 13. Run `make test` before committing; ensure `go build ./...` passes
 
-### Frontend (Python/Reflex)
-1. Add new state classes to `states/` following existing patterns
-2. Add new API methods to the appropriate client in `core/api/`; return typed Pydantic models, never raw dicts
-3. Add new protocol UI plugins to `core/protocols/` (implement `ProtocolPlugin` base class)
-4. Use `shared/models/` for new Pydantic entity and response models
-5. Use `shared/` for truly cross-feature components
-6. All imports must be at module level (enforced by Ruff E402)
-7. Use `match`/`case` for dispatching on string values — replace `if/elif` chains on `active_tab`, `kind`, `sort_by`, etc.
-8. Use `rx.match()` instead of nested `rx.cond()` for pattern matching in templates
-9. Follow copy-mutate-reassign for list state mutations (`deepcopy` for nested structures)
-10. Run `reflex compile` and `./fix-python.bat --check` before committing
+### Frontend (Python/Reflex) — moved out
+
+Those conventions belong to `performance-studio/openload-ui-reflex`, which documents them in its
+own `AGENTS.md`. Nothing in this repository is written in Python any more.
 
 ### Code Quality
 
-**Python (Frontend):**
+**Go (backend)** — from the repository root, where the Go module now lives:
 ```bash
-cd openload_front
-./fix-python.bat --check  # Windows
-./fix-python.sh --check   # macOS/Linux
-```
-
-**Go (Backend):**
-```bash
-cd openload_back
 make test    # All tests must pass
 make build   # Must compile without errors
 ```
+
+**Python / UI** — in `performance-studio/openload-ui-reflex`, which owns its `ruff` and `pytest`
+setup and its own CI.
