@@ -1,5 +1,8 @@
 # AGENTS.md — openload-core
 
+> Русская версия, подробнее: [`docs/architecture-ru.md`](docs/architecture-ru.md) — архитектура, развёртывание,
+> флот, что проверено вживую и какие долги остались.
+
 **Read `docs/ARCHITECTURE.md` first.** It is one page, and it explains the four kinds of code, the
 complete list of ports, and where everything lives. This file is the short version for working in
 the repo.

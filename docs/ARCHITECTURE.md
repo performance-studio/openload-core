@@ -2,6 +2,9 @@
 
 One page. Read this before the code, then read `cmd/openload/main.go`.
 
+> Подробная версия на русском: [`architecture-ru.md`](architecture-ru.md) — архитектура, эксплуатация, что
+> проверено вживую и какие долги остались.
+
 ## What the product is
 
 OpenLoad is a load-testing platform: you define a project, its services (HTTP or gRPC), a
