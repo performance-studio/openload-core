@@ -179,7 +179,7 @@ Assert-CleanTree
 Get-Plan
 
 if (-not $Apply) {
-    Write-Host 'DRY RUN — nothing changed. Re-run with -Apply to perform the rename.' -ForegroundColor Yellow
+    Write-Host 'DRY RUN - nothing changed. Re-run with -Apply to perform the rename.' -ForegroundColor Yellow
     return
 }
 

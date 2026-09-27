@@ -6,11 +6,8 @@ on:
   pull_request:
 
 jobs:
-  backend:
+  verify:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .
     steps:
       - uses: actions/checkout@v4
 
@@ -20,14 +17,13 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
-      - name: Build
-        run: go build ./...
-
-      # Deliberately no gofmt/gofmt check: every Go file in this repository uses
-      # CRLF line endings, so gofmt -l reports the entire tree. go vet is the
-      # linting gate instead. See AGENTS.md.
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test ./...
+      # The same single command a contributor runs locally, so the two can never
+      # disagree: build, vet and test, then the layering, port and API-contract
+      # checks. Both entry points call the same Go program, so this runner needs no
+      # PowerShell and a Windows developer needs no POSIX shell.
+      #
+      # Deliberately no gofmt check: every Go file here is CRLF in the working tree,
+      # so gofmt -l reports the whole tree on Windows. go vet is the linting gate.
+      # See AGENTS.md.
+      - name: Verify
+        run: ./scripts/verify.sh

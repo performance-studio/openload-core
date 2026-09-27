@@ -9,6 +9,17 @@ servers:
   - url: http://localhost:8182
     description: Local development
 
+# MAINTAINER NOTE on response schemas: most response bodies below are documented as generic
+# objects rather than as typed schemas - only 5 of the 51 operations name a response model, because
+# the rest were written before anything needed the fields. That is enough for a human reading the
+# docs and not enough to generate client models from, which is why the UI's Pydantic models are
+# still written by hand.
+#
+# Enriching one response is mechanical: read the Go response struct, add it under
+# components/schemas, then replace the bare `type: object` with a `$ref` to it. Do that for the
+# endpoints a client actually parses and generation becomes worth doing. None of this is checked by
+# the contract check (`go run ./tools/checks contract`), which compares routes rather than bodies, so
+# responses can be enriched one endpoint at a time with no gate to keep green in the meantime.
 paths:
   /health:
     get:
@@ -26,6 +37,29 @@ paths:
                   status:
                     type: string
                     example: healthy
+
+  /api/v1/app-info:
+    get:
+      tags: [System]
+      summary: Application status, configuration and fleet state
+      description: |
+        One call behind the status page: per-dependency health probes, the
+        effective configuration, run and scheduler counters, Go process metrics,
+        the last 7 days of API activity, and the fleet view.
+
+        Probes never fail the request. An unreachable dependency reports status
+        "degraded" with a detail string, and S3 reports "disabled" when archival
+        is not configured.
+      operationId: getAppInfo
+      responses:
+        '200':
+          description: Application info snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppInfoResponse'
+        default:
+          $ref: '#/components/responses/DefaultError'
 
   /api/v1/analytics:
     get:
@@ -309,6 +343,71 @@ paths:
         default:
           $ref: '#/components/responses/DefaultError'
 
+  /api/v1/runs/{run_id}/shards:
+    get:
+      tags: [Runs]
+      summary: Per-shard breakdown of a distributed run
+      description: |
+        A run executed by a single process has no shards, and that is not an
+        error: the response is distributed=false with an empty shards list, so a
+        client can simply omit the panel.
+      operationId: getRunShards
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+      responses:
+        '200':
+          description: Shard breakdown
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunShardsResponse'
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/{run_id}/archive:
+    post:
+      tags: [Runs]
+      summary: Archive a finished run to object storage
+      description: |
+        Moves the run's ClickHouse rows into object storage as gzipped NDJSON,
+        stamps archived_at, and only then deletes the ClickHouse rows - in that
+        order, so a failed upload can never lose data. Running it again on an
+        already archived run is safe and overwrites the stored objects.
+
+        Requires S3 to be configured; otherwise the request fails.
+      operationId: archiveRun
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+      responses:
+        '200':
+          description: 'Run archived. Response body: {"message": "run archived"}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/runs/{run_id}/restore:
+    post:
+      tags: [Runs]
+      summary: Restore an archived run from object storage
+      description: |
+        Re-inserts the run's rows into ClickHouse and clears archived_at. Fails
+        if the run was never archived.
+      operationId: restoreRun
+      parameters:
+        - $ref: '#/components/parameters/RunID'
+      responses:
+        '200':
+          description: 'Run restored. Response body: {"message": "run restored"}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/DefaultError'
+
   /api/v1/projects:
     get:
       tags: [Projects]
@@ -506,6 +605,36 @@ paths:
       responses:
         '204':
           description: Service deleted
+        default:
+          $ref: '#/components/responses/DefaultError'
+
+  /api/v1/projects/{project_iid}/services/{service_iid}/runs/archive:
+    post:
+      tags: [Runs]
+      summary: Archive every archivable run of one service
+      description: |
+        Bulk form of POST /api/v1/runs/{run_id}/archive, for clearing a
+        service's history in one call. Runs that cannot be archived (already
+        archived, still active, or uploaded incompletely) are counted in failed
+        rather than failing the whole request.
+      operationId: archiveServiceRuns
+      parameters:
+        - $ref: '#/components/parameters/ProjectIID'
+        - $ref: '#/components/parameters/ServiceIID'
+      responses:
+        '200':
+          description: Bulk archive result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  archived:
+                    type: integer
+                    description: Runs moved to object storage
+                  failed:
+                    type: integer
+                    description: Runs that could not be archived
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1105,3 +1234,191 @@ components:
           type: string
         service_iid:
           type: string
+
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+
+    RunShardsResponse:
+      type: object
+      properties:
+        distributed:
+          type: boolean
+          description: False for a single-process run, which has no shards at all
+        shards:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShardRecord'
+
+    ShardRecord:
+      type: object
+      description: |
+        One shard of a distributed run, recorded when the shard reports back.
+        Merging a run unions every shard and recomputes true percentiles, which
+        is right for the run as a whole but loses per-shard attribution - these
+        few numbers per shard are what answers "which worker was slow".
+      properties:
+        run_id:
+          type: string
+        shard_index:
+          type: integer
+        shard_count:
+          type: integer
+        worker_id:
+          type: string
+          description: Empty for the master's own shard - the master is not a fleet member
+        status:
+          type: string
+        dispatched_at:
+          type: string
+          format: date-time
+        deadline_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        requests:
+          type: integer
+        failures:
+          type: integer
+        p50_ms:
+          type: number
+        p95_ms:
+          type: number
+        p99_ms:
+          type: number
+        error:
+          type: string
+          description: Shard failure reason, omitted when the shard completed
+
+    AppInfoResponse:
+      type: object
+      properties:
+        services:
+          type: array
+          description: One entry per dependency, in the order PostgreSQL, ClickHouse, S3
+          items:
+            $ref: '#/components/schemas/ServiceStatus'
+        config:
+          $ref: '#/components/schemas/AppConfig'
+        run_stats:
+          $ref: '#/components/schemas/RunStats'
+        scheduler:
+          type: object
+          additionalProperties: true
+          description: 'Retention and purge state: retention_enabled, retention_days, last_retention, max_retention_enabled, max_retention_days, last_purge'
+        process:
+          $ref: '#/components/schemas/ProcessMetrics'
+        api_history:
+          type: array
+          description: Last 7 days of API traffic, one entry per day
+          items:
+            type: object
+            additionalProperties: true
+        api_error_codes:
+          type: array
+          description: Last 7 days of error status codes with hit counts
+          items:
+            type: object
+            additionalProperties: true
+        fleet:
+          type: object
+          additionalProperties: true
+          description: 'Coordinator view: enabled, role, live_workers, busy_workers, master_pressure, master_load_share, active_runs, workers'
+
+    ServiceStatus:
+      type: object
+      properties:
+        name:
+          type: string
+        status:
+          type: string
+          enum: [ok, degraded, disabled]
+        latency_ms:
+          type: integer
+        detail:
+          type: string
+          description: Probe error message, present only when status is degraded
+
+    AppConfig:
+      type: object
+      properties:
+        host:
+          type: string
+        port:
+          type: string
+        s3_enabled:
+          type: boolean
+        s3_endpoint:
+          type: string
+        s3_bucket:
+          type: string
+        retention_enabled:
+          type: boolean
+        retention_days:
+          type: integer
+        max_retention_enabled:
+          type: boolean
+        max_retention_days:
+          type: integer
+
+    RunStats:
+      type: object
+      properties:
+        total:
+          type: integer
+        running:
+          type: integer
+        queued:
+          type: integer
+          description: Queued runs plus active scheduled runs, each of which has a pending execution
+        active_scheduled:
+          type: integer
+        total_scheduled:
+          type: integer
+        projects:
+          type: integer
+        services:
+          type: integer
+
+    ProcessMetrics:
+      type: object
+      description: Go runtime and database connection pool gauges
+      properties:
+        heap_alloc_mb:
+          type: number
+        heap_in_use_mb:
+          type: number
+        sys_mb:
+          type: number
+        heap_pct:
+          type: number
+        goroutines:
+          type: integer
+        num_gc:
+          type: integer
+        uptime_sec:
+          type: integer
+        pg_open:
+          type: integer
+        pg_in_use:
+          type: integer
+        pg_idle:
+          type: integer
+        pg_max_open:
+          type: integer
+        ch_open:
+          type: integer
+        ch_in_use:
+          type: integer
+        ch_idle:
+          type: integer
+        ch_max_open:
+          type: integer
+        s3_active:
+          type: boolean
+        s3_latency_ms:
+          type: integer

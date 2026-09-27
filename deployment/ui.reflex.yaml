@@ -6,7 +6,7 @@
 #   ~/src/openload-ui-reflex/     <- the UI repository
 #
 # Usage:
-#   docker compose -f deployment/docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build
+#   docker compose -f docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build
 #
 # build.context is resolved relative to THIS file's directory (deployment/),
 # which is why the sibling is two levels up.

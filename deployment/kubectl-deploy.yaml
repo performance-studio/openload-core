@@ -381,12 +381,12 @@ spec:
               export GOINSECURE=*
               export GIT_SSL_NO_VERIFY=1
               git config --global http.sslVerify false
-              rm -rf /tmp/openload
+              rm -rf /tmp/openload-core
               export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
-              git clone --depth 1 --branch feat/distributed-load-generation git@github.com:performance-studio/openload.git /tmp/openload
-              cd /tmp/openload/openload_back
+              git clone --depth 1 --branch main git@github.com:performance-studio/openload-core.git /tmp/openload-core
+              cd /tmp/openload-core
               go mod download
-              go build -o /tmp/openload-backend ./cmd/main
+              go build -o /tmp/openload-backend ./cmd/openload
               exec /tmp/openload-backend
           ports:
             - containerPort: 8182
@@ -636,10 +636,10 @@ spec:
               git config --global http.sslVerify false
               export SSL_NO_VERIFY=1
               export REFLEX_USE_SYSTEM_BUN=1
-              rm -rf /tmp/openload
+              rm -rf /tmp/openload-ui
               export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
-              git clone --depth 1 --branch feat/distributed-load-generation git@github.com:performance-studio/openload.git /tmp/openload
-              cd /tmp/openload/openload_front
+              git clone --depth 1 --branch main git@github.com:performance-studio/openload-ui-reflex.git /tmp/openload-ui
+              cd /tmp/openload-ui
               export PIP_DISABLE_PIP_VERSION_CHECK=1
               pip install --no-cache-dir --trusted-host pypi.org --trusted-host files.pythonhosted.org --trusted-host pypi.python.org -r requirements.txt
               curl -k -fsSL https://github.com/oven-sh/bun/releases/download/bun-v1.3.13/bun-linux-x64-baseline.zip -o /tmp/bun.zip

@@ -38,6 +38,11 @@ services:
       - PORT=${PORT:-8182}
       - DATABASE_URL=${DATABASE_URL:-postgres://openload:openload@postgres:5432/openload?sslmode=disable}
       - CLICKHOUSE_URL=${CLICKHOUSE_URL:-tcp://clickhouse:9000/openload?username=openload&password=openload}
+      # Both are opt-in and off by default. The monitor puts request paths and
+      # process internals on the public port, so it must not be on by accident:
+      # enable it for a debugging session, not permanently.
+      - ENABLE_SWAGGER=${ENABLE_SWAGGER:-false}
+      - ENABLE_MONITOR=${ENABLE_MONITOR:-false}
       - S3_ENDPOINT=${S3_ENDPOINT:-}
       - S3_BUCKET=${S3_BUCKET:-}
       - S3_REGION=${S3_REGION:-}

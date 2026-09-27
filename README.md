@@ -58,6 +58,13 @@ docker compose up -d --build
 docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --build
 ```
 
+**With a load-generating fleet** (one master plus N workers — the same topology the k8s fleet uses):
+```bash
+docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale openload-worker=4
+```
+The master takes at most `MASTER_LOAD_SHARE` of a run and hands the rest to the workers. With no
+workers alive it runs the whole plan itself, so turning the fleet on costs nothing.
+
 **With bundled S3-compatible storage (MinIO)**:
 ```bash
 # Start the full stack + local MinIO instance (S3-compatible object store)
@@ -375,11 +382,10 @@ A live admin dashboard that gives a real-time snapshot of the running deployment
 
 ```
 openload/
-├── docker-compose.yaml         # Base Compose (all environments)
-├── docker-compose.override.yaml # Dev overrides (auto-loaded — exposes DB ports)
+├── docker-compose.yaml         # The stack: UI + backend + optional local storage
 ├── docker-compose.prod.yaml    # Prod overrides (resource limits, log rotation)
 ├── .env.example                # Environment template — copy to .env
-├── deployment/                 # Dockerfiles
+├── deployment/                 # Dockerfiles, k8s manifests, compose fragments
 │
 ├── cmd/openload/               # The composition root — read this first
 ├── core/                       # Entities + ports. Imports nothing.
@@ -405,6 +411,8 @@ openload/
 │   ├── storage/s3/             # S3 archiver (gzip NDJSON, fakeS3 for tests, s3API interface)
 │   └── apimetrics/             # Buffered API telemetry collector (batched inserts, 7-day cleanup)
 ├── platform/                   # Shared kit: config, database, randutil, storage helpers
+├── tools/checks/               # The architecture rules (layering, ports, contract) as Go source
+├── scripts/                    # Entry points to them: verify.sh (POSIX), verify.ps1 (Windows)
 ├── go.mod, go.sum, Makefile    # The Go module lives at the repository root
 │
 ├── (the UI that used to be listed here now lives in the separate repository

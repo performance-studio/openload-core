@@ -137,15 +137,15 @@ sequenceDiagram
 
 Live manifests: `deployment/kubectl-fleet.yaml` (workers + fleet ConfigMap +
 internal Service), applied alongside the existing `deployment/kubectl-deploy.yaml`
-which stays the master. Local: `deployment/docker-compose.yaml` gained an
-`openload-worker` service.
+which stays the master. Local: `deployment/fleet.yaml` adds an `openload-worker`
+service to the base compose stack.
 
 ```bash
 kubectl -n sputnik-load-testing apply -f deployment/kubectl-fleet.yaml
 kubectl -n sputnik-load-testing scale deploy/openload-worker --replicas=8
 curl .../api/v1/app-info | jq .fleet     # confirm the fleet assembled
 
-docker compose up --scale openload-worker=4 openload-worker   # local
+docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale openload-worker=4
 ```
 
 **The fleet is opt-in.** A master with no `OPENLOAD_INTERNAL_ADDR` runs every

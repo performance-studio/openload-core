@@ -179,7 +179,7 @@ Each row is the thing you said you want. "Files in core" is the number that matt
 
 | # | Swap | Work | Files in core |
 |---|---|---|---|
-| R1 | **Swap the UI** (any framework; Reflex is the current one) | new UI repo; `deployment/compose/frontends/<ui>.yaml`; `docker compose -f base.yaml -f frontends/<ui>.yaml up` | **1** |
+| R1 | **Swap the UI** (any framework; Reflex is the current one) | new UI repo; `deployment/ui.<ui>.yaml`; `docker compose -f docker-compose.yaml -f deployment/ui.<ui>.yaml up` | **1** |
 | R2 | Add a protocol (GraphQL) | `adapters/runner/graphql/` + 1 line in `main.go` | 1 |
 | R3 | Postgres → MySQL | new `adapters/mysql/`, 1 line | ~1 (see caveat) |
 | R4 | ClickHouse → Timescale / Parquet | new adapter folder, 1 line | ~1 |
@@ -197,9 +197,15 @@ different UI framework is a **new repo with a new compose override** — not a c
 
 Four gaps to close so that stays a 10-minute job:
 
-1. **Publish the contract.** `openapi.yaml` is hand-written and already 1053 lines, but the fleet API
-   (8 endpoints) and the live-progress snapshot shape are **undocumented** — a UI author would have to
-   read Go. Generate TypeScript types from it (`contracts/generated/ts`) so nobody guesses a field.
+1. **Publish the contract.** `openapi.yaml` is hand-written and already 1053 lines. Every route the
+   router registers is now documented (`go run ./tools/checks contract` fails otherwise), and the
+   fleet control plane has its own document, `docs/fleet-api.md`, because it is private and a UI must
+   not call it. What is still missing is **generated types**: the UI's models are hand-written
+   mirrors of the backend DTOs, so a renamed field still needs a human to notice. Generation is
+   blocked on the spec, not on tooling - only 5 of the 51 operations name a response schema, and the
+   other 46 answer with a generic object, so a generator would emit the app-info and shard models and
+   nothing else. Enriching responses is the prerequisite, and it is mechanical: read the Go struct,
+   add the schema, replace the bare `type: object` with a `$ref`.
 2. **One compose override per UI**, so re-plugging is swapping one `-f` flag rather than editing
    `docker-compose.yaml`.
 3. **Keep `BACKEND_URL` the only coupling** — it already is (`core/api/_base.py`, default
@@ -236,17 +242,23 @@ Add the folder-count test to your vocabulary:
 
 ## 8. Guardrails (what keeps this honest)
 
-Two scripts replace the entire cross-repo apparatus of the earlier plan:
+One program replaces the entire cross-repo apparatus of the earlier plan. It is Go source in
+`tools/checks`, run as `go run ./tools/checks` (`layering`, `ports` and `contract` for a single rule),
+so every platform runs the same rules instead of a script each:
 
-| Script | Rule |
+| Check | Rule |
 |---|---|
-`scripts/check-layering.sh` | `core` imports nothing; `app` imports `core` only; `adapters` import `core` + `platform`; only `cmd/` imports `adapters`; no adapter imports another adapter
-`scripts/check-ports.sh` | every `adapters/*` folder is constructed in `cmd/`; no `init()` wiring; no package-level singletons
+`layering` | `core` imports nothing else in the module; `app` never imports `adapters/`; `platform` never imports `app/` or `adapters/`. Adapters may import each other and `app` (a driver calling a use case is normal), and `cmd/` may import anything, because it is the composition root.
+`ports` | no `func init()` outside `cmd/` (one allow-listed gRPC codec registration); `core` imports no web framework, ORM, cloud SDK, database driver or `net/http`.
+`contract` | every route the router registers is documented as METHOD + path, and every documented operation is registered.
 
-Plus, carried over from the earlier plan because they are genuinely valuable here:
-`check-contract-drift.sh` (regenerate clients → diff must be clean), `contract-tests/` (every
-documented route exists with the documented shape — catches UI/backend drift), and `e2e/` (compose up,
-real run, assert the fleet aggregation + archive/restore invariants).
+Deliberately not built, having measured what is there: **client regeneration**, because the spec names
+no response bodies for 46 of its 51 operations, so a regenerated client would be almost empty; and
+`contract-tests/`, because a table that duplicates the routes is a second thing to keep in sync with
+the two sources of truth the contract check already compares.
+
+Still worth adding when the fleet matters operationally: `e2e/` - compose up, real run, assert the
+fleet aggregation and the archive/restore invariants.
 
 ### Agent artifacts needed: 6, not 20
 
@@ -258,8 +270,8 @@ disappears with one module:
 | 1 | `AGENTS.md` — routing table: *task → folder → port → command* | One file answers "where does this go" |
 | 2 | The composition root (`cmd/openload/main.go`) | The agent's entry point; replaces `repos.yaml` + `go.work` |
 | 3 | `docs/ARCHITECTURE.md` mirroring the tree | 1 page; stops re-discovery |
-| 4 | `check-layering.sh` + `check-ports.sh` | An agent cannot hold the boundary rules in context, but it can run one script that says "illegal edge" |
-| 5 | `check-contract-drift.sh` + `contract-tests/` | Turns "did I forget the UI?" into pass/fail |
+| 4 | `tools/checks` - the `layering` and `ports` rules | An agent cannot hold the boundary rules in context, but it can run one command that says "illegal edge" |
+| 5 | `tools/checks contract` | Turns "did I forget the UI?" into pass/fail |
 | 6 | `docs/adr/` incl. this document's rejected 7-repo alternative | Stops the plan being re-litigated |
 
 ## 9. Migration phases (small, each independently reversible)
@@ -300,7 +312,7 @@ compose up -d --build` behaves identically at every commit; `kubectl-deploy.yaml
 
 | | Before | After |
 |---|---|---|
-| compose (local dev) | `context: .` + `dockerfile: deployment/Dockerfile.frontend` | `-f compose/frontends/reflex.yaml` → `context: ../openload-ui-reflex` |
+| compose (local dev) | `context: .` + `dockerfile: deployment/Dockerfile.frontend` | `-f deployment/ui.reflex.yaml` → `context: ../../openload-ui-reflex` |
 | compose (deploy) | built from the monorepo | `image: ghcr.io/…/openload-ui-reflex:${UI_VERSION}` |
 | k8s | UI Deployment image = the app image | UI Deployment image = the UI image + `${UI_VERSION}` |
 | backend, workers, k8s fleet | — | unchanged |
@@ -308,7 +320,7 @@ compose up -d --build` behaves identically at every commit; `kubectl-deploy.yaml
 The manifests stay in the main repo: `deployment/` **is** the integration point, which is exactly why no
 umbrella repo is needed. The UI repo only publishes an image.
 
-Re-plugging is therefore `docker compose -f compose/base.yaml -f compose/frontends/<ui>.yaml up -d`, with
+Re-plugging is therefore `docker compose -f docker-compose.yaml -f deployment/ui.<ui>.yaml up -d`, with
 `<ui>` ∈ {`reflex`, …}. That is the "few changes" mechanism, and it does not depend on which framework you
 choose later.
 
@@ -317,9 +329,11 @@ Two things found while checking this:
 - **Version drift.** `deployment/Dockerfile.frontend` is `FROM python:3.14-slim`, while local dev is
   Python 3.11 and `CLAUDE.md` records a 3.11-sensitive `datetime` parsing quirk. Align on one version
   *before* the UI repo is extracted, so it does not inherit the ambiguity.
-- **Four compose files.** Root `docker-compose.yaml`, `.override.yaml`, `.prod.yaml`, and
-  `deployment/docker-compose.yaml` overlap. Phase 1 should collapse them to `compose/base.yaml` +
-  explicit overrides — part of the simplicity goal, not cosmetic.
+- **Four compose files (done).** Root `docker-compose.yaml`, `.override.yaml`, `.prod.yaml`, and
+  `deployment/docker-compose.yaml` overlapped. There is now one base (`docker-compose.yaml`, the only
+  definition of the UI, the backend and storage), one production override
+  (`docker-compose.prod.yaml`), and two single-purpose fragments in `deployment/`: `ui.reflex.yaml`
+  for a sibling UI checkout, `fleet.yaml` for the fleet. The drifted second stack is gone.
 
 ## 11. Decisions I need from you
 

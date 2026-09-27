@@ -37,8 +37,9 @@ All commands run from the repository root, where the Go module now lives.
 | lint | `go vet ./...` |
 | run master | `go run ./cmd/openload` |
 | run worker | `OPENLOAD_ROLE=worker go run ./cmd/openload` |
-| compose, local dev (sibling UI checkout) | `docker compose -f deployment/docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build` |
-| compose, published UI image | `docker compose -f deployment/docker-compose.yaml up -d` |
+| compose, local dev (sibling UI checkout) | `docker compose -f docker-compose.yaml -f deployment/ui.reflex.yaml up -d --build` |
+| compose, published UI image | `docker compose up -d` |
+| compose, with a fleet | `docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale openload-worker=4` |
 
 Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres` are ~27 s each.
 
@@ -68,6 +69,25 @@ Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres`
 
 ## Before opening a PR
 
-`go build ./...`, `go vet ./...`, `go test ./...` — all three must be clean. There is no CI in this
-repository yet (see `HANDOVER.md`), so the commands above are the gate.CI
-(`.github/workflows/ci.yaml`) runs exactly those three, so it is the sam
+Run one command:
+
+```sh
+./scripts/verify.sh          # Linux and macOS
+.\scripts\verify.ps1         # Windows
+make verify                  # any platform with make
+```
+
+They all run the same program, `go run ./tools/checks`: `go build ./...`, `go vet ./...` and
+`go test ./...`, then the three architecture checks - layering, ports and contract. The rules are Go
+source in `tools/checks` rather than one script per platform, so Linux, macOS and Windows cannot drift
+into enforcing subtly different things, and CI (`.github/workflows/ci.yaml`) calls `scripts/verify.sh`
+so that a local pass and a green check mean the same thing.
+
+One of the checks is a contract gate: if you add a route, the contract check fails until
+`adapters/http/openapi/spec/openapi.yaml` documents it, as METHOD + path. That is deliberate - the UI
+lives in another repository, and the spec is the only part of this one it can read. To run one rule on
+its own: `go run ./tools/checks layering` (or `ports`, or `contract`).
+
+The shebang in `scripts/verify.sh` requires LF line endings, which `.gitattributes` enforces: the
+Windows default is to check out text as CRLF, and a CRLF shebang dies on Linux with
+"bad interpreter: /bin/sh^M".

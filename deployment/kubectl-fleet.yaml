@@ -187,12 +187,12 @@ spec:
               export GOINSECURE=*
               export GIT_SSL_NO_VERIFY=1
               git config --global http.sslVerify false
-              rm -rf /tmp/openload
+              rm -rf /tmp/openload-core
               export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
-              git clone --depth 1 --branch feat/distributed-load-generation git@github.com:performance-studio/openload.git /tmp/openload
-              cd /tmp/openload/openload_back
+              git clone --depth 1 --branch main git@github.com:performance-studio/openload-core.git /tmp/openload-core
+              cd /tmp/openload-core
               go mod download
-              go build -o /tmp/openload-backend ./cmd/main
+              go build -o /tmp/openload-backend ./cmd/openload
               exec /tmp/openload-backend
           ports:
             - containerPort: 9090
