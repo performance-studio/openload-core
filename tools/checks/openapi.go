@@ -22,6 +22,13 @@ func openAPIContractProblems(root string) []string {
 	for path, pathItem := range document.Paths.Map() {
 		for method, operation := range pathItem.Operations() {
 			label := method + " " + path
+			security := document.Security
+			if operation.Security != nil {
+				security = *operation.Security
+			}
+			if len(security) > 0 && operation.Responses.Value("401") == nil {
+				problems = append(problems, label+" requires authentication but does not document a 401 response")
+			}
 			if operation.RequestBody != nil && operation.RequestBody.Value != nil {
 				media := operation.RequestBody.Value.Content.Get("application/json")
 				if media == nil || genericOpenAPISchema(media.Schema) {

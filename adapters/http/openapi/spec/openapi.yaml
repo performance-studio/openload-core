@@ -23,6 +23,7 @@ paths:
       tags: [System]
       summary: Health check
       operationId: healthCheck
+      security: []
       responses:
         '200':
           description: Service is healthy
@@ -55,6 +56,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AppInfoResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -70,6 +73,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /api/v1/runs:
     get:
       tags: [Runs]
@@ -130,6 +136,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunsPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -150,6 +158,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Run'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -171,6 +181,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunBatchResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -197,6 +209,8 @@ paths:
                     type: array
                     items:
                       type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -214,6 +228,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Run'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -230,6 +246,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OkResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -247,6 +265,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunProgressResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -264,6 +284,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -283,6 +305,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/HistoryData'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -307,6 +331,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/RequestStat'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -337,6 +363,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEventsPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -358,6 +386,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunShardsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -382,6 +412,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -402,6 +434,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -435,6 +469,8 @@ paths:
                 - type: array
                   items:
                     $ref: '#/components/schemas/Project'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -455,6 +491,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Project'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -472,6 +510,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Project'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -494,6 +534,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Project'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -506,6 +548,8 @@ paths:
       responses:
         '204':
           description: Project deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -539,6 +583,8 @@ paths:
                 - type: array
                   items:
                     $ref: '#/components/schemas/Service'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -561,6 +607,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Service'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -579,6 +627,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Service'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -602,6 +652,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Service'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -615,6 +667,8 @@ paths:
       responses:
         '204':
           description: Service deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -645,6 +699,8 @@ paths:
                   failed:
                     type: integer
                     description: Runs that could not be archived
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -687,6 +743,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ScheduledRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -707,6 +765,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScheduledRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -724,6 +784,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScheduledRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -746,6 +808,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScheduledRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -762,6 +826,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -785,6 +851,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScheduledRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -802,6 +870,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunsPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -840,6 +910,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Sequence'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -860,6 +932,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Sequence'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -877,6 +951,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Sequence'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -899,6 +975,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Sequence'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -911,6 +989,8 @@ paths:
       responses:
         '204':
           description: Sequence deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -934,6 +1014,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SequenceRunResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -970,6 +1052,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/DatasetListItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -990,6 +1074,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dataset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1007,6 +1093,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dataset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1029,6 +1117,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dataset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1041,6 +1131,8 @@ paths:
       responses:
         '204':
           description: Dataset deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1058,6 +1150,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dataset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1075,6 +1169,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DatasetPreviewResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1092,6 +1188,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dataset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1122,6 +1220,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DatasetRowsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1139,6 +1239,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dataset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1193,6 +1295,14 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: The bearer token is missing or does not match the configured API token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: unauthorized
 
   schemas:
     ErrorResponse:
