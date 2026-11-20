@@ -87,9 +87,9 @@ source in `tools/checks` rather than one script per platform, so Linux, macOS an
 into enforcing subtly different things, and CI (`.github/workflows/ci.yaml`) calls `scripts/verify.sh`
 so that a local pass and a green check mean the same thing.
 
-One of the checks is a contract gate: if you add a route, the contract check fails until
-`adapters/http/openapi/spec/openapi.yaml` documents it, as METHOD + path. That is deliberate - the UI
-lives in another repository, and the spec is the only part of this one it can read. To run one rule on
+One of the checks is a contract gate: routes, request bodies, and success response bodies must be
+documented in `adapters/http/openapi/spec/openapi.yaml`. The UI lives in another repository, and the
+spec is the only part of this one it can read. To run one rule on
 its own: `go run ./tools/checks layering` (or `ports`, or `contract`).
 
 The shebang in `scripts/verify.sh` requires LF line endings, which `.gitattributes` enforces: the

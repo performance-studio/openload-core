@@ -1,24 +1,18 @@
 openapi: 3.0.3
 info:
   title: OpenLoad Backend API
-  description: HTTP API for load test runs, projects, sequences, scheduled runs, and datasets.
+  description: HTTP API for load test runs, projects, sequences, scheduled runs,
+    and datasets.
   version: 1.0.0
 servers:
-  - url: /
-    description: Current server
-  - url: http://localhost:8182
-    description: Local development
+- url: /
+  description: Current server
+- url: http://localhost:8182
+  description: Local development
 
-# MAINTAINER NOTE on response schemas: several response bodies below are still documented as generic
-# objects rather than as typed schemas. The paginated list family (runs, projects, services) is typed
-# now, including the fact that the projects and services lists answer with a bare array when no `page`
-# parameter is sent and with a paginated object when one is.
-#
-# Enriching the rest is mechanical and safe to do one at a time: read the Go response struct, add it
-# under components/schemas, then replace the bare `type: object` with a `$ref`. Nothing here is checked
-# by the contract check (`go run ./tools/checks contract`), which compares routes rather than bodies, so
-# there is no gate to keep green while the work is in progress. The largest remaining gaps are the run
-# detail endpoint (request_stats and history, two big per-route tables) and the dataset family.
+# MAINTAINER NOTE: every request body and JSON success response must use a typed schema.
+# `go run ./tools/checks contract` validates the OpenAPI document, checks routes, and rejects
+# generic top-level bodies. Projects and services intentionally keep their array-or-page union.
 paths:
   /health:
     get:
@@ -71,61 +65,60 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-
+                $ref: '#/components/schemas/MessageResponse'
   /api/v1/runs:
     get:
       tags: [Runs]
       summary: List runs
       operationId: listRuns
       parameters:
-        - in: query
-          name: page
-          schema:
-            type: integer
-            minimum: 1
-            default: 1
-        - in: query
-          name: page_size
-          schema:
-            type: integer
-            minimum: 1
-            default: 20
-        - in: query
-          name: search
-          schema:
-            type: string
-        - in: query
-          name: status
-          schema:
-            type: string
-        - in: query
-          name: project_iid
-          schema:
-            type: string
-        - in: query
-          name: service_iid
-          schema:
-            type: string
-        - in: query
-          name: run_type
-          schema:
-            type: string
-        - in: query
-          name: kind
-          schema:
-            type: string
-        - in: query
-          name: sort_by
-          schema:
-            type: string
-            default: created_at
-        - in: query
-          name: sort_order
-          schema:
-            type: string
-            enum: [asc, desc]
-            default: desc
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          default: 20
+      - in: query
+        name: search
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: project_iid
+        schema:
+          type: string
+      - in: query
+        name: service_iid
+        schema:
+          type: string
+      - in: query
+        name: run_type
+        schema:
+          type: string
+      - in: query
+        name: kind
+        schema:
+          type: string
+      - in: query
+        name: sort_by
+        schema:
+          type: string
+          default: created_at
+      - in: query
+        name: sort_order
+        schema:
+          type: string
+          enum: [asc, desc]
+          default: desc
       responses:
         '200':
           description: Paginated run list
@@ -145,14 +138,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/CreateRunRequest'
       responses:
         '201':
           description: Run created
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Run'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -173,7 +166,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/RunBatchResponse'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -209,14 +202,14 @@ paths:
       summary: Get run by ID
       operationId: getRun
       parameters:
-        - $ref: '#/components/parameters/RunID'
+      - $ref: '#/components/parameters/RunID'
       responses:
         '200':
           description: Run details
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Run'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -225,17 +218,14 @@ paths:
       summary: Delete run by ID
       operationId: deleteRun
       parameters:
-        - $ref: '#/components/parameters/RunID'
+      - $ref: '#/components/parameters/RunID'
       responses:
         '200':
           description: Run deleted
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  ok:
-                    type: boolean
+                $ref: '#/components/schemas/OkResponse'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -245,14 +235,14 @@ paths:
       summary: Get live run progress
       operationId: getRunProgress
       parameters:
-        - $ref: '#/components/parameters/RunID'
+      - $ref: '#/components/parameters/RunID'
       responses:
         '200':
           description: Progress snapshot
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/RunProgressResponse'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -262,14 +252,14 @@ paths:
       summary: Cancel running run
       operationId: cancelRun
       parameters:
-        - $ref: '#/components/parameters/RunID'
+      - $ref: '#/components/parameters/RunID'
       responses:
         '200':
           description: Cancellation requested
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/MessageResponse'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -279,14 +269,16 @@ paths:
       summary: Get run history
       operationId: getRunHistory
       parameters:
-        - $ref: '#/components/parameters/RunID'
+      - $ref: '#/components/parameters/RunID'
       responses:
         '200':
           description: Run history data
           content:
             application/json:
               schema:
-                type: object
+                type: array
+                items:
+                  $ref: '#/components/schemas/HistoryData'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -296,19 +288,21 @@ paths:
       summary: Get run request statistics
       operationId: getRunRequestStats
       parameters:
-        - $ref: '#/components/parameters/RunID'
-        - in: query
-          name: scenario_role
-          schema:
-            type: string
-          description: Optional scenario role filter (pre/post/main)
+      - $ref: '#/components/parameters/RunID'
+      - in: query
+        name: scenario_role
+        schema:
+          type: string
+        description: Optional scenario role filter (pre/post/main)
       responses:
         '200':
           description: Request stats
           content:
             application/json:
               schema:
-                type: object
+                type: array
+                items:
+                  $ref: '#/components/schemas/RequestStat'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -318,27 +312,27 @@ paths:
       summary: Get run error events
       operationId: getRunErrorEvents
       parameters:
-        - $ref: '#/components/parameters/RunID'
-        - in: query
-          name: offset
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
-        - in: query
-          name: limit
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 500
-            default: 100
+      - $ref: '#/components/parameters/RunID'
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
       responses:
         '200':
           description: Paginated error events
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ErrorEventsPage'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -352,7 +346,7 @@ paths:
         client can simply omit the panel.
       operationId: getRunShards
       parameters:
-        - $ref: '#/components/parameters/RunID'
+      - $ref: '#/components/parameters/RunID'
       responses:
         '200':
           description: Shard breakdown
@@ -376,7 +370,7 @@ paths:
         Requires S3 to be configured; otherwise the request fails.
       operationId: archiveRun
       parameters:
-        - $ref: '#/components/parameters/RunID'
+      - $ref: '#/components/parameters/RunID'
       responses:
         '200':
           description: 'Run archived. Response body: {"message": "run archived"}'
@@ -396,7 +390,7 @@ paths:
         if the run was never archived.
       operationId: restoreRun
       parameters:
-        - $ref: '#/components/parameters/RunID'
+      - $ref: '#/components/parameters/RunID'
       responses:
         '200':
           description: 'Run restored. Response body: {"message": "run restored"}'
@@ -413,17 +407,17 @@ paths:
       summary: List projects
       operationId: listProjects
       parameters:
-        - in: query
-          name: page
-          schema:
-            type: integer
-            minimum: 1
-        - in: query
-          name: page_size
-          schema:
-            type: integer
-            minimum: 1
-            default: 20
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          default: 20
       responses:
         '200':
           description: |
@@ -433,10 +427,10 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - $ref: '#/components/schemas/ProjectsPage'
-                  - type: array
-                    items:
-                      $ref: '#/components/schemas/Project'
+                - $ref: '#/components/schemas/ProjectsPage'
+                - type: array
+                  items:
+                    $ref: '#/components/schemas/Project'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -449,14 +443,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/CreateProjectRequest'
       responses:
         '201':
           description: Project created
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Project'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -466,14 +460,14 @@ paths:
       summary: Get project
       operationId: getProject
       parameters:
-        - $ref: '#/components/parameters/ProjectIID'
+      - $ref: '#/components/parameters/ProjectIID'
       responses:
         '200':
           description: Project details
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Project'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -482,20 +476,20 @@ paths:
       summary: Update project
       operationId: updateProject
       parameters:
-        - $ref: '#/components/parameters/ProjectIID'
+      - $ref: '#/components/parameters/ProjectIID'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/UpdateProjectRequest'
       responses:
         '200':
           description: Project updated
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Project'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -504,7 +498,7 @@ paths:
       summary: Delete project
       operationId: deleteProject
       parameters:
-        - $ref: '#/components/parameters/ProjectIID'
+      - $ref: '#/components/parameters/ProjectIID'
       responses:
         '204':
           description: Project deleted
@@ -517,18 +511,18 @@ paths:
       summary: List services for project
       operationId: listProjectServices
       parameters:
-        - $ref: '#/components/parameters/ProjectIID'
-        - in: query
-          name: page
-          schema:
-            type: integer
-            minimum: 1
-        - in: query
-          name: page_size
-          schema:
-            type: integer
-            minimum: 1
-            default: 20
+      - $ref: '#/components/parameters/ProjectIID'
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          default: 20
       responses:
         '200':
           description: |
@@ -537,10 +531,10 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - $ref: '#/components/schemas/ServicesPage'
-                  - type: array
-                    items:
-                      $ref: '#/components/schemas/Service'
+                - $ref: '#/components/schemas/ServicesPage'
+                - type: array
+                  items:
+                    $ref: '#/components/schemas/Service'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -549,20 +543,20 @@ paths:
       summary: Create service for project
       operationId: createProjectService
       parameters:
-        - $ref: '#/components/parameters/ProjectIID'
+      - $ref: '#/components/parameters/ProjectIID'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/CreateServiceRequest'
       responses:
         '201':
           description: Service created
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Service'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -572,15 +566,15 @@ paths:
       summary: Get project service
       operationId: getProjectService
       parameters:
-        - $ref: '#/components/parameters/ProjectIID'
-        - $ref: '#/components/parameters/ServiceIID'
+      - $ref: '#/components/parameters/ProjectIID'
+      - $ref: '#/components/parameters/ServiceIID'
       responses:
         '200':
           description: Service details
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Service'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -589,21 +583,21 @@ paths:
       summary: Update project service
       operationId: updateProjectService
       parameters:
-        - $ref: '#/components/parameters/ProjectIID'
-        - $ref: '#/components/parameters/ServiceIID'
+      - $ref: '#/components/parameters/ProjectIID'
+      - $ref: '#/components/parameters/ServiceIID'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/UpdateServiceRequest'
       responses:
         '200':
           description: Service updated
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Service'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -612,8 +606,8 @@ paths:
       summary: Delete project service
       operationId: deleteProjectService
       parameters:
-        - $ref: '#/components/parameters/ProjectIID'
-        - $ref: '#/components/parameters/ServiceIID'
+      - $ref: '#/components/parameters/ProjectIID'
+      - $ref: '#/components/parameters/ServiceIID'
       responses:
         '204':
           description: Service deleted
@@ -631,8 +625,8 @@ paths:
         rather than failing the whole request.
       operationId: archiveServiceRuns
       parameters:
-        - $ref: '#/components/parameters/ProjectIID'
-        - $ref: '#/components/parameters/ServiceIID'
+      - $ref: '#/components/parameters/ProjectIID'
+      - $ref: '#/components/parameters/ServiceIID'
       responses:
         '200':
           description: Bulk archive result
@@ -656,36 +650,39 @@ paths:
       summary: List scheduled runs
       operationId: listScheduledRuns
       parameters:
-        - in: query
-          name: project_iid
-          schema:
-            type: string
-        - in: query
-          name: service_iid
-          schema:
-            type: string
-        - in: query
-          name: limit
-          schema:
-            type: integer
-            minimum: 1
-            default: 50
-        - in: query
-          name: offset
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
-        - in: query
-          name: is_active
-          schema:
-            type: boolean
+      - in: query
+        name: project_iid
+        schema:
+          type: string
+      - in: query
+        name: service_iid
+        schema:
+          type: string
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          default: 50
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
       responses:
         '200':
           description: Scheduled run list
           content:
             application/json:
-              schema: {}
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScheduledRun'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -698,14 +695,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/CreateScheduledRunRequest'
       responses:
         '201':
           description: Scheduled run created
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ScheduledRun'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -715,14 +712,14 @@ paths:
       summary: Get scheduled run
       operationId: getScheduledRun
       parameters:
-        - $ref: '#/components/parameters/ScheduledRunID'
+      - $ref: '#/components/parameters/ScheduledRunID'
       responses:
         '200':
           description: Scheduled run details
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ScheduledRun'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -731,20 +728,20 @@ paths:
       summary: Update scheduled run
       operationId: updateScheduledRun
       parameters:
-        - $ref: '#/components/parameters/ScheduledRunID'
+      - $ref: '#/components/parameters/ScheduledRunID'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/UpdateScheduledRunRequest'
       responses:
         '200':
           description: Scheduled run updated
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ScheduledRun'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -753,14 +750,14 @@ paths:
       summary: Delete scheduled run
       operationId: deleteScheduledRun
       parameters:
-        - $ref: '#/components/parameters/ScheduledRunID'
+      - $ref: '#/components/parameters/ScheduledRunID'
       responses:
         '200':
           description: Scheduled run deleted
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/MessageResponse'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -770,7 +767,7 @@ paths:
       summary: Toggle scheduled run active state
       operationId: toggleScheduledRun
       parameters:
-        - $ref: '#/components/parameters/ScheduledRunID'
+      - $ref: '#/components/parameters/ScheduledRunID'
       requestBody:
         required: true
         content:
@@ -783,7 +780,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ScheduledRun'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -793,16 +790,14 @@ paths:
       summary: List runs executed by scheduled run
       operationId: getScheduledRunExecutions
       parameters:
-        - $ref: '#/components/parameters/ScheduledRunID'
+      - $ref: '#/components/parameters/ScheduledRunID'
       responses:
         '200':
           description: Executed runs
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  type: object
+                $ref: '#/components/schemas/RunsPage'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -812,26 +807,26 @@ paths:
       summary: List sequences
       operationId: listSequences
       parameters:
-        - in: query
-          name: project_iid
-          schema:
-            type: string
-        - in: query
-          name: service_iid
-          schema:
-            type: string
-        - in: query
-          name: limit
-          schema:
-            type: integer
-            minimum: 1
-            default: 50
-        - in: query
-          name: offset
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
+      - in: query
+        name: project_iid
+        schema:
+          type: string
+      - in: query
+        name: service_iid
+        schema:
+          type: string
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          default: 50
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
       responses:
         '200':
           description: Sequence list
@@ -840,7 +835,7 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
+                  $ref: '#/components/schemas/Sequence'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -853,14 +848,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/SequenceRequest'
       responses:
         '201':
           description: Sequence created
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Sequence'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -870,14 +865,14 @@ paths:
       summary: Get sequence
       operationId: getSequence
       parameters:
-        - $ref: '#/components/parameters/SequenceID'
+      - $ref: '#/components/parameters/SequenceID'
       responses:
         '200':
           description: Sequence details
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Sequence'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -886,20 +881,20 @@ paths:
       summary: Update sequence
       operationId: updateSequence
       parameters:
-        - $ref: '#/components/parameters/SequenceID'
+      - $ref: '#/components/parameters/SequenceID'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/SequenceRequest'
       responses:
         '200':
           description: Sequence updated
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Sequence'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -908,7 +903,7 @@ paths:
       summary: Delete sequence
       operationId: deleteSequence
       parameters:
-        - $ref: '#/components/parameters/SequenceID'
+      - $ref: '#/components/parameters/SequenceID'
       responses:
         '204':
           description: Sequence deleted
@@ -921,7 +916,7 @@ paths:
       summary: Run sequence
       operationId: runSequence
       parameters:
-        - $ref: '#/components/parameters/SequenceID'
+      - $ref: '#/components/parameters/SequenceID'
       requestBody:
         required: true
         content:
@@ -934,7 +929,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/SequenceRunResponse'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -944,31 +939,33 @@ paths:
       summary: List datasets
       operationId: listDatasets
       parameters:
-        - in: query
-          name: status
-          schema:
-            type: string
-            enum: [draft, running, completed, failed]
-        - in: query
-          name: limit
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 1000
-            default: 50
-        - in: query
-          name: offset
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum: [draft, running, completed, failed]
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 50
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
       responses:
         '200':
           description: Dataset list
           content:
             application/json:
               schema:
-                type: object
+                type: array
+                items:
+                  $ref: '#/components/schemas/DatasetListItem'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -981,14 +978,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/DatasetRequest'
       responses:
         '201':
           description: Dataset created
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Dataset'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -998,14 +995,14 @@ paths:
       summary: Get dataset
       operationId: getDataset
       parameters:
-        - $ref: '#/components/parameters/DatasetID'
+      - $ref: '#/components/parameters/DatasetID'
       responses:
         '200':
           description: Dataset details
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Dataset'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1014,20 +1011,20 @@ paths:
       summary: Update dataset
       operationId: updateDataset
       parameters:
-        - $ref: '#/components/parameters/DatasetID'
+      - $ref: '#/components/parameters/DatasetID'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/DatasetRequest'
       responses:
         '200':
           description: Dataset updated
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Dataset'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1036,7 +1033,7 @@ paths:
       summary: Delete dataset
       operationId: deleteDataset
       parameters:
-        - $ref: '#/components/parameters/DatasetID'
+      - $ref: '#/components/parameters/DatasetID'
       responses:
         '204':
           description: Dataset deleted
@@ -1049,14 +1046,14 @@ paths:
       summary: Execute dataset
       operationId: executeDataset
       parameters:
-        - $ref: '#/components/parameters/DatasetID'
+      - $ref: '#/components/parameters/DatasetID'
       responses:
         '200':
           description: Execution started or completed
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Dataset'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1066,14 +1063,14 @@ paths:
       summary: Preview dataset rows
       operationId: previewDataset
       parameters:
-        - $ref: '#/components/parameters/DatasetID'
+      - $ref: '#/components/parameters/DatasetID'
       responses:
         '200':
           description: Preview data
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/DatasetPreviewResponse'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1083,14 +1080,14 @@ paths:
       summary: Regenerate dataset
       operationId: regenerateDataset
       parameters:
-        - $ref: '#/components/parameters/DatasetID'
+      - $ref: '#/components/parameters/DatasetID'
       responses:
         '200':
           description: Regenerated dataset
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Dataset'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1100,27 +1097,27 @@ paths:
       summary: Get dataset rows
       operationId: getDatasetRows
       parameters:
-        - $ref: '#/components/parameters/DatasetID'
-        - in: query
-          name: page
-          schema:
-            type: integer
-            minimum: 1
-            default: 1
-        - in: query
-          name: page_size
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 1000
-            default: 100
+      - $ref: '#/components/parameters/DatasetID'
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 100
       responses:
         '200':
           description: Paginated rows
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/DatasetRowsResponse'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1130,14 +1127,14 @@ paths:
       summary: Clone dataset
       operationId: cloneDataset
       parameters:
-        - $ref: '#/components/parameters/DatasetID'
+      - $ref: '#/components/parameters/DatasetID'
       responses:
         '201':
           description: Cloned dataset
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/Dataset'
         default:
           $ref: '#/components/responses/DefaultError'
 
@@ -1198,10 +1195,6 @@ components:
           type: string
       additionalProperties: true
 
-    GenericObject:
-      type: object
-      additionalProperties: true
-
     BatchGetRunsRequest:
       type: object
       required: [run_ids]
@@ -1258,7 +1251,8 @@ components:
       properties:
         distributed:
           type: boolean
-          description: False for a single-process run, which has no shards at all
+          description: False for a single-process run, which has no shards at
+            all
         shards:
           type: array
           items:
@@ -1280,7 +1274,8 @@ components:
           type: integer
         worker_id:
           type: string
-          description: Empty for the master's own shard - the master is not a fleet member
+          description: Empty for the master's own shard - the master is not a
+            fleet member
         status:
           type: string
         dispatched_at:
@@ -1311,7 +1306,8 @@ components:
       properties:
         services:
           type: array
-          description: One entry per dependency, in the order PostgreSQL, ClickHouse, S3
+          description: One entry per dependency, in the order PostgreSQL,
+            ClickHouse, S3
           items:
             $ref: '#/components/schemas/ServiceStatus'
         config:
@@ -1321,7 +1317,8 @@ components:
         scheduler:
           type: object
           additionalProperties: true
-          description: 'Retention and purge state: retention_enabled, retention_days, last_retention, max_retention_enabled, max_retention_days, last_purge'
+          description: 'Retention and purge state: retention_enabled, retention_days,
+            last_retention, max_retention_enabled, max_retention_days, last_purge'
         process:
           $ref: '#/components/schemas/ProcessMetrics'
         api_history:
@@ -1339,7 +1336,8 @@ components:
         fleet:
           type: object
           additionalProperties: true
-          description: 'Coordinator view: enabled, role, live_workers, busy_workers, master_pressure, master_load_share, active_runs, workers'
+          description: 'Coordinator view: enabled, role, live_workers, busy_workers,
+            master_pressure, master_load_share, active_runs, workers'
 
     ServiceStatus:
       type: object
@@ -1386,7 +1384,8 @@ components:
           type: integer
         queued:
           type: integer
-          description: Queued runs plus active scheduled runs, each of which has a pending execution
+          description: Queued runs plus active scheduled runs, each of which has
+            a pending execution
         active_scheduled:
           type: integer
         total_scheduled:
@@ -1437,7 +1436,8 @@ components:
 
     PageMeta:
       type: object
-      description: The counters a paginated response carries alongside its items.
+      description: The counters a paginated response carries alongside its
+        items.
       properties:
         total:
           type: integer
@@ -1481,8 +1481,7 @@ components:
     Service:
       type: object
       description: |
-        An endpoint under a project. `http_urls` and `grpc_methods` are free-form JSON arrays whose
-        shape depends on `protocol`; they are not schema'd here yet.
+        An endpoint under a project. `http_urls` and `grpc_methods` contain protocol-specific definitions.
       properties:
         id:
           type: integer
@@ -1504,16 +1503,12 @@ components:
           type: string
         http_urls:
           type: array
-          description: Populated from the stored JSON; element shape is not schema'd yet
           items:
-            type: object
-            additionalProperties: true
+            $ref: '#/components/schemas/HTTPURLDefinition'
         grpc_methods:
           type: array
-          description: Populated from the stored JSON; element shape is not schema'd yet
           items:
-            type: object
-            additionalProperties: true
+            $ref: '#/components/schemas/GRPCMethodDef'
         created_at:
           type: string
           format: date-time
@@ -1526,8 +1521,7 @@ components:
       description: |
         A load test execution. The Go struct tags most fields omitempty, so they are absent rather
         than null - which is why most are optional here. `request_stats` and `history` are populated
-        only by the single-run endpoint, and their element shapes are still undocumented; see the
-        note at the top of this file.
+        only by the single-run endpoint, and their element shapes are RequestStat and HistoryData.
       properties:
         id:
           type: integer
@@ -1540,8 +1534,10 @@ components:
           type: string
         status:
           type: string
-          description: Uppercase, as the backend stores it; the UI lowercases it on read
-          enum: [QUEUED, RUNNING, FAILED, COMPLETED, STOPPED, COMPLETED_WITH_ERRORS]
+          description: Uppercase, as the backend stores it; the UI lowercases it
+            on read
+          enum: [QUEUED, RUNNING, FAILED, COMPLETED, STOPPED,
+              COMPLETED_WITH_ERRORS]
         kind:
           type: string
           description: The load protocol, for example http, ws or scenario
@@ -1602,44 +1598,1162 @@ components:
           type: array
           description: Per-route statistics, on the single-run endpoint only
           items:
-            type: object
-            additionalProperties: true
+            $ref: '#/components/schemas/RequestStat'
         history:
           type: array
           description: Per-second timeseries, on the single-run endpoint only
           items:
-            type: object
-            additionalProperties: true
-
+            $ref: '#/components/schemas/HistoryData'
     RunsPage:
       allOf:
-        - $ref: '#/components/schemas/PageMeta'
-        - type: object
-          required: [runs]
-          properties:
-            runs:
-              type: array
-              items:
-                $ref: '#/components/schemas/Run'
+      - $ref: '#/components/schemas/PageMeta'
+      - type: object
+        required: [runs]
+        properties:
+          runs:
+            type: array
+            items:
+              $ref: '#/components/schemas/Run'
 
     ProjectsPage:
       allOf:
-        - $ref: '#/components/schemas/PageMeta'
-        - type: object
-          required: [projects]
-          properties:
-            projects:
-              type: array
-              items:
-                $ref: '#/components/schemas/Project'
+      - $ref: '#/components/schemas/PageMeta'
+      - type: object
+        required: [projects]
+        properties:
+          projects:
+            type: array
+            items:
+              $ref: '#/components/schemas/Project'
 
     ServicesPage:
       allOf:
-        - $ref: '#/components/schemas/PageMeta'
-        - type: object
-          required: [services]
-          properties:
-            services:
-              type: array
-              items:
-                $ref: '#/components/schemas/Service'
+      - $ref: '#/components/schemas/PageMeta'
+      - type: object
+        required: [services]
+        properties:
+          services:
+            type: array
+            items:
+              $ref: '#/components/schemas/Service'
+
+
+    OkResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+
+    CreateProjectRequest:
+      type: object
+      required: [iid, name]
+      properties:
+        iid: {type: string}
+        name: {type: string}
+        description: {type: string}
+        meta:
+          type: object
+          additionalProperties: true
+
+    UpdateProjectRequest:
+      type: object
+      required: [name]
+      properties:
+        iid: {type: string}
+        name: {type: string}
+        description: {type: string}
+        meta:
+          type: object
+          additionalProperties: true
+
+    HTTPURLDefinition:
+      type: object
+      required: [method, path]
+      properties:
+        method: {type: string}
+        path: {type: string}
+        description: {type: string}
+
+    GRPCMethodDef:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        request_type: {type: string}
+        response_type: {type: string}
+
+    CreateServiceRequest:
+      type: object
+      required: [iid, name, protocol]
+      properties:
+        iid: {type: string}
+        name: {type: string}
+        description: {type: string}
+        protocol:
+          type: string
+          enum: [http, grpc]
+        http_base_url: {type: string}
+        grpc_base_url: {type: string}
+        http_urls:
+          type: array
+          items:
+            $ref: '#/components/schemas/HTTPURLDefinition'
+        grpc_methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/GRPCMethodDef'
+
+    UpdateServiceRequest:
+      type: object
+      required: [name, protocol]
+      properties:
+        iid: {type: string}
+        name: {type: string}
+        description: {type: string}
+        protocol:
+          type: string
+          enum: [http, grpc]
+        http_base_url: {type: string}
+        grpc_base_url: {type: string}
+        http_urls:
+          type: array
+          items:
+            $ref: '#/components/schemas/HTTPURLDefinition'
+        grpc_methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/GRPCMethodDef'
+
+    LoadShape:
+      type: object
+      required: [load_value, ramp_up_seconds, duration_seconds]
+      properties:
+        load_value: {type: integer, minimum: 1}
+        max_concurrency: {type: integer, minimum: 1}
+        ramp_up_seconds: {type: integer, minimum: 0}
+        duration_seconds: {type: integer, minimum: 1}
+        warmup_duration_seconds: {type: integer, minimum: 0}
+        warmup_rps: {type: integer, minimum: 0}
+        warmup_workers: {type: integer, minimum: 0}
+
+    BodyParam:
+      type: object
+      required: [name, values]
+      properties:
+        name: {type: string}
+        values:
+          type: array
+          items: {type: string}
+
+    RouteSuccessCriteria:
+      type: object
+      properties:
+        expected_status_code: {type: integer}
+        p99_latency_ms: {type: integer}
+
+    Extractor:
+      type: object
+      required: [source, rule, var_name]
+      properties:
+        source: {type: string}
+        rule: {type: string}
+        var_name: {type: string}
+
+    Injection:
+      type: object
+      required: [into, key, var_name]
+      properties:
+        into: {type: string}
+        key: {type: string}
+        var_name: {type: string}
+
+    Validator:
+      type: object
+      required: [type, rule]
+      properties:
+        type: {type: string}
+        rule: {type: string}
+
+    RouteDefinition:
+      type: object
+      required: [method, path]
+      properties:
+        method: {type: string}
+        path: {type: string}
+        scheme: {type: string}
+        http_version: {type: string}
+        headers:
+          type: object
+          additionalProperties: true
+        query_params:
+          type: object
+          additionalProperties: true
+        path_params:
+          type: object
+          additionalProperties: true
+        body_payload:
+          type: object
+          additionalProperties: true
+        body_template: {type: string}
+        body_params:
+          type: array
+          items:
+            $ref: '#/components/schemas/BodyParam'
+        weight: {type: integer}
+        encoding: {type: string}
+        message_interval_ms: {type: integer}
+        read_timeout_ms: {type: integer}
+        timeout_ms: {type: integer}
+        rotate_on_reconnect: {type: boolean}
+        close_code: {type: integer}
+        close_reason: {type: string}
+        hold_connection: {type: boolean}
+        success_criteria:
+          $ref: '#/components/schemas/RouteSuccessCriteria'
+        extractors:
+          type: array
+          items:
+            $ref: '#/components/schemas/Extractor'
+        injections:
+          type: array
+          items:
+            $ref: '#/components/schemas/Injection'
+        validators:
+          type: array
+          items:
+            $ref: '#/components/schemas/Validator'
+
+    Scenario:
+      type: object
+      required: [role, label, order, target_url, routes]
+      properties:
+        role:
+          type: string
+          enum: [pre, main, post]
+        label: {type: string}
+        order: {type: integer}
+        target_url: {type: string}
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteDefinition'
+
+    GlobalHook:
+      type: object
+      required: [kind, target_url, routes]
+      properties:
+        kind: {type: string}
+        target_url: {type: string}
+        timeout_seconds: {type: integer}
+        retry_count: {type: integer}
+        abort_on_failure: {type: boolean}
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteDefinition'
+
+    SubRun:
+      type: object
+      required: [name, kind, target_url, load_mode, load_shape, routes]
+      properties:
+        name: {type: string}
+        kind: {type: string}
+        target_url: {type: string}
+        load_mode: {type: string}
+        load_shape:
+          $ref: '#/components/schemas/LoadShape'
+        ws_failure_percentage: {type: integer}
+        start_after_seconds: {type: integer}
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteDefinition'
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scenario'
+
+    CreateRunRequest:
+      type: object
+      required: [name, kind, target_url, load_profile, load_mode, load_shape]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        kind: {type: string}
+        target_url: {type: string}
+        load_profile: {type: string}
+        load_mode: {type: string}
+        load_shape:
+          $ref: '#/components/schemas/LoadShape'
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteDefinition'
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scenario'
+        project_iid: {type: string}
+        service_iid: {type: string}
+        ws_failure_percentage: {type: integer}
+        dataset_id: {type: string}
+        run_type: {type: string}
+        cron_expression: {type: string}
+        global_pre_hook:
+          $ref: '#/components/schemas/GlobalHook'
+        global_post_hook:
+          $ref: '#/components/schemas/GlobalHook'
+        sub_runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubRun'
+
+    CreateScheduledRunRequest:
+      allOf:
+      - $ref: '#/components/schemas/CreateRunRequest'
+      - type: object
+        required: [cron_expression]
+        properties:
+          cron_expression: {type: string}
+
+    UpdateScheduledRunRequest:
+      type: object
+      required: [name, cron_expression, target_url, load_profile, load_mode,
+          load_shape]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        cron_expression: {type: string}
+        target_url: {type: string}
+        load_profile: {type: string}
+        load_mode: {type: string}
+        load_shape:
+          $ref: '#/components/schemas/LoadShape'
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteDefinition'
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scenario'
+        global_pre_hook:
+          $ref: '#/components/schemas/GlobalHook'
+        global_post_hook:
+          $ref: '#/components/schemas/GlobalHook'
+        sub_runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubRun'
+        ws_failure_percentage: {type: integer}
+        project_iid: {type: string}
+        service_iid: {type: string}
+        dataset_id: {type: string}
+
+    ScheduledRun:
+      type: object
+      required: [id, scheduled_run_id, name, kind, cron_expression, is_active,
+          created_at, updated_at]
+      properties:
+        id: {type: integer}
+        scheduled_run_id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        kind: {type: string}
+        target_url: {type: string}
+        load_profile: {type: string}
+        load_mode: {type: string}
+        load_value: {type: integer}
+        load_shape:
+          $ref: '#/components/schemas/LoadShape'
+        ramp_up_seconds: {type: integer}
+        duration_seconds: {type: integer}
+        cron_expression: {type: string}
+        is_active: {type: boolean}
+        project_iid: {type: string}
+        service_iid: {type: string}
+        dataset_id: {type: string}
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteDefinition'
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scenario'
+        global_pre_hook:
+          $ref: '#/components/schemas/GlobalHook'
+        global_post_hook:
+          $ref: '#/components/schemas/GlobalHook'
+        sub_runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubRun'
+        ws_failure_percentage: {type: integer}
+        last_run_at: {type: string, format: date-time}
+        next_run_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+
+    SequenceStep:
+      type: object
+      required: [order, name, role, method, path]
+      properties:
+        order: {type: integer}
+        name: {type: string}
+        role:
+          type: string
+          enum: [setup, measure, teardown]
+        method: {type: string}
+        path: {type: string}
+        headers:
+          type: object
+          additionalProperties: true
+        body:
+          type: object
+          additionalProperties: true
+        extractors:
+          type: array
+          items:
+            $ref: '#/components/schemas/Extractor'
+        injections:
+          type: array
+          items:
+            $ref: '#/components/schemas/Injection'
+        sla:
+          type: object
+          additionalProperties: true
+
+    SequenceRequest:
+      type: object
+      required: [name, steps]
+      properties:
+        name: {type: string}
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/SequenceStep'
+        project_iid: {type: string}
+        service_iid: {type: string}
+
+    Sequence:
+      allOf:
+      - $ref: '#/components/schemas/SequenceRequest'
+      - type: object
+        required: [sequence_id, created_at, updated_at]
+        properties:
+          sequence_id: {type: string}
+          created_at: {type: string, format: date-time}
+          updated_at: {type: string, format: date-time}
+
+    SequenceRunResponse:
+      type: object
+      required: [run_id, status]
+      properties:
+        run_id: {type: string}
+        status: {type: string}
+
+
+    DatasetExtractor:
+      type: object
+      required: [column, extractor_type, path]
+      properties:
+        column: {type: string}
+        extractor_type:
+          type: string
+          enum: [jsonpath, regex]
+        path: {type: string}
+
+    DatasetRoute:
+      type: object
+      additionalProperties: true
+      required: [method, path]
+      properties:
+        method: {type: string}
+        path: {type: string}
+        target_url: {type: string}
+        headers:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        query_params:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        body_payload:
+          type: object
+          additionalProperties: true
+        timeout_ms: {type: number}
+        expected_status_code: {type: integer}
+
+    DatasetRequest:
+      type: object
+      required: [name, target_url, routes, extractors, collect_mode,
+          repeat_count, scope, visibility, retention_days]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        target_url: {type: string}
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatasetRoute'
+        pre_routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatasetRoute'
+        post_routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatasetRoute'
+        extractors:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatasetExtractor'
+        collect_mode: {type: string}
+        repeat_count: {type: integer, minimum: 1}
+        batch_array_path: {type: string}
+        scope: {type: string}
+        visibility: {type: string}
+        retention_days: {type: integer, minimum: 0}
+        project_iid: {type: string}
+        service_iid: {type: string}
+
+    DatasetListItem:
+      type: object
+      required: [dataset_id, name, status, row_count, version, created_at,
+          updated_at]
+      properties:
+        dataset_id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        collect_mode: {type: string}
+        columns:
+          type: array
+          items: {type: string}
+        scope: {type: string}
+        visibility: {type: string}
+        row_count: {type: integer}
+        version: {type: integer}
+        status:
+          type: string
+          enum: [draft, running, completed, failed]
+        project_iid: {type: string}
+        service_iid: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+
+    Dataset:
+      allOf:
+      - $ref: '#/components/schemas/DatasetRequest'
+      - type: object
+        required: [dataset_id, columns, sample_rows, row_count, status, version,
+            created_at, updated_at]
+        properties:
+          dataset_id: {type: string}
+          columns:
+            type: array
+            items: {type: string}
+          sample_rows:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+          row_count: {type: integer}
+          status:
+            type: string
+            enum: [draft, running, completed, failed]
+          error_message: {type: string}
+          version: {type: integer}
+          created_at: {type: string, format: date-time}
+          updated_at: {type: string, format: date-time}
+
+    DatasetPreviewResponse:
+      type: object
+      required: [rows]
+      properties:
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        error: {type: string}
+
+    DatasetRowsResponse:
+      allOf:
+      - $ref: '#/components/schemas/PageMeta'
+      - type: object
+        required: [dataset_id, rows]
+        properties:
+          dataset_id: {type: string}
+          rows:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+
+    ErrorEvent:
+      type: object
+      required: [timestamp, route_method, route_path, status_code,
+          response_time_ms]
+      properties:
+        run_id: {type: string}
+        timestamp: {type: number}
+        route_method: {type: string}
+        route_path: {type: string}
+        status_code: {type: integer}
+        response_time_ms: {type: number}
+        request_headers: {type: string}
+        query_params: {type: string}
+        request_body: {type: string}
+        response_body: {type: string}
+        response_headers: {type: string}
+
+    ErrorEventsPage:
+      type: object
+      required: [events, total, offset, limit]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorEvent'
+        total: {type: integer}
+        offset: {type: integer}
+        limit: {type: integer}
+
+    RouteProgress:
+      type: object
+      properties:
+        method: {type: string}
+        path: {type: string}
+        requests: {type: integer}
+        failures: {type: integer}
+        p99: {type: number}
+        handshake_count: {type: integer}
+        handshake_p99: {type: number}
+        message_count: {type: integer}
+        message_p99: {type: number}
+
+    SubRunProgress:
+      type: object
+      properties:
+        name: {type: string}
+        run_id: {type: string}
+        status: {type: string}
+        elapsed_sec: {type: integer}
+        duration_sec: {type: integer}
+        total_requests: {type: integer}
+        total_failures: {type: integer}
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistorySnapshot'
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteProgress'
+        error_events:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorEvent'
+
+    RunProgressResponse:
+      type: object
+      required: [run_id, status, elapsed_sec, duration_sec, total_requests,
+          total_failures, history, routes]
+      properties:
+        run_id: {type: string}
+        status: {type: string}
+        elapsed_sec: {type: integer}
+        duration_sec: {type: integer}
+        total_requests: {type: integer}
+        total_failures: {type: integer}
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistorySnapshot'
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteProgress'
+        error_events:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorEvent'
+        sub_run_progress:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubRunProgress'
+
+    BatchRun:
+      type: object
+      required: [run, stats]
+      properties:
+        run:
+          $ref: '#/components/schemas/Run'
+        stats:
+          type: array
+          items:
+            $ref: '#/components/schemas/RequestStat'
+
+    RunBatchResponse:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/BatchRun'
+    RequestStat:
+      type: object
+      required:
+      - id
+      - run_id
+      - type
+      - name
+      - scenario_role
+      - requests
+      - failures
+      - handshake_count
+      - message_count
+      - median
+      - avg
+      - min
+      - max
+      - content_size
+      - req_per_sec
+      - fail_per_sec
+      - p50
+      - p66
+      - p75
+      - p80
+      - p90
+      - p95
+      - p98
+      - p99
+      - p999
+      - p9999
+      - p100
+      - pass_p50
+      - pass_p75
+      - pass_p95
+      - pass_p99
+      - fail_p50
+      - fail_p75
+      - fail_p95
+      - fail_p99
+      - handshake_avg
+      - handshake_p50
+      - handshake_p75
+      - handshake_p95
+      - handshake_p99
+      - handshake_pass_p50
+      - handshake_pass_p75
+      - handshake_pass_p95
+      - handshake_pass_p99
+      - handshake_fail_p50
+      - handshake_fail_p75
+      - handshake_fail_p95
+      - handshake_fail_p99
+      - message_avg
+      - message_p50
+      - message_p75
+      - message_p95
+      - message_p99
+      - message_pass_p50
+      - message_pass_p75
+      - message_pass_p95
+      - message_pass_p99
+      - message_fail_p50
+      - message_fail_p75
+      - message_fail_p95
+      - message_fail_p99
+      properties:
+        id:
+          type: integer
+        run_id:
+          type: integer
+        type:
+          type: string
+        name:
+          type: string
+        scenario_role:
+          type: string
+        requests:
+          type: integer
+        failures:
+          type: integer
+        handshake_count:
+          type: integer
+        message_count:
+          type: integer
+        median:
+          type: number
+        avg:
+          type: number
+        min:
+          type: number
+        max:
+          type: number
+        content_size:
+          type: number
+        req_per_sec:
+          type: number
+        fail_per_sec:
+          type: number
+        p50:
+          type: number
+        p66:
+          type: number
+        p75:
+          type: number
+        p80:
+          type: number
+        p90:
+          type: number
+        p95:
+          type: number
+        p98:
+          type: number
+        p99:
+          type: number
+        p999:
+          type: number
+        p9999:
+          type: number
+        p100:
+          type: number
+        pass_p50:
+          type: number
+        pass_p75:
+          type: number
+        pass_p95:
+          type: number
+        pass_p99:
+          type: number
+        fail_p50:
+          type: number
+        fail_p75:
+          type: number
+        fail_p95:
+          type: number
+        fail_p99:
+          type: number
+        handshake_avg:
+          type: number
+        handshake_p50:
+          type: number
+        handshake_p75:
+          type: number
+        handshake_p95:
+          type: number
+        handshake_p99:
+          type: number
+        handshake_pass_p50:
+          type: number
+        handshake_pass_p75:
+          type: number
+        handshake_pass_p95:
+          type: number
+        handshake_pass_p99:
+          type: number
+        handshake_fail_p50:
+          type: number
+        handshake_fail_p75:
+          type: number
+        handshake_fail_p95:
+          type: number
+        handshake_fail_p99:
+          type: number
+        message_avg:
+          type: number
+        message_p50:
+          type: number
+        message_p75:
+          type: number
+        message_p95:
+          type: number
+        message_p99:
+          type: number
+        message_pass_p50:
+          type: number
+        message_pass_p75:
+          type: number
+        message_pass_p95:
+          type: number
+        message_pass_p99:
+          type: number
+        message_fail_p50:
+          type: number
+        message_fail_p75:
+          type: number
+        message_fail_p95:
+          type: number
+        message_fail_p99:
+          type: number
+    HistoryData:
+      type: object
+      required:
+      - id
+      - run_id
+      - timestamp
+      - user_count
+      - req_per_sec
+      - failures_per_sec
+      - median
+      - avg
+      - min
+      - max
+      - p50
+      - p75
+      - p95
+      - p99
+      - pass_p50
+      - pass_p75
+      - pass_p95
+      - pass_p99
+      - fail_p50
+      - fail_p75
+      - fail_p95
+      - fail_p99
+      - handshake_p50
+      - handshake_p75
+      - handshake_p95
+      - handshake_p99
+      - handshake_pass_p50
+      - handshake_pass_p75
+      - handshake_pass_p95
+      - handshake_pass_p99
+      - handshake_fail_p50
+      - handshake_fail_p75
+      - handshake_fail_p95
+      - handshake_fail_p99
+      - message_p50
+      - message_p75
+      - message_p95
+      - message_p99
+      - message_pass_p50
+      - message_pass_p75
+      - message_pass_p95
+      - message_pass_p99
+      - message_fail_p50
+      - message_fail_p75
+      - message_fail_p95
+      - message_fail_p99
+      properties:
+        id:
+          type: integer
+        run_id:
+          type: integer
+        timestamp:
+          type: integer
+        user_count:
+          type: integer
+        req_per_sec:
+          type: number
+        failures_per_sec:
+          type: number
+        median:
+          type: number
+        avg:
+          type: number
+        min:
+          type: number
+        max:
+          type: number
+        p50:
+          type: number
+        p75:
+          type: number
+        p95:
+          type: number
+        p99:
+          type: number
+        pass_p50:
+          type: number
+        pass_p75:
+          type: number
+        pass_p95:
+          type: number
+        pass_p99:
+          type: number
+        fail_p50:
+          type: number
+        fail_p75:
+          type: number
+        fail_p95:
+          type: number
+        fail_p99:
+          type: number
+        handshake_p50:
+          type: number
+        handshake_p75:
+          type: number
+        handshake_p95:
+          type: number
+        handshake_p99:
+          type: number
+        handshake_pass_p50:
+          type: number
+        handshake_pass_p75:
+          type: number
+        handshake_pass_p95:
+          type: number
+        handshake_pass_p99:
+          type: number
+        handshake_fail_p50:
+          type: number
+        handshake_fail_p75:
+          type: number
+        handshake_fail_p95:
+          type: number
+        handshake_fail_p99:
+          type: number
+        message_p50:
+          type: number
+        message_p75:
+          type: number
+        message_p95:
+          type: number
+        message_p99:
+          type: number
+        message_pass_p50:
+          type: number
+        message_pass_p75:
+          type: number
+        message_pass_p95:
+          type: number
+        message_pass_p99:
+          type: number
+        message_fail_p50:
+          type: number
+        message_fail_p75:
+          type: number
+        message_fail_p95:
+          type: number
+        message_fail_p99:
+          type: number
+    HistorySnapshot:
+      type: object
+      required:
+      - timestamp
+      - user_count
+      - req_per_sec
+      - failures_per_sec
+      - p50
+      - p75
+      - p95
+      - p99
+      - pass_p50
+      - pass_p75
+      - pass_p95
+      - pass_p99
+      - fail_p50
+      - fail_p75
+      - fail_p95
+      - fail_p99
+      - handshake_p50
+      - handshake_p75
+      - handshake_p95
+      - handshake_p99
+      - handshake_pass_p50
+      - handshake_pass_p75
+      - handshake_pass_p95
+      - handshake_pass_p99
+      - handshake_fail_p50
+      - handshake_fail_p75
+      - handshake_fail_p95
+      - handshake_fail_p99
+      - message_p50
+      - message_p75
+      - message_p95
+      - message_p99
+      - message_pass_p50
+      - message_pass_p75
+      - message_pass_p95
+      - message_pass_p99
+      - message_fail_p50
+      - message_fail_p75
+      - message_fail_p95
+      - message_fail_p99
+      properties:
+        timestamp:
+          type: integer
+        user_count:
+          type: integer
+        req_per_sec:
+          type: number
+        failures_per_sec:
+          type: number
+        p50:
+          type: number
+        p75:
+          type: number
+        p95:
+          type: number
+        p99:
+          type: number
+        pass_p50:
+          type: number
+        pass_p75:
+          type: number
+        pass_p95:
+          type: number
+        pass_p99:
+          type: number
+        fail_p50:
+          type: number
+        fail_p75:
+          type: number
+        fail_p95:
+          type: number
+        fail_p99:
+          type: number
+        handshake_p50:
+          type: number
+        handshake_p75:
+          type: number
+        handshake_p95:
+          type: number
+        handshake_p99:
+          type: number
+        handshake_pass_p50:
+          type: number
+        handshake_pass_p75:
+          type: number
+        handshake_pass_p95:
+          type: number
+        handshake_pass_p99:
+          type: number
+        handshake_fail_p50:
+          type: number
+        handshake_fail_p75:
+          type: number
+        handshake_fail_p95:
+          type: number
+        handshake_fail_p99:
+          type: number
+        message_p50:
+          type: number
+        message_p75:
+          type: number
+        message_p95:
+          type: number
+        message_p99:
+          type: number
+        message_pass_p50:
+          type: number
+        message_pass_p75:
+          type: number
+        message_pass_p95:
+          type: number
+        message_pass_p99:
+          type: number
+        message_fail_p50:
+          type: number
+        message_fail_p75:
+          type: number
+        message_fail_p95:
+          type: number
+        message_fail_p99:
+          type: number
