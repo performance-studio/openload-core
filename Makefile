@@ -1,4 +1,4 @@
-.PHONY: help verify build run test tidy clean
+.PHONY: help verify build run test integration tidy clean
 
 help:
 	@echo "Available commands:"
@@ -6,6 +6,7 @@ help:
 	@echo "  make build  - Build the analytics API"
 	@echo "  make run    - Run the analytics API"
 	@echo "  make test   - Run unit tests"
+	@echo "  make integration - Build and test the real backend/UI image pair"
 	@echo "  make tidy   - Refresh go.mod/go.sum"
 	@echo "  make clean  - Clean build artifacts"
 
@@ -26,6 +27,13 @@ run:
 test:
 	@echo "Running tests..."
 	go test ./...
+
+integration:
+	docker build -f deployment/Dockerfile.backend -t openload-core:integration .
+	docker build -t openload-ui-reflex:integration $(UI_CONTEXT)
+	python3 integration/smoke.py
+
+UI_CONTEXT ?= ../openload-ui-reflex
 
 tidy:
 	@echo "Tidying module dependencies..."

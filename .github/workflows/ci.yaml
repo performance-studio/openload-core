@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  schedule:
+    - cron: "17 3 * * *"
 
 jobs:
   verify:
@@ -25,6 +27,45 @@ jobs:
       # gofmt-clean, so go vet is the linting gate. See AGENTS.md.
       - name: Verify
         run: ./scripts/verify.sh
+
+  integration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: ui-ref
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=$(cat OPENLOAD_UI_REFLEX_REF)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.OPENLOAD_CROSS_REPO_APP_ID }}
+          private-key: ${{ secrets.OPENLOAD_CROSS_REPO_APP_PRIVATE_KEY }}
+          owner: performance-studio
+          repositories: openload-ui-reflex
+          permission-contents: read
+
+      - name: Check out the selected UI revision
+        uses: actions/checkout@v4
+        with:
+          repository: performance-studio/openload-ui-reflex
+          ref: ${{ steps.ui-ref.outputs.ref }}
+          token: ${{ steps.app-token.outputs.token }}
+          path: .integration/ui
+
+      - name: Test the real backend and UI image pair
+        run: make integration UI_CONTEXT=.integration/ui
+
+      - name: Remove the integration checkout
+        if: always()
+        run: rm -rf .integration
 
   image:
     runs-on: ubuntu-latest
