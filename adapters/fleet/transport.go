@@ -45,52 +45,62 @@ func newInternalClient(timeout time.Duration) *http.Client {
 // HTTPDispatcher sends shard assignments from the master to workers.
 type HTTPDispatcher struct {
 	client *http.Client
+	token  string
 }
 
-func NewHTTPDispatcher(timeout time.Duration) *HTTPDispatcher {
-	return &HTTPDispatcher{client: newInternalClient(timeout)}
+func NewHTTPDispatcher(timeout time.Duration, tokens ...string) *HTTPDispatcher {
+	return &HTTPDispatcher{client: newInternalClient(timeout), token: optionalToken(tokens)}
+}
+
+func optionalToken(tokens []string) string {
+	if len(tokens) == 0 {
+		return ""
+	}
+	return tokens[0]
 }
 
 func (d *HTTPDispatcher) StartShard(ctx context.Context, worker domfleet.Worker, a domfleet.ShardAssignment) error {
-	return postJSON(ctx, d.client, worker.Address+PathStartShard, a, nil)
+	return postJSON(ctx, d.client, worker.Address+PathStartShard, a, nil, d.token)
 }
 
 func (d *HTTPDispatcher) CancelShard(ctx context.Context, worker domfleet.Worker, runID string) error {
 	body := map[string]string{"run_id": runID}
-	return postJSON(ctx, d.client, worker.Address+PathCancelShard, body, nil)
+	return postJSON(ctx, d.client, worker.Address+PathCancelShard, body, nil, d.token)
 }
 
 // MasterClient is the worker's side of the wire.
 type MasterClient struct {
 	baseURL string
 	client  *http.Client
+	token   string
 }
 
-func NewMasterClient(baseURL string, timeout time.Duration) *MasterClient {
+func NewMasterClient(baseURL string, timeout time.Duration, tokens ...string) *MasterClient {
 	return &MasterClient{
 		baseURL: baseURL,
 		client:  newInternalClient(timeout),
+		token:   optionalToken(tokens),
 	}
 }
 
 func (c *MasterClient) Register(ctx context.Context, req domfleet.RegisterRequest) (domfleet.RegisterResponse, error) {
 	var out domfleet.RegisterResponse
-	err := postJSON(ctx, c.client, c.baseURL+PathRegister, req, &out)
+	err := postJSON(ctx, c.client, c.baseURL+PathRegister, req, &out, c.token)
 	return out, err
 }
 
 func (c *MasterClient) Heartbeat(ctx context.Context, req domfleet.HeartbeatRequest) (domfleet.HeartbeatResponse, error) {
 	var out domfleet.HeartbeatResponse
-	err := postJSON(ctx, c.client, c.baseURL+PathHeartbeat, req, &out)
+	err := postJSON(ctx, c.client, c.baseURL+PathHeartbeat, req, &out, c.token)
 	return out, err
 }
 
 func (c *MasterClient) SendDigest(ctx context.Context, d domfleet.Digest) error {
-	return postJSON(ctx, c.client, c.baseURL+PathDigest, d, nil)
+	return postJSON(ctx, c.client, c.baseURL+PathDigest, d, nil, c.token)
 }
 
 func (c *MasterClient) SendResult(ctx context.Context, r domfleet.ShardResult) error {
-	return postJSON(ctx, c.client, c.baseURL+PathResult, r, nil)
+	return postJSON(ctx, c.client, c.baseURL+PathResult, r, nil, c.token)
 }
 
 // maxInternalResponseBytes bounds what a peer can make us buffer. Fleet
@@ -98,7 +108,7 @@ func (c *MasterClient) SendResult(ctx context.Context, r domfleet.ShardResult) e
 // impostor, and reading it unbounded would hand a peer an OOM lever.
 const maxInternalResponseBytes = 1 << 20
 
-func postJSON(ctx context.Context, client *http.Client, url string, body, out any) error {
+func postJSON(ctx context.Context, client *http.Client, url string, body, out any, token string) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("encode request: %w", err)
@@ -109,6 +119,9 @@ func postJSON(ctx context.Context, client *http.Client, url string, body, out an
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {

@@ -12,6 +12,8 @@ services:
   openload-frontend:
     image: "${OPENLOAD_UI_IMAGE:-ghcr.io/performance-studio/openload-ui-reflex}:${OPENLOAD_RELEASE_TAG:?Set OPENLOAD_RELEASE_TAG for production}"
     restart: always
+    environment:
+      - BACKEND_API_TOKEN=${BACKEND_API_TOKEN:?Set BACKEND_API_TOKEN for production}
     logging:
       driver: json-file
       options:
@@ -29,6 +31,8 @@ services:
   openload-backend:
     image: "${OPENLOAD_BACKEND_IMAGE:-ghcr.io/performance-studio/openload-core}:${OPENLOAD_RELEASE_TAG:?Set OPENLOAD_RELEASE_TAG for production}"
     restart: always
+    environment:
+      - OPENLOAD_API_TOKEN=${OPENLOAD_API_TOKEN:?Set OPENLOAD_API_TOKEN for production}
     logging:
       driver: json-file
       options:

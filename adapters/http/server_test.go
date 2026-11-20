@@ -27,8 +27,7 @@ func TestNewServer_HealthNotFound_WithNilHandlers(t *testing.T) {
 }
 
 func TestNewServer_MonitorRoute(t *testing.T) {
-	t.Setenv("ENABLE_MONITOR", "true")
-	app := NewServer(nil, nil, nil, nil, nil, nil)
+	app := NewServer(nil, nil, nil, nil, nil, nil, WithFeatureFlags(false, true))
 
 	req := httptest.NewRequest("GET", "/monitor", nil)
 	resp, err := app.Test(req)

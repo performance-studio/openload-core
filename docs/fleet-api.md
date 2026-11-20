@@ -24,6 +24,12 @@ peer an OOM lever.
 > deployment, so it is versioned and shipped with them. Keep it that way: the
 > internal listener must never be published through an Ingress.
 
+## Authentication
+
+Every fleet endpoint except `/health` requires `Authorization: Bearer <OPENLOAD_FLEET_TOKEN>`.
+The master and worker must use the same token. Fleet startup fails when the token is empty.
+The token must come from the deployment secret store. Keep the listener on a private network.
+
 ## Wire format notes
 
 Three fields are `[]byte` in Go, so **they are base64 strings in JSON**, not
@@ -267,13 +273,11 @@ themselves after `MASTER_TIMEOUT` and never report. Without that record the
 master comes back with no idea the run was ever distributed, and the run's row
 sits at `RUNNING` forever with orphaned ClickHouse rows behind it.
 
-## Known gap: no authentication
+## Transport security
 
-The internal listener has **no authentication and no TLS**. It is not an
-oversight in the protocol — it is an operative requirement on the deployment:
-`OPENLOAD_INTERNAL_ADDR` must bind to a private network, and must never be
-published through an Ingress or a Service of type `LoadBalancer`.
+Every fleet endpoint except `/health` requires the shared bearer token. The listener still has no
+TLS of its own. `OPENLOAD_INTERNAL_ADDR` must bind to a private network and must never be published
+through an Ingress or a Service of type `LoadBalancer`.
 
-Anything that can reach port 9090 can enqueue shards, forge results, or read the
-fleet. If the fleet ever spans a network you do not fully control, this is the
-first thing to fix.
+A private network limits token exposure and unauthorized access. Use a trusted service mesh or add
+TLS before spanning an untrusted network.

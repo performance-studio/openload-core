@@ -16,6 +16,8 @@ services:
       - "${FRONTEND_WS_PORT:-8181}:8181"
     environment:
       - BACKEND_URL=${BACKEND_URL:-http://openload-backend:8182}
+      - BACKEND_API_TOKEN=${BACKEND_API_TOKEN:-}
+      - REFLEX_LOGLEVEL=${REFLEX_LOGLEVEL:-info}
     depends_on:
       openload-backend:
         condition: service_healthy
@@ -36,6 +38,9 @@ services:
       # enable it for a debugging session, not permanently.
       - ENABLE_SWAGGER=${ENABLE_SWAGGER:-false}
       - ENABLE_MONITOR=${ENABLE_MONITOR:-false}
+      - OPENLOAD_API_TOKEN=${OPENLOAD_API_TOKEN:-}
+      - OPENLOAD_FLEET_TOKEN=${OPENLOAD_FLEET_TOKEN:-}
+      - OPENLOAD_CORS_ORIGINS=${OPENLOAD_CORS_ORIGINS:-http://localhost:8180}
       - S3_ENDPOINT=${S3_ENDPOINT:-}
       - S3_BUCKET=${S3_BUCKET:-}
       - S3_REGION=${S3_REGION:-}

@@ -27,17 +27,39 @@ var requestLogger = func() *zap.Logger {
 	return logger
 }()
 
-// ServerOption customizes the Fiber app during construction, after the
-// built-in middleware stack and before routes are registered.
-type ServerOption func(app *fiber.App)
+type serverOptions struct {
+	middlewares   []fiber.Handler
+	corsOrigins   []string
+	apiToken      string
+	enableSwagger bool
+	enableMonitor bool
+}
 
-// WithMiddleware adds extra request middleware (in order), e.g. the API
-// metrics collector.
+// ServerOption customizes the Fiber application.
+type ServerOption func(*serverOptions)
+
 func WithMiddleware(mws ...fiber.Handler) ServerOption {
-	return func(app *fiber.App) {
-		for _, mw := range mws {
-			app.Use(mw)
-		}
+	return func(options *serverOptions) {
+		options.middlewares = append(options.middlewares, mws...)
+	}
+}
+
+func WithCORSOrigins(origins []string) ServerOption {
+	return func(options *serverOptions) {
+		options.corsOrigins = origins
+	}
+}
+
+func WithAPIToken(token string) ServerOption {
+	return func(options *serverOptions) {
+		options.apiToken = token
+	}
+}
+
+func WithFeatureFlags(swagger, monitor bool) ServerOption {
+	return func(options *serverOptions) {
+		options.enableSwagger = swagger
+		options.enableMonitor = monitor
 	}
 }
 
@@ -50,6 +72,10 @@ func WithMiddleware(mws ...fiber.Handler) ServerOption {
 // before the route registry, so they see all requests with their final
 // status codes already set.
 func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler, appInfo *handlers.AppInfoHandler, opts ...ServerOption) *fiber.App {
+	options := serverOptions{corsOrigins: []string{"http://localhost:8180"}}
+	for _, opt := range opts {
+		opt(&options)
+	}
 	app := fiber.New()
 
 	// Recover from panics and return 500 instead of crashing.
@@ -64,8 +90,8 @@ func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHa
 	}))
 
 	app.Use(cors.New(cors.Config{
-		AllowOrigins: []string{"*"},
-		AllowHeaders: []string{"Origin", "Content-Type", "Accept"},
+		AllowOrigins: options.corsOrigins,
+		AllowHeaders: []string{"Origin", "Content-Type", "Accept", "Authorization"},
 		AllowMethods: []string{
 			fiber.MethodGet,
 			fiber.MethodPost,
@@ -76,10 +102,14 @@ func NewServer(analytics *handlers.AnalyticsHandler, project *handlers.ProjectHa
 		AllowCredentials: false,
 	}))
 
-	for _, opt := range opts {
-		opt(app)
+	for _, middleware := range options.middlewares {
+		app.Use(middleware)
 	}
+	app.Use(RequireBearerToken(options.apiToken))
 
-	router.Register(app, analytics, project, scheduled, sequence, dataset, appInfo)
+	router.Register(app, analytics, project, scheduled, sequence, dataset, appInfo, router.FeatureFlags{
+		EnableSwagger: options.enableSwagger,
+		EnableMonitor: options.enableMonitor,
+	})
 	return app
 }

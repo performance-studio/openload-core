@@ -13,17 +13,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/log"
 
-	"openload-backend/platform/config"
-	appanalytics "openload-backend/app/analytics"
-	appdataset "openload-backend/app/dataset"
-	appproj "openload-backend/app/project"
-	appscheduled "openload-backend/app/scheduled"
-	appseq "openload-backend/app/sequence"
-	"openload-backend/platform/database"
-	"openload-backend/adapters/http"
-	"openload-backend/adapters/http/handlers"
-	domanalytics "openload-backend/core/analytics"
-	domexec "openload-backend/core/execution"
 	infraapimetrics "openload-backend/adapters/apimetrics"
 	infraexec "openload-backend/adapters/execution"
 	"openload-backend/adapters/execution/autoscale"
@@ -33,10 +22,21 @@ import (
 	seqrunner "openload-backend/adapters/execution/sequence"
 	websocketrunner "openload-backend/adapters/execution/websocket"
 	infrafleet "openload-backend/adapters/fleet"
+	"openload-backend/adapters/http"
+	"openload-backend/adapters/http/handlers"
 	infraclickhouse "openload-backend/adapters/persistence/clickhouse"
 	infrapgres "openload-backend/adapters/persistence/postgres"
 	infrascheduler "openload-backend/adapters/scheduler"
 	infras3 "openload-backend/adapters/storage/s3"
+	appanalytics "openload-backend/app/analytics"
+	appdataset "openload-backend/app/dataset"
+	appproj "openload-backend/app/project"
+	appscheduled "openload-backend/app/scheduled"
+	appseq "openload-backend/app/sequence"
+	domanalytics "openload-backend/core/analytics"
+	domexec "openload-backend/core/execution"
+	"openload-backend/platform/config"
+	"openload-backend/platform/database"
 )
 
 func main() {
@@ -48,6 +48,9 @@ func main() {
 	defer func() { _ = zapLogger.Sync() }()
 
 	cfg := config.Load()
+	if err := cfg.Validate(); err != nil {
+		log.Fatalw("invalid configuration", "error", err)
+	}
 
 	// Same binary, two roles. A worker needs none of the wiring below — no
 	// database, no scheduler, no public API — so it branches before any of it
@@ -121,7 +124,7 @@ func main() {
 	if cfg.FleetEnabled() {
 		coordinator = infrafleet.NewCoordinator(
 			infrafleet.NewWorkerRegistry(cfg.MasterTimeout),
-			infrafleet.NewHTTPDispatcher(30*time.Second),
+			infrafleet.NewHTTPDispatcher(30*time.Second, cfg.FleetToken),
 			autoscale.NewResourceSampler(),
 			infrafleet.CoordinatorConfig{
 				LoadShare:       cfg.MasterLoadShare,
@@ -190,7 +193,13 @@ func main() {
 	})
 
 	// HTTP server — metrics middleware inserted after built-ins, before routes.
-	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler, appInfoHandler, http.WithMiddleware(metricsCollector.Middleware()))
+	server := http.NewServer(
+		analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler, appInfoHandler,
+		http.WithMiddleware(metricsCollector.Middleware()),
+		http.WithCORSOrigins(cfg.CORSOrigins),
+		http.WithAPIToken(cfg.APIToken),
+		http.WithFeatureFlags(cfg.EnableSwagger, cfg.EnableMonitor),
+	)
 
 	scheduler.Start()
 
@@ -214,7 +223,7 @@ func main() {
 	// exposed through.
 	var internalServer *fiber.App
 	if coordinator != nil {
-		internalServer = http.NewMasterInternalServer(handlers.NewFleetHandler(coordinator))
+		internalServer = http.NewMasterInternalServer(handlers.NewFleetHandler(coordinator), cfg.FleetToken)
 		go func() {
 			if listenErr := internalServer.Listen(cfg.InternalAddr, fiber.ListenConfig{DisableStartupMessage: true}); listenErr != nil {
 				log.Errorw("fleet internal server stopped", "error", listenErr)

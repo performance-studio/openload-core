@@ -71,11 +71,13 @@ docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build
 
 **Production deployment** (adds resource limits, log rotation, `restart: always`):
 ```bash
-docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --build
+# Set OPENLOAD_API_TOKEN and BACKEND_API_TOKEN to the same secret in .env first.
+OPENLOAD_RELEASE_TAG=v0.1.0 docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d
 ```
 
 **With a load-generating fleet** (one master plus N workers — the same topology the k8s fleet uses):
 ```bash
+# Set OPENLOAD_FLEET_TOKEN in .env before starting a fleet.
 docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale openload-worker=4
 ```
 The master takes at most `MASTER_LOAD_SHARE` of a run and hands the rest to the workers. With no
@@ -242,8 +244,9 @@ graph TB
 - **Location**: `performance-studio/openload-ui-reflex`
 
 The UI was part of this repository until it was split out. It is now an independent consumer of
-this API: 27 REST endpoints under `/api/v1`, no auth, CORS `*`, and no websocket between UI and
-backend — live progress is HTTP polling. `BACKEND_URL` is the only coupling. Its layout,
+this API: 27 REST endpoints under `/api/v1`, optional bearer authentication, configured CORS origins,
+and no websocket between UI and backend — live progress is HTTP polling. `BACKEND_URL` and the
+optional `BACKEND_API_TOKEN` are the only configuration coupling. Its layout,
 conventions and CI live in that repository.
 
 ### Data Flow

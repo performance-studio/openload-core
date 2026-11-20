@@ -13,6 +13,10 @@ servers:
 # MAINTAINER NOTE: every request body and JSON success response must use a typed schema.
 # `go run ./tools/checks contract` validates the OpenAPI document, checks routes, and rejects
 # generic top-level bodies. Projects and services intentionally keep their array-or-page union.
+security:
+  - BearerAuth: []
+  - {}
+
 paths:
   /health:
     get:
@@ -1139,6 +1143,11 @@ paths:
           $ref: '#/components/responses/DefaultError'
 
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Optional for isolated local development; required by production deployments.
   parameters:
     RunID:
       in: path

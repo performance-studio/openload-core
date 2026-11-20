@@ -202,6 +202,11 @@ spec:
                 configMapKeyRef:
                   name: openload-fleet-config
                   key: MASTER_URL
+            - name: OPENLOAD_FLEET_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openload-auth
+                  key: fleet-token
             - name: OPENLOAD_INTERNAL_ADDR
               valueFrom:
                 configMapKeyRef:

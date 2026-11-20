@@ -10,6 +10,8 @@ data:
   CLICKHOUSE_DB: "openload"
   CLICKHOUSE_USER: "openload"
   BACKEND_URL: "http://openload-backend:8182"
+  REFLEX_LOGLEVEL: "info"
+  OPENLOAD_CORS_ORIGINS: "http://localhost:8180"
   ENABLE_SWAGGER: "true"
   # Opt-in status-monitor dashboard (request paths + process internals).
   ENABLE_MONITOR: "true"
@@ -456,6 +458,21 @@ spec:
                 secretKeyRef:
                   name: openload-secrets
                   key: CLICKHOUSE_URL
+            - name: OPENLOAD_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openload-auth
+                  key: api-token
+            - name: OPENLOAD_FLEET_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openload-auth
+                  key: fleet-token
+            - name: OPENLOAD_CORS_ORIGINS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_CORS_ORIGINS
             - name: ENABLE_SWAGGER
               valueFrom:
                 configMapKeyRef:
@@ -591,6 +608,16 @@ spec:
                 configMapKeyRef:
                   name: openload-config
                   key: BACKEND_URL
+            - name: BACKEND_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openload-auth
+                  key: api-token
+            - name: REFLEX_LOGLEVEL
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: REFLEX_LOGLEVEL
           resources:
             requests:
               # Must not exceed the limit below.
