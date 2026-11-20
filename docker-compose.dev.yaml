@@ -8,6 +8,13 @@ services:
       context: .
       dockerfile: deployment/Dockerfile.backend
 
+  # Migrations must come from the same local source as the backend, not from
+  # the published image the base file names.
+  openload-migrate:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.backend
+
   postgres:
     ports:
       - "${POSTGRES_PORT:-5432}:5432"

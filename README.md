@@ -57,7 +57,7 @@ Services:
 - **S3 API**: `localhost:9000` (`s3` profile only — use as `S3_ENDPOINT`)
 - **S3 Console**: [http://localhost:9002](http://localhost:9002) (`s3` profile only — default login: `openload` / `openload123`)
 
-The backend auto-migrates the database schema on every start.
+The `openload-migrate` service migrates the databases before the backend starts.
 
 **Stop services**:
 ```bash
@@ -143,8 +143,9 @@ docker compose up -d
 # Start only databases (exposes ports for local tooling)
 docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d postgres clickhouse
 
-# Backend — from 
-go run ./cmd/openload
+# Backend — from openload-core
+go run ./cmd/openload migrate
+go run ./cmd/openload serve
 
 # UI — separate repository (openload-ui-reflex)
 #   git clone https://github.com/performance-studio/openload-ui-reflex
@@ -158,8 +159,9 @@ go run ./cmd/openload
 
 #### Backend (Go) — from `openload-core`
 ```bash
-go run ./cmd/openload       # Run
-go test ./...           # Tests
+go run ./cmd/openload migrate  # Initialize or upgrade the databases
+go run ./cmd/openload serve    # Run
+go test ./...                  # Tests
 go build -o bin/openload-backend ./cmd/openload   # Build binary
 ```
 

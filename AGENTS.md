@@ -38,7 +38,8 @@ All commands run from the repository root, where the Go module now lives.
 | build | `go build ./...` |
 | test | `go test ./...` |
 | lint | `go vet ./...` |
-| run master | `go run ./cmd/openload` |
+| migrate databases | `go run ./cmd/openload migrate` |
+| run master | `go run ./cmd/openload serve` |
 | run worker | `OPENLOAD_ROLE=worker go run ./cmd/openload` |
 | compose, the whole stack | `docker compose up -d --build` (the UI is built from `UI_CONTEXT`, default `../openload-ui-reflex`) |
 | compose, a different UI | `UI_CONTEXT=../openload-my-ui docker compose up -d --build` |

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	nethttp "net/http"
 	"os"
 	"os/signal"
@@ -52,6 +53,16 @@ func main() {
 		log.Fatalw("invalid configuration", "error", err)
 	}
 
+	// Same binary, migration command and two runtime roles.
+	command, err := commandFromArgs(os.Args)
+	if err != nil {
+		log.Fatalw("invalid command", "error", err)
+	}
+	if command == "migrate" {
+		runMigrations(cfg)
+		return
+	}
+
 	// Same binary, two roles. A worker needs none of the wiring below — no
 	// database, no scheduler, no public API — so it branches before any of it
 	// is built rather than constructing and ignoring it.
@@ -66,25 +77,10 @@ func main() {
 		log.Fatalw("open database", "error", err)
 	}
 
-	if err := infrapgres.Migrate(db); err != nil {
-		log.Fatalw("migrate database", "error", err)
-	}
-
-	// The telemetry collector owns the api_request_logs table, so it owns its
-	// migration: persistence/postgres no longer needs to know it exists. This
-	// must run before NewCollector starts its cleanup loop against that table.
-	if err := infraapimetrics.Migrate(db); err != nil {
-		log.Fatalw("migrate api metrics table", "error", err)
-	}
-
 	// ClickHouse setup
 	chDB, err := database.OpenClickHouse(cfg.ClickHouseURL)
 	if err != nil {
 		log.Fatalw("open clickhouse database", "error", err)
-	}
-
-	if err := infraclickhouse.Migrate(chDB); err != nil {
-		log.Fatalw("migrate clickhouse database", "error", err)
 	}
 
 	// Build runner registry with progress tracking
@@ -264,4 +260,42 @@ func main() {
 	if err := server.ShutdownWithTimeout(5 * time.Second); err != nil {
 		log.Errorw("shutdown error", "error", err)
 	}
+}
+
+func commandFromArgs(args []string) (string, error) {
+	if len(args) < 2 || args[1] == "serve" {
+		return "serve", nil
+	}
+	if args[1] == "migrate" && len(args) == 2 {
+		return "migrate", nil
+	}
+	return "", fmt.Errorf("usage: %s [serve|migrate]", args[0])
+}
+
+func runMigrations(cfg config.Config) {
+	db, err := database.Open(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalw("open database", "error", err)
+	}
+	if sqlDB, sqlErr := db.DB(); sqlErr == nil {
+		defer sqlDB.Close()
+	}
+	if err := infrapgres.Migrate(db); err != nil {
+		log.Fatalw("migrate database", "error", err)
+	}
+	if err := infraapimetrics.Migrate(db); err != nil {
+		log.Fatalw("migrate api metrics table", "error", err)
+	}
+
+	chDB, err := database.OpenClickHouse(cfg.ClickHouseURL)
+	if err != nil {
+		log.Fatalw("open clickhouse database", "error", err)
+	}
+	if sqlDB, sqlErr := chDB.DB(); sqlErr == nil {
+		defer sqlDB.Close()
+	}
+	if err := infraclickhouse.Migrate(chDB); err != nil {
+		log.Fatalw("migrate clickhouse database", "error", err)
+	}
+	log.Infow("database migrations completed")
 }

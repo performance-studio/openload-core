@@ -23,6 +23,22 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  openload-migrate:
+    image: "${OPENLOAD_BACKEND_IMAGE:-ghcr.io/performance-studio/openload-core}:${OPENLOAD_RELEASE_TAG:-latest}"
+    command: ["./openload_back", "migrate"]
+    networks: [app, storage]
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-postgres://openload:openload@postgres:5432/openload?sslmode=disable}
+      - CLICKHOUSE_URL=${CLICKHOUSE_URL:-tcp://clickhouse:9000/openload?username=openload&password=openload}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+      clickhouse:
+        condition: service_healthy
+        required: false
+    restart: "no"
+
   openload-backend:
     image: "${OPENLOAD_BACKEND_IMAGE:-ghcr.io/performance-studio/openload-core}:${OPENLOAD_RELEASE_TAG:-latest}"
     networks: [app, storage]
@@ -49,6 +65,8 @@ services:
       - RETENTION_DAYS=${RETENTION_DAYS:-0}
       - S3_MAX_RETENTION_DAYS=${S3_MAX_RETENTION_DAYS:-0}
     depends_on:
+      openload-migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
         required: false
