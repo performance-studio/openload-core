@@ -16,7 +16,7 @@ OpenLoad is a modern load-testing analytics tool designed to:
 
 ## Quick Start
 
-**Note**: This project uses Reflex 0.9.0+. See [Development Requirements](#development-requirements) below for compatibility notes on icon naming, component API changes, and port configuration.
+**Note**: The UI uses Reflex 0.11.0. See [Development Requirements](#development-requirements) below for compatibility notes.
 
 ### Option 1: Docker Compose (Recommended)
 
@@ -145,7 +145,7 @@ go run ./cmd/openload
 
 # UI — separate repository (openload-ui-reflex)
 #   git clone https://github.com/performance-studio/openload-ui-reflex
-#   cd openload-ui-reflex && pip install -r requirements.txt
+#   cd openload-ui-reflex && pip install --require-hashes -r requirements.txt
 #   BACKEND_URL=http://localhost:8182 reflex run
 ```
 
@@ -188,15 +188,14 @@ The Reflex dev server listens on [http://localhost:8180](http://localhost:8180).
 |-----------|---------|-------|
 | Go | **1.27** | Uses `log/slog`, `slices`, `cmp`, and built-in `max`/`min` |
 | Python | **3.14** | Uses `match`/`case` structural pattern matching |
-| Reflex | **0.9.0+** | See compatibility notes below |
+| Reflex | **0.11.0** | See compatibility notes below |
 
-### Reflex 0.9.0+ Compatibility
+### Reflex 0.11.0 Compatibility
 
-This project uses **Reflex 0.9.0+**. The upgrade introduced breaking changes:
-
-- **Icon naming**: Icon names use underscores per [Lucide convention](https://reflex.dev/docs/library/data-display/icon/#icons-list) (e.g., `message_circle_check` not `check-circle`)
-- **Callout component**: Requires named parameters: `rx.callout(text=..., icon=..., color_scheme=...)`
-- **Port configuration**: In dev mode, frontend and backend must run on different ports — use `--env dev` in Docker, not `--env prod`
+Reflex 0.11 enforces same-origin browser requests in production. OpenLoad keeps its single-port
+production mode, so the backend serves the frontend on port 8180. Leave `deploy_url` unset unless
+the public frontend uses a different origin. Set `REFLEX_DEPLOY_URL` and trusted proxy settings
+when a deployment separates those origins.
 
 ---
 
@@ -238,7 +237,7 @@ graph TB
 
 ### UI (Python/Reflex) — separate repository
 
-- **Framework**: Reflex 0.9+ (reactive Python → compiled React)
+- **Framework**: Reflex 0.11 (reactive Python → compiled React)
 - **Location**: `performance-studio/openload-ui-reflex`
 
 The UI was part of this repository until it was split out. It is now an independent consumer of
