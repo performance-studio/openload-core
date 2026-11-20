@@ -59,8 +59,10 @@ Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres`
 
 ## Quirks — do not re-discover these the hard way
 
-- **Every Go file in this repository is CRLF.** Therefore `gofmt -l` lists the entire tree — do **not**
-  run `gofmt -w`, and make sure new Go files are CRLF too. Use `go vet` for linting.
+- **Go files are LF in Git.** `.gitattributes` normalises text to LF in the index; a Windows checkout
+  with `core.autocrlf=true` writes CRLF to the working tree. Do not commit CRLF Go files.
+- **About 50 older Go files are not `gofmt`-clean.** Do **not** run `gofmt -w .` on the tree. Keep the
+  lines you add `gofmt`-clean, leave unrelated formatting alone, and use `go vet` for linting.
 - **GORM does not insert an underscore before a digit.** `Errors4xx` maps to `errors4xx`, not
   `errors_4xx`. Raw SQL aliases and `gorm:"column:..."` tags must match.
 - **No C toolchain on the development machine** → `go test -race` cannot run locally.

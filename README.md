@@ -153,7 +153,7 @@ go run ./cmd/openload
 
 ### Option 4: Fully Local Development
 
-#### Backend (Go) — from ``
+#### Backend (Go) — from `openload-core`
 ```bash
 go run ./cmd/openload       # Run
 go test ./...           # Tests
