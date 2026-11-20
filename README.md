@@ -22,28 +22,29 @@ OpenLoad is a modern load-testing analytics tool designed to:
 
 Works on Linux, macOS, and Windows. Requires only Docker Desktop — no language runtimes needed.
 
-The UI is a separate repository, and it is **built from a checkout** rather than pulled from a
-registry (nothing publishes an image). Clone the two side by side:
-
-```
-~/src/openload-core          # this repository
-~/src/openload-ui-reflex     # the UI
-```
+The base stack pulls both application images from GitHub Container Registry (GHCR). For private
+packages, authenticate with `docker login ghcr.io` first.
 
 ```bash
 # 1. Copy the environment template (one-time)
 cp .env.example .env          # Linux / macOS
 copy .env.example .env        # Windows cmd / PowerShell
 
-# 2. Start the full stack (builds both images on first run)
-docker compose up -d --build
+# 2. Start the full release stack
+docker compose up -d
 ```
 
-Got the UI somewhere else — a fork, a rewrite in another framework, a pinned working copy? Point
-`UI_CONTEXT` at it and nothing else in this repository changes:
+For local source development, clone `openload-core` and `openload-ui-reflex` as siblings. Then use
+the development override:
 
 ```bash
-UI_CONTEXT=../openload-my-ui docker compose up -d --build
+docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build
+```
+
+To build a different UI checkout, set `UI_CONTEXT`:
+
+```bash
+UI_CONTEXT=../openload-my-ui docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build
 ```
 
 Services:
@@ -63,9 +64,9 @@ The backend auto-migrates the database schema on every start.
 docker compose down
 ```
 
-**Rebuild after code changes**:
+**Rebuild local source after code changes**:
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build
 ```
 
 **Production deployment** (adds resource limits, log rotation, `restart: always`):
@@ -83,7 +84,7 @@ workers alive it runs the whole plan itself, so turning the fleet on costs nothi
 **With bundled S3-compatible storage** (for trying archival without an AWS account):
 ```bash
 # adds the object store to the stack; it has its own profile, so the stack runs without it
-docker compose --profile s3 up -d --build
+docker compose --profile s3 up -d
 ```
 
 > **MinIO no longer publishes pullable images** (as of September 2026): `minio/minio` is gone from
@@ -129,7 +130,7 @@ CLICKHOUSE_URL=tcp://your-clickhouse:9000/openload?username=user&password=pass
 
 Then start only the application tier:
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 ---
@@ -138,7 +139,7 @@ docker compose up -d --build
 
 ```bash
 # Start only databases (exposes ports for local tooling)
-docker compose up -d postgres clickhouse
+docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d postgres clickhouse
 
 # Backend — from 
 go run ./cmd/openload

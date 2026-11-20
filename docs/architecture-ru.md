@@ -125,13 +125,15 @@ exceeded`; запуск в целом помечается `FAILED`, потом�
 
 | Файл | Назначение |
 |---|---|
-| `docker-compose.yaml` | База: UI + бэкенд + опциональные Postgres/ClickHouse (профиль `local-storage`) |
+| `docker-compose.yaml` | База: образы UI и бэкенда + опциональные Postgres/ClickHouse (профиль `local-storage`) |
+| `docker-compose.dev.yaml` | Локальная сборка исходников UI и бэкенда из соседних чекаутов |
 | `docker-compose.prod.yaml` | Продакшн-надстройка: лимиты ресурсов, ротация логов, `restart: always` |
 | `deployment/fleet.yaml` | Флот: мастеру выставляется `OPENLOAD_INTERNAL_ADDR`, добавляется сервис `openload-worker` |
 | `deployment/kubectl-{deploy,fleet}.yaml` | Kubernetes: полный стек и флот |
 
-UI собирается из чекаута: `build.context: ${UI_CONTEXT:-../openload-ui-reflex}`. `UI_CONTEXT` принимает и путь, и git-URL
-— это и есть весь механизм подмены интерфейса. Свой UI обязан предоставить `Dockerfile` в корне контекста и слушать 8180.
+Базовый стек загружает опубликованные образы из GHCR. Для локальной сборки используйте
+`docker-compose.dev.yaml`. В нём `UI_CONTEXT` по умолчанию равен `../openload-ui-reflex`.
+Свой UI обязан предоставить `Dockerfile` в корне контекста и слушать 8180.
 
 Профили: `local-storage` — Postgres и ClickHouse (нужны бэкенду), `s3` — встроенное S3-совместимое хранилище (только
 если вы действительно тестируете архив).
@@ -142,14 +144,17 @@ UI собирается из чекаута: `build.context: ${UI_CONTEXT:-../op
 # Всё, что нужно, чтобы понять, в порядке ли репозиторий
 make verify                       # или ./scripts/verify.sh
 
-# Поднять весь стек (UI собирается из соседнего чекаута)
-docker compose up -d --build
+# Поднять стек из опубликованных образов
+docker compose up -d
+
+# Собрать исходники из соседних чекаутов
+docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build
 
 # С флотом из двух воркеров
 docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale openload-worker=2
 
 # Продакшн-надстройка
-docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --build
+OPENLOAD_RELEASE_TAG=v0.1.0 docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d
 
 # Отдельная проверка или один набор правил
 go run ./tools/checks contract

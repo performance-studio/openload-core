@@ -152,6 +152,8 @@ spec:
       labels:
         app: openload-worker
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       # Same reasoning as the master (see kubectl-deploy.yaml): the default
       # 32768-60999 range is 28232 ports, and at ~18.7k sockets the generator
       # spent 86% of its CPU in syscall.Connect scanning for a free one. This
@@ -174,26 +176,8 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: openload-worker
-          image: golang:1.27-alpine
+          image: ghcr.io/performance-studio/openload-core:v0.1.0
           imagePullPolicy: IfNotPresent
-          command:
-            - sh
-            - -ec
-            - |
-              sed -i 's|https://|http://|g' /etc/apk/repositories
-              apk add --no-cache git ca-certificates tzdata curl openssh-client
-              export GOPROXY=http://proxy.golang.org
-              export GOSUMDB=off
-              export GOINSECURE=*
-              export GIT_SSL_NO_VERIFY=1
-              git config --global http.sslVerify false
-              rm -rf /tmp/openload-core
-              export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
-              git clone --depth 1 --branch main git@github.com:performance-studio/openload-core.git /tmp/openload-core
-              cd /tmp/openload-core
-              go mod download
-              go build -o /tmp/openload-backend ./cmd/openload
-              exec /tmp/openload-backend
           ports:
             - containerPort: 9090
               name: internal
@@ -303,23 +287,3 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 10
             failureThreshold: 10
-          volumeMounts:
-            - name: gomod-cache
-              mountPath: /go/pkg/mod
-            - name: go-build-cache
-              mountPath: /root/.cache/go-build
-            - name: github-ssh-key
-              mountPath: /root/.ssh
-              readOnly: true
-      volumes:
-        - name: gomod-cache
-          emptyDir: {}
-        - name: go-build-cache
-          emptyDir: {}
-        - name: github-ssh-key
-          secret:
-            secretName: openload-github-ssh-key
-            items:
-              - key: id_rsa
-                path: id_rsa
-                mode: 0400

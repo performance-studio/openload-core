@@ -9,22 +9,7 @@ networks:
 
 services:
   openload-frontend:
-    # The UI is its own repository (openload-ui-reflex) and is always built from
-    # a checkout - nothing pulls a published image, because none is published.
-    #
-    # UI_CONTEXT is the entire swap mechanism. Point it at a fork, at a rewrite in
-    # another framework, or at a pinned working copy, and nothing else changes:
-    #
-    #   docker compose up -d --build
-    #   UI_CONTEXT=../openload-my-ui docker compose up -d --build
-    #   UI_CONTEXT=https://github.com/performance-studio/openload-ui-reflex.git#main docker compose up -d --build
-    #
-    # A swapped UI has to provide a Dockerfile at the root of its context, and to
-    # serve 8180. Anything else it needs (another port, a build arg, an entrypoint)
-    # is a two-line override file passed with -f - see deployment/fleet.yaml for
-    # the pattern.
-    build:
-      context: ${UI_CONTEXT:-../openload-ui-reflex}
+    image: "${OPENLOAD_UI_IMAGE:-ghcr.io/performance-studio/openload-ui-reflex}:${OPENLOAD_RELEASE_TAG:-latest}"
     networks: [app]
     ports:
       - "${FRONTEND_PORT:-8180}:8180"
@@ -37,10 +22,7 @@ services:
     restart: unless-stopped
 
   openload-backend:
-    build:
-      context: .
-      dockerfile: deployment/Dockerfile.backend
-    container_name: openload-backend
+    image: "${OPENLOAD_BACKEND_IMAGE:-ghcr.io/performance-studio/openload-core}:${OPENLOAD_RELEASE_TAG:-latest}"
     networks: [app, storage]
     ports:
       - "${BACKEND_PORT:-8182}:8182"
@@ -81,11 +63,8 @@ services:
 
   postgres:
     image: postgres:17-alpine
-    container_name: openload-postgres
     profiles: [local-storage]
     networks: [app, storage]
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-openload}
       - POSTGRES_USER=${POSTGRES_USER:-openload}
@@ -102,12 +81,8 @@ services:
 
   clickhouse:
     image: clickhouse/clickhouse-server:24-alpine
-    container_name: openload-clickhouse
     profiles: [local-storage]
     networks: [app, storage]
-    ports:
-      - "${CLICKHOUSE_TCP_PORT:-9001}:9000"
-      - "${CLICKHOUSE_HTTP_PORT:-8124}:8123"
     environment:
       - CLICKHOUSE_DB=${CLICKHOUSE_DB:-openload}
       - CLICKHOUSE_USER=${CLICKHOUSE_USER:-openload}
@@ -146,7 +121,6 @@ services:
   # backend cares which: it needs an endpoint, a bucket and credentials.
   minio:
     image: ${MINIO_IMAGE:-minio/minio:latest}
-    container_name: openload-minio
     profiles: [s3]
     networks: [app, storage]
     ports:
@@ -172,7 +146,6 @@ services:
   # Creates the S3_BUCKET on first start; exits 0 immediately after.
   minio-init:
     image: ${MINIO_MC_IMAGE:-minio/mc:latest}
-    container_name: openload-minio-init
     profiles: [s3]
     networks: [storage]
     depends_on:

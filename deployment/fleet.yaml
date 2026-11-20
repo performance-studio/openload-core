@@ -40,9 +40,7 @@ services:
   # network at the address they register with, and only need the `app` network -
   # a worker is a load generator with a mailbox, with no database of its own.
   openload-worker:
-    build:
-      context: .
-      dockerfile: deployment/Dockerfile.backend
+    image: "${OPENLOAD_BACKEND_IMAGE:-ghcr.io/performance-studio/openload-core}:${OPENLOAD_RELEASE_TAG:-latest}"
     networks: [app]
     environment:
       - OPENLOAD_ROLE=worker

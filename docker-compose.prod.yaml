@@ -1,7 +1,7 @@
 # Production overrides.
 #
 # Usage:
-#   docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --build
+#   OPENLOAD_RELEASE_TAG=v0.1.0 docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d
 #
 # What this adds over the base:
 #   - restart: always  (survive host reboots without manual intervention)
@@ -10,6 +10,7 @@
 #   - DB ports are intentionally NOT re-exposed  (storage network stays internal)
 services:
   openload-frontend:
+    image: "${OPENLOAD_UI_IMAGE:-ghcr.io/performance-studio/openload-ui-reflex}:${OPENLOAD_RELEASE_TAG:?Set OPENLOAD_RELEASE_TAG for production}"
     restart: always
     logging:
       driver: json-file
@@ -26,6 +27,7 @@ services:
           memory: 256M
 
   openload-backend:
+    image: "${OPENLOAD_BACKEND_IMAGE:-ghcr.io/performance-studio/openload-core}:${OPENLOAD_RELEASE_TAG:?Set OPENLOAD_RELEASE_TAG for production}"
     restart: always
     logging:
       driver: json-file
