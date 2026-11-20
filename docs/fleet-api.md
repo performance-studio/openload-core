@@ -202,7 +202,11 @@ instant, not from the moment it happened to receive the assignment, so the
 shards superimpose into one linear ramp instead of N staggered ones. Dispatch
 latency then costs a little ramp accuracy rather than smearing the load profile.
 
-`deadline_sec` bounds execution even if the master never speaks again.
+`deadline_sec` bounds execution even if the master never speaks again. It is the
+run duration plus a 30-second grace period. The runner stops itself when the
+duration ends; the grace lets requests in flight finish and the result reach the
+master. A shard that hits the deadline reports `aborted`, and the master records
+the run `FAILED`.
 
 - `202 Accepted` — the shard is running. **Not** `200`: execution is
   asynchronous, and the master must not block its dispatch loop on a shard that
