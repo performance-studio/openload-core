@@ -69,8 +69,7 @@ Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres`
 - **Go 1.27** is required; `GOTOOLCHAIN=auto` downloads it on demand.
 - `Last7DaysStats()` uses PostgreSQL-specific SQL (`date_trunc`, `INTERVAL`) and must stay wired to
   the Postgres handle.
-- The UI image is built on Python 3.14 while the UI's local dev environment is Python 3.11 — a known
-  drift, documented in the UI repository.
+- The UI uses Python 3.14 in local development, CI, and its container image.
 
 ## Before opening a PR
 

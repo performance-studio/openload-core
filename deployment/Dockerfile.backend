@@ -5,11 +5,16 @@ WORKDIR /src
 RUN apk add --no-cache ca-certificates tzdata
 
 COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
-RUN go mod tidy
-RUN CGO_ENABLED=0 go build -o /out/openload_back ./cmd/openload
+RUN CGO_ENABLED=0 go build -trimpath -o /out/openload_back ./cmd/openload
 
 FROM alpine:3.20
+
+ARG VCS_REF=""
+ARG SOURCE_URL="https://github.com/performance-studio/openload-core"
+LABEL org.opencontainers.image.source="${SOURCE_URL}" \
+      org.opencontainers.image.revision="${VCS_REF}"
 
 WORKDIR /app
 
