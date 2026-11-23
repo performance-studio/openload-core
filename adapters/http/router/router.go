@@ -1,8 +1,6 @@
 package router
 
 import (
-	"os"
-
 	"openload-backend/adapters/http/handlers"
 	"openload-backend/adapters/http/openapi"
 
@@ -10,15 +8,24 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler, appInfo *handlers.AppInfoHandler) {
-	if os.Getenv("ENABLE_SWAGGER") == "true" {
+type FeatureFlags struct {
+	EnableSwagger bool
+	EnableMonitor bool
+}
+
+func Register(app *fiber.App, analytics *handlers.AnalyticsHandler, project *handlers.ProjectHandler, scheduled *handlers.ScheduledHandler, sequence *handlers.SequenceHandler, dataset *handlers.DatasetHandler, appInfo *handlers.AppInfoHandler, featureOptions ...FeatureFlags) {
+	var features FeatureFlags
+	if len(featureOptions) > 0 {
+		features = featureOptions[0]
+	}
+	if features.EnableSwagger {
 		openapi.Register(app)
 	}
 	app.Get("/health", analytics.Health)
 	// Live metrics dashboard (status-monitor style): process and request
 	// stats. Opt-in like Swagger — it exposes request paths and process
 	// internals on the public port, so it must not be on by default.
-	if os.Getenv("ENABLE_MONITOR") == "true" {
+	if features.EnableMonitor {
 		app.Get("/monitor", monitor.New(monitor.Config{Title: "OpenLoad Monitor"}))
 	}
 	app.Get("/api/v1/app-info", appInfo.GetAppInfo)

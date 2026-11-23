@@ -38,10 +38,13 @@ All commands run from the repository root, where the Go module now lives.
 | build | `go build ./...` |
 | test | `go test ./...` |
 | lint | `go vet ./...` |
-| run master | `go run ./cmd/openload` |
+| migrate databases | `go run ./cmd/openload migrate` |
+| run master | `go run ./cmd/openload serve` |
 | run worker | `OPENLOAD_ROLE=worker go run ./cmd/openload` |
-| compose, the whole stack | `docker compose up -d --build` (the UI is built from `UI_CONTEXT`, default `../openload-ui-reflex`) |
-| compose, a different UI | `UI_CONTEXT=../openload-my-ui docker compose up -d --build` |
+| integration image pair | `make integration` |
+| compose, release images | `docker compose up -d` |
+| compose, local source | `docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build` |
+| compose, a different UI | `UI_CONTEXT=../openload-my-ui docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build` |
 | compose, with a fleet | `docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale openload-worker=4` |
 
 Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres` are ~27 s each.
@@ -59,16 +62,17 @@ Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres`
 
 ## Quirks — do not re-discover these the hard way
 
-- **Every Go file in this repository is CRLF.** Therefore `gofmt -l` lists the entire tree — do **not**
-  run `gofmt -w`, and make sure new Go files are CRLF too. Use `go vet` for linting.
+- **Go files are LF in Git.** `.gitattributes` normalises text to LF in the index; a Windows checkout
+  with `core.autocrlf=true` writes CRLF to the working tree. Do not commit CRLF Go files.
+- **About 50 older Go files are not `gofmt`-clean.** Do **not** run `gofmt -w .` on the tree. Keep the
+  lines you add `gofmt`-clean, leave unrelated formatting alone, and use `go vet` for linting.
 - **GORM does not insert an underscore before a digit.** `Errors4xx` maps to `errors4xx`, not
   `errors_4xx`. Raw SQL aliases and `gorm:"column:..."` tags must match.
 - **No C toolchain on the development machine** → `go test -race` cannot run locally.
 - **Go 1.27** is required; `GOTOOLCHAIN=auto` downloads it on demand.
 - `Last7DaysStats()` uses PostgreSQL-specific SQL (`date_trunc`, `INTERVAL`) and must stay wired to
   the Postgres handle.
-- The UI image is built on Python 3.14 while the UI's local dev environment is Python 3.11 — a known
-  drift, documented in the UI repository.
+- The UI uses Python 3.14 in local development, CI, and its container image.
 
 ## Before opening a PR
 
@@ -86,9 +90,9 @@ source in `tools/checks` rather than one script per platform, so Linux, macOS an
 into enforcing subtly different things, and CI (`.github/workflows/ci.yaml`) calls `scripts/verify.sh`
 so that a local pass and a green check mean the same thing.
 
-One of the checks is a contract gate: if you add a route, the contract check fails until
-`adapters/http/openapi/spec/openapi.yaml` documents it, as METHOD + path. That is deliberate - the UI
-lives in another repository, and the spec is the only part of this one it can read. To run one rule on
+One of the checks is a contract gate: routes, request bodies, and success response bodies must be
+documented in `adapters/http/openapi/spec/openapi.yaml`. The UI lives in another repository, and the
+spec is the only part of this one it can read. To run one rule on
 its own: `go run ./tools/checks layering` (or `ports`, or `contract`).
 
 The shebang in `scripts/verify.sh` requires LF line endings, which `.gitattributes` enforces: the

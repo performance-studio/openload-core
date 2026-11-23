@@ -23,14 +23,20 @@ func TestNewServer_HasCORSMiddleware(t *testing.T) {
 	app := NewServer(nil, nil, nil, nil, nil, nil)
 
 	req := httptest.NewRequest("GET", "/unknown-path-xyz", nil)
+	req.Header.Set("Origin", "http://localhost:8180")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, "http://localhost:8180", resp.Header.Get("Access-Control-Allow-Origin"))
+}
+
+func TestNewServer_CORSRejectsUnconfiguredOrigin(t *testing.T) {
+	app := NewServer(nil, nil, nil, nil, nil, nil)
+
+	req := httptest.NewRequest("GET", "/unknown-path-xyz", nil)
 	req.Header.Set("Origin", "http://example.com")
 	resp, err := app.Test(req)
 	require.NoError(t, err)
-
-	// CORS headers should be present
-	corsOrigin := resp.Header.Get("Access-Control-Allow-Origin")
-	// Should allow all origins per the CORS config
-	assert.True(t, corsOrigin == "*" || corsOrigin != "")
+	assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
 }
 
 func TestNewServer_HasCacheMiddleware(t *testing.T) {

@@ -16,34 +16,35 @@ OpenLoad is a modern load-testing analytics tool designed to:
 
 ## Quick Start
 
-**Note**: This project uses Reflex 0.9.0+. See [Development Requirements](#development-requirements) below for compatibility notes on icon naming, component API changes, and port configuration.
+**Note**: The UI uses Reflex 0.11.0. See [Development Requirements](#development-requirements) below for compatibility notes.
 
 ### Option 1: Docker Compose (Recommended)
 
 Works on Linux, macOS, and Windows. Requires only Docker Desktop — no language runtimes needed.
 
-The UI is a separate repository, and it is **built from a checkout** rather than pulled from a
-registry (nothing publishes an image). Clone the two side by side:
-
-```
-~/src/openload-core          # this repository
-~/src/openload-ui-reflex     # the UI
-```
+The base stack pulls both application images from GitHub Container Registry (GHCR). For private
+packages, authenticate with `docker login ghcr.io` first.
 
 ```bash
 # 1. Copy the environment template (one-time)
 cp .env.example .env          # Linux / macOS
 copy .env.example .env        # Windows cmd / PowerShell
 
-# 2. Start the full stack (builds both images on first run)
-docker compose up -d --build
+# 2. Start the full release stack
+docker compose up -d
 ```
 
-Got the UI somewhere else — a fork, a rewrite in another framework, a pinned working copy? Point
-`UI_CONTEXT` at it and nothing else in this repository changes:
+For local source development, clone `openload-core` and `openload-ui-reflex` as siblings. Then use
+the development override:
 
 ```bash
-UI_CONTEXT=../openload-my-ui docker compose up -d --build
+docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build
+```
+
+To build a different UI checkout, set `UI_CONTEXT`:
+
+```bash
+UI_CONTEXT=../openload-my-ui docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build
 ```
 
 Services:
@@ -56,25 +57,27 @@ Services:
 - **S3 API**: `localhost:9000` (`s3` profile only — use as `S3_ENDPOINT`)
 - **S3 Console**: [http://localhost:9002](http://localhost:9002) (`s3` profile only — default login: `openload` / `openload123`)
 
-The backend auto-migrates the database schema on every start.
+The `openload-migrate` service migrates the databases before the backend starts.
 
 **Stop services**:
 ```bash
 docker compose down
 ```
 
-**Rebuild after code changes**:
+**Rebuild local source after code changes**:
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build
 ```
 
 **Production deployment** (adds resource limits, log rotation, `restart: always`):
 ```bash
-docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --build
+# Set OPENLOAD_API_TOKEN and BACKEND_API_TOKEN to the same secret in .env first.
+OPENLOAD_RELEASE_TAG=v0.1.0 docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d
 ```
 
 **With a load-generating fleet** (one master plus N workers — the same topology the k8s fleet uses):
 ```bash
+# Set OPENLOAD_FLEET_TOKEN in .env before starting a fleet.
 docker compose -f docker-compose.yaml -f deployment/fleet.yaml up -d --scale openload-worker=4
 ```
 The master takes at most `MASTER_LOAD_SHARE` of a run and hands the rest to the workers. With no
@@ -83,7 +86,7 @@ workers alive it runs the whole plan itself, so turning the fleet on costs nothi
 **With bundled S3-compatible storage** (for trying archival without an AWS account):
 ```bash
 # adds the object store to the stack; it has its own profile, so the stack runs without it
-docker compose --profile s3 up -d --build
+docker compose --profile s3 up -d
 ```
 
 > **MinIO no longer publishes pullable images** (as of September 2026): `minio/minio` is gone from
@@ -129,7 +132,7 @@ CLICKHOUSE_URL=tcp://your-clickhouse:9000/openload?username=user&password=pass
 
 Then start only the application tier:
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 ---
@@ -138,14 +141,15 @@ docker compose up -d --build
 
 ```bash
 # Start only databases (exposes ports for local tooling)
-docker compose up -d postgres clickhouse
+docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d postgres clickhouse
 
-# Backend — from 
-go run ./cmd/openload
+# Backend — from openload-core
+go run ./cmd/openload migrate
+go run ./cmd/openload serve
 
 # UI — separate repository (openload-ui-reflex)
 #   git clone https://github.com/performance-studio/openload-ui-reflex
-#   cd openload-ui-reflex && pip install -r requirements.txt
+#   cd openload-ui-reflex && pip install --require-hashes -r requirements.txt
 #   BACKEND_URL=http://localhost:8182 reflex run
 ```
 
@@ -153,10 +157,11 @@ go run ./cmd/openload
 
 ### Option 4: Fully Local Development
 
-#### Backend (Go) — from ``
+#### Backend (Go) — from `openload-core`
 ```bash
-go run ./cmd/openload       # Run
-go test ./...           # Tests
+go run ./cmd/openload migrate  # Initialize or upgrade the databases
+go run ./cmd/openload serve    # Run
+go test ./...                  # Tests
 go build -o bin/openload-backend ./cmd/openload   # Build binary
 ```
 
@@ -188,15 +193,14 @@ The Reflex dev server listens on [http://localhost:8180](http://localhost:8180).
 |-----------|---------|-------|
 | Go | **1.27** | Uses `log/slog`, `slices`, `cmp`, and built-in `max`/`min` |
 | Python | **3.14** | Uses `match`/`case` structural pattern matching |
-| Reflex | **0.9.0+** | See compatibility notes below |
+| Reflex | **0.11.0** | See compatibility notes below |
 
-### Reflex 0.9.0+ Compatibility
+### Reflex 0.11.0 Compatibility
 
-This project uses **Reflex 0.9.0+**. The upgrade introduced breaking changes:
-
-- **Icon naming**: Icon names use underscores per [Lucide convention](https://reflex.dev/docs/library/data-display/icon/#icons-list) (e.g., `message_circle_check` not `check-circle`)
-- **Callout component**: Requires named parameters: `rx.callout(text=..., icon=..., color_scheme=...)`
-- **Port configuration**: In dev mode, frontend and backend must run on different ports — use `--env dev` in Docker, not `--env prod`
+Reflex 0.11 enforces same-origin browser requests in production. OpenLoad keeps its single-port
+production mode, so the backend serves the frontend on port 8180. Leave `deploy_url` unset unless
+the public frontend uses a different origin. Set `REFLEX_DEPLOY_URL` and trusted proxy settings
+when a deployment separates those origins.
 
 ---
 
@@ -238,12 +242,13 @@ graph TB
 
 ### UI (Python/Reflex) — separate repository
 
-- **Framework**: Reflex 0.9+ (reactive Python → compiled React)
+- **Framework**: Reflex 0.11 (reactive Python → compiled React)
 - **Location**: `performance-studio/openload-ui-reflex`
 
 The UI was part of this repository until it was split out. It is now an independent consumer of
-this API: 27 REST endpoints under `/api/v1`, no auth, CORS `*`, and no websocket between UI and
-backend — live progress is HTTP polling. `BACKEND_URL` is the only coupling. Its layout,
+this API: 27 REST endpoints under `/api/v1`, optional bearer authentication, configured CORS origins,
+and no websocket between UI and backend — live progress is HTTP polling. `BACKEND_URL` and the
+optional `BACKEND_API_TOKEN` are the only configuration coupling. Its layout,
 conventions and CI live in that repository.
 
 ### Data Flow

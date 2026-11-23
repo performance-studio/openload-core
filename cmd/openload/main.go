@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	nethttp "net/http"
 	"os"
 	"os/signal"
@@ -13,17 +14,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/log"
 
-	"openload-backend/platform/config"
-	appanalytics "openload-backend/app/analytics"
-	appdataset "openload-backend/app/dataset"
-	appproj "openload-backend/app/project"
-	appscheduled "openload-backend/app/scheduled"
-	appseq "openload-backend/app/sequence"
-	"openload-backend/platform/database"
-	"openload-backend/adapters/http"
-	"openload-backend/adapters/http/handlers"
-	domanalytics "openload-backend/core/analytics"
-	domexec "openload-backend/core/execution"
 	infraapimetrics "openload-backend/adapters/apimetrics"
 	infraexec "openload-backend/adapters/execution"
 	"openload-backend/adapters/execution/autoscale"
@@ -33,10 +23,21 @@ import (
 	seqrunner "openload-backend/adapters/execution/sequence"
 	websocketrunner "openload-backend/adapters/execution/websocket"
 	infrafleet "openload-backend/adapters/fleet"
+	"openload-backend/adapters/http"
+	"openload-backend/adapters/http/handlers"
 	infraclickhouse "openload-backend/adapters/persistence/clickhouse"
 	infrapgres "openload-backend/adapters/persistence/postgres"
 	infrascheduler "openload-backend/adapters/scheduler"
 	infras3 "openload-backend/adapters/storage/s3"
+	appanalytics "openload-backend/app/analytics"
+	appdataset "openload-backend/app/dataset"
+	appproj "openload-backend/app/project"
+	appscheduled "openload-backend/app/scheduled"
+	appseq "openload-backend/app/sequence"
+	domanalytics "openload-backend/core/analytics"
+	domexec "openload-backend/core/execution"
+	"openload-backend/platform/config"
+	"openload-backend/platform/database"
 )
 
 func main() {
@@ -48,6 +49,19 @@ func main() {
 	defer func() { _ = zapLogger.Sync() }()
 
 	cfg := config.Load()
+	if err := cfg.Validate(); err != nil {
+		log.Fatalw("invalid configuration", "error", err)
+	}
+
+	// Same binary, migration command and two runtime roles.
+	command, err := commandFromArgs(os.Args)
+	if err != nil {
+		log.Fatalw("invalid command", "error", err)
+	}
+	if command == "migrate" {
+		runMigrations(cfg)
+		return
+	}
 
 	// Same binary, two roles. A worker needs none of the wiring below — no
 	// database, no scheduler, no public API — so it branches before any of it
@@ -63,25 +77,10 @@ func main() {
 		log.Fatalw("open database", "error", err)
 	}
 
-	if err := infrapgres.Migrate(db); err != nil {
-		log.Fatalw("migrate database", "error", err)
-	}
-
-	// The telemetry collector owns the api_request_logs table, so it owns its
-	// migration: persistence/postgres no longer needs to know it exists. This
-	// must run before NewCollector starts its cleanup loop against that table.
-	if err := infraapimetrics.Migrate(db); err != nil {
-		log.Fatalw("migrate api metrics table", "error", err)
-	}
-
 	// ClickHouse setup
 	chDB, err := database.OpenClickHouse(cfg.ClickHouseURL)
 	if err != nil {
 		log.Fatalw("open clickhouse database", "error", err)
-	}
-
-	if err := infraclickhouse.Migrate(chDB); err != nil {
-		log.Fatalw("migrate clickhouse database", "error", err)
 	}
 
 	// Build runner registry with progress tracking
@@ -121,7 +120,7 @@ func main() {
 	if cfg.FleetEnabled() {
 		coordinator = infrafleet.NewCoordinator(
 			infrafleet.NewWorkerRegistry(cfg.MasterTimeout),
-			infrafleet.NewHTTPDispatcher(30*time.Second),
+			infrafleet.NewHTTPDispatcher(30*time.Second, cfg.FleetToken),
 			autoscale.NewResourceSampler(),
 			infrafleet.CoordinatorConfig{
 				LoadShare:       cfg.MasterLoadShare,
@@ -190,7 +189,13 @@ func main() {
 	})
 
 	// HTTP server — metrics middleware inserted after built-ins, before routes.
-	server := http.NewServer(analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler, appInfoHandler, http.WithMiddleware(metricsCollector.Middleware()))
+	server := http.NewServer(
+		analyticsHandler, projectHandler, scheduledHandler, sequenceHandler, datasetHandler, appInfoHandler,
+		http.WithMiddleware(metricsCollector.Middleware()),
+		http.WithCORSOrigins(cfg.CORSOrigins),
+		http.WithAPIToken(cfg.APIToken),
+		http.WithFeatureFlags(cfg.EnableSwagger, cfg.EnableMonitor),
+	)
 
 	scheduler.Start()
 
@@ -214,7 +219,7 @@ func main() {
 	// exposed through.
 	var internalServer *fiber.App
 	if coordinator != nil {
-		internalServer = http.NewMasterInternalServer(handlers.NewFleetHandler(coordinator))
+		internalServer = http.NewMasterInternalServer(handlers.NewFleetHandler(coordinator), cfg.FleetToken)
 		go func() {
 			if listenErr := internalServer.Listen(cfg.InternalAddr, fiber.ListenConfig{DisableStartupMessage: true}); listenErr != nil {
 				log.Errorw("fleet internal server stopped", "error", listenErr)
@@ -255,4 +260,42 @@ func main() {
 	if err := server.ShutdownWithTimeout(5 * time.Second); err != nil {
 		log.Errorw("shutdown error", "error", err)
 	}
+}
+
+func commandFromArgs(args []string) (string, error) {
+	if len(args) < 2 || args[1] == "serve" {
+		return "serve", nil
+	}
+	if args[1] == "migrate" && len(args) == 2 {
+		return "migrate", nil
+	}
+	return "", fmt.Errorf("usage: %s [serve|migrate]", args[0])
+}
+
+func runMigrations(cfg config.Config) {
+	db, err := database.Open(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalw("open database", "error", err)
+	}
+	if sqlDB, sqlErr := db.DB(); sqlErr == nil {
+		defer sqlDB.Close()
+	}
+	if err := infrapgres.Migrate(db); err != nil {
+		log.Fatalw("migrate database", "error", err)
+	}
+	if err := infraapimetrics.Migrate(db); err != nil {
+		log.Fatalw("migrate api metrics table", "error", err)
+	}
+
+	chDB, err := database.OpenClickHouse(cfg.ClickHouseURL)
+	if err != nil {
+		log.Fatalw("open clickhouse database", "error", err)
+	}
+	if sqlDB, sqlErr := chDB.DB(); sqlErr == nil {
+		defer sqlDB.Close()
+	}
+	if err := infraclickhouse.Migrate(chDB); err != nil {
+		log.Fatalw("migrate clickhouse database", "error", err)
+	}
+	log.Infow("database migrations completed")
 }

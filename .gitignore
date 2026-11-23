@@ -47,3 +47,4 @@ dist/
 *.db
 *.sqlite3
 graphify-out/
+.integration/

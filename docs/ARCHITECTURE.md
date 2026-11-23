@@ -20,9 +20,9 @@ comparison over time.
 | **openload-ui-reflex** | The web UI. A *replaceable consumer* of this API — not part of the product's internals. |
 
 The only coupling between them is `BACKEND_URL` and the REST contract: 27 endpoints under
-`/api/v1`, no auth, CORS `*`, and **no websocket between UI and backend** (live progress is HTTP
-polling). That is narrow on purpose — swapping the UI is one build context (`UI_CONTEXT`, which
-defaults to the sibling checkout), not a change to the backend.
+`/api/v1`, optional bearer authentication, configured CORS origins, and **no websocket between UI and backend** (live progress is HTTP
+polling). That is narrow on purpose — swapping the UI means selecting another image or development
+build context, not changing the backend.
 
 ## Four kinds of code
 
@@ -130,42 +130,23 @@ is the exception, not the default.
 
 ## Known debts (in priority order)
 
-1. **Four overlapping compose files** (root `docker-compose.yaml`, `.override`, `.prod`,
-   `deployment/docker-compose.yaml`). Collapsing them to one base plus explicit overrides is part of
-   settling this.
-2. **The UI's Pydantic models still mirror backend DTOs by hand.** Generating them from
-   `openapi.yaml` would remove the last drift risk between the two repositories, but generation is
-   blocked on the spec rather than on tooling: only 5 of the 51 operations name a response schema, so
-   a generator would emit almost nothing. Enrich the responses first - a schema under
-   `components/schemas`, then a `$ref` instead of the bare `type: object`.
-3. **`internal/` visibility is gone.** The Go tree is no longer under an `internal/` directory, so Go
+1. **`internal/` visibility is gone.** The Go tree is no longer under an `internal/` directory, so Go
    no longer stops other modules from importing these packages. Irrelevant while this is an application
    module; it matters if any of it is ever published as a library.
-4. **The fleet control plane has no authentication.** See `docs/fleet-api.md` - the deployment must
-   keep it on a private network until that changes.
-5. **The k8s UI container builds itself at pod start, duplicating the UI repository's `Dockerfile`.**
-   `deployment/kubectl-deploy.yaml` clones `openload-ui-reflex` over SSH, installs pip packages,
-   downloads bun and runs `reflex init`/`compile` before starting - which is the same recipe as that
-   repository's `Dockerfile`, written a second time. Two definitions of how the UI is built will drift,
-   and every pod start pays for the build. With no image published, removing the duplication means
-   either a cluster-side build once (BuildKit/kaniko) instead of per pod, or revisiting publishing.
-   That container also disables TLS verification (`GIT_SSL_NO_VERIFY`, `http.sslVerify false`) to get
-   through its clone and install.
-
-6. **The bundled object store has no pullable image.** `docker-compose.yaml` keeps a MinIO service for
+2. **The bundled object store has no pullable image.** `docker-compose.yaml` keeps a MinIO service for
    local archival testing, but MinIO retired its registry images: `docker.io/minio/minio` no longer
    exists, `quay.io/minio/minio` answers 401 to anonymous pulls, and `bitnami/minio` has gone the same
    way. The image is a variable (`MINIO_IMAGE`) so a mirror is one line, but the real choice is whether
    to keep bundling an object store at all or point `S3_ENDPOINT` at one the operator runs -
    `scality/s3server` and `dxflrs/garage` both resolve today if a replacement is wanted.
 
-7. **The projects and services list endpoints answer with two shapes.** Without a `page` query
+3. **The projects and services list endpoints answer with two shapes.** Without a `page` query
    parameter they return a bare array; with one, a paginated object. Both are documented (the spec
    uses `oneOf`), and both have real callers - the UI's dropdowns take the array, its tables take the
    page - but a client has to handle two shapes for one operation, and a generator produces a union
    type. Normalising it would break the bare-array callers, so it is recorded rather than changed.
 
 Settled, for the record: the tree was renamed to `core/` / `app/` / `adapters/` / `platform/`, and the
-Go module now sits at the repository root; the k8s manifests build from the new repositories; the
+Go module now sits at the repository root; the k8s manifests run published images from both new repositories; the
 internal fleet API is documented in `docs/fleet-api.md`; the stale tracked binary and the duplicate
 `.gitignore` are deleted; and `AGENTS.md` is tracked rather than gitignored.

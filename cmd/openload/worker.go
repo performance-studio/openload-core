@@ -9,10 +9,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/log"
 
-	"openload-backend/platform/config"
-	"openload-backend/adapters/http"
-	"openload-backend/adapters/http/handlers"
-	domexec "openload-backend/core/execution"
 	infraexec "openload-backend/adapters/execution"
 	"openload-backend/adapters/execution/autoscale"
 	compositerunner "openload-backend/adapters/execution/composite"
@@ -21,6 +17,10 @@ import (
 	seqrunner "openload-backend/adapters/execution/sequence"
 	websocketrunner "openload-backend/adapters/execution/websocket"
 	infrafleet "openload-backend/adapters/fleet"
+	"openload-backend/adapters/http"
+	"openload-backend/adapters/http/handlers"
+	domexec "openload-backend/core/execution"
+	"openload-backend/platform/config"
 )
 
 // runWorker boots the process as a fleet worker.
@@ -47,7 +47,7 @@ func runWorker(cfg config.Config) {
 	// show which pod is struggling before the run's numbers go bad.
 	sampler := autoscale.NewResourceSampler()
 
-	master := infrafleet.NewMasterClient(cfg.MasterURL, 30*time.Second)
+	master := infrafleet.NewMasterClient(cfg.MasterURL, 30*time.Second, cfg.FleetToken)
 	agent := infrafleet.NewAgent(master, runners, progressRegistry, sampler, infrafleet.AgentConfig{
 		WorkerID:  os.Getenv("OPENLOAD_WORKER_ID"),
 		Address:   workerAdvertiseAddress(cfg),
@@ -55,7 +55,7 @@ func runWorker(cfg config.Config) {
 		Timeout:   cfg.MasterTimeout,
 	})
 
-	server := http.NewWorkerInternalServer(handlers.NewWorkerHandler(agent))
+	server := http.NewWorkerInternalServer(handlers.NewWorkerHandler(agent), cfg.FleetToken)
 
 	agent.Start()
 	go func() {

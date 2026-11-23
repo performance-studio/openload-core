@@ -10,6 +10,8 @@ data:
   CLICKHOUSE_DB: "openload"
   CLICKHOUSE_USER: "openload"
   BACKEND_URL: "http://openload-backend:8182"
+  REFLEX_LOGLEVEL: "info"
+  OPENLOAD_CORS_ORIGINS: "http://localhost:8180"
   ENABLE_SWAGGER: "true"
   # Opt-in status-monitor dashboard (request paths + process internals).
   ENABLE_MONITOR: "true"
@@ -19,17 +21,6 @@ data:
   # SSRF protection — blocklist extends the default private-range blocklist.
   # Comma-separated: hostnames, exact IPs, and CIDR blocks.
   OPENLOAD_SSRF_BLOCKLIST: ""
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: openload-secrets
-type: Opaque
-stringData:
-  POSTGRES_PASSWORD: "openload"
-  CLICKHOUSE_PASSWORD: "openload"
-  DATABASE_URL: "postgres://openload:openload@openload-postgres:5432/openload?sslmode=disable"
-  CLICKHOUSE_URL: "tcp://openload-clickhouse:9000/openload?username=openload&password=openload"
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -324,6 +315,8 @@ spec:
       labels:
         app: openload-backend
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       # Widen the ephemeral port range. The default 32768-60999 is only 28232
       # ports, and a WebSocket run holds one per live socket plus one per socket
       # in TIME_WAIT after each reconnect. At ~18.7k sockets that measured
@@ -368,26 +361,8 @@ spec:
               memory: 32Mi
       containers:
         - name: openload-backend
-          image: golang:1.27-alpine
+          image: ghcr.io/performance-studio/openload-core:v0.1.0
           imagePullPolicy: IfNotPresent
-          command:
-            - sh
-            - -ec
-            - |
-              sed -i 's|https://|http://|g' /etc/apk/repositories
-              apk add --no-cache git ca-certificates tzdata curl openssh-client
-              export GOPROXY=http://proxy.golang.org
-              export GOSUMDB=off
-              export GOINSECURE=*
-              export GIT_SSL_NO_VERIFY=1
-              git config --global http.sslVerify false
-              rm -rf /tmp/openload-core
-              export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
-              git clone --depth 1 --branch main git@github.com:performance-studio/openload-core.git /tmp/openload-core
-              cd /tmp/openload-core
-              go mod download
-              go build -o /tmp/openload-backend ./cmd/openload
-              exec /tmp/openload-backend
           ports:
             - containerPort: 8182
               name: api
@@ -483,6 +458,21 @@ spec:
                 secretKeyRef:
                   name: openload-secrets
                   key: CLICKHOUSE_URL
+            - name: OPENLOAD_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openload-auth
+                  key: api-token
+            - name: OPENLOAD_FLEET_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openload-auth
+                  key: fleet-token
+            - name: OPENLOAD_CORS_ORIGINS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_CORS_ORIGINS
             - name: ENABLE_SWAGGER
               valueFrom:
                 configMapKeyRef:
@@ -559,26 +549,6 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 5
             failureThreshold: 10
-          volumeMounts:
-            - name: gomod-cache
-              mountPath: /go/pkg/mod
-            - name: go-build-cache
-              mountPath: /root/.cache/go-build
-            - name: github-ssh-key
-              mountPath: /root/.ssh
-              readOnly: true
-      volumes:
-        - name: gomod-cache
-          emptyDir: {}
-        - name: go-build-cache
-          emptyDir: {}
-        - name: github-ssh-key
-          secret:
-            secretName: openload-github-ssh-key
-            items:
-              - key: id_rsa
-                path: id_rsa
-                mode: 0400
 ---
 apiVersion: v1
 kind: Service
@@ -609,6 +579,8 @@ spec:
       labels:
         app: openload-frontend
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       initContainers:
         - name: wait-for-backend
           image: busybox:1.36
@@ -625,31 +597,8 @@ spec:
               memory: 32Mi
       containers:
         - name: openload-frontend
-          image: python:3.14-slim
+          image: ghcr.io/performance-studio/openload-ui-reflex:v0.1.0
           imagePullPolicy: IfNotPresent
-          command:
-            - sh
-            - -ec
-            - |
-              apt-get update && apt-get install -y --no-install-recommends git curl unzip openssh-client && rm -rf /var/lib/apt/lists/*
-              export GIT_SSL_NO_VERIFY=1
-              git config --global http.sslVerify false
-              export SSL_NO_VERIFY=1
-              export REFLEX_USE_SYSTEM_BUN=1
-              rm -rf /tmp/openload-ui
-              export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_rsa -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
-              git clone --depth 1 --branch main git@github.com:performance-studio/openload-ui-reflex.git /tmp/openload-ui
-              cd /tmp/openload-ui
-              export PIP_DISABLE_PIP_VERSION_CHECK=1
-              pip install --no-cache-dir --trusted-host pypi.org --trusted-host files.pythonhosted.org --trusted-host pypi.python.org -r requirements.txt
-              curl -k -fsSL https://github.com/oven-sh/bun/releases/download/bun-v1.3.13/bun-linux-x64-baseline.zip -o /tmp/bun.zip
-              mkdir -p /usr/local/lib/bun
-              unzip -qo /tmp/bun.zip -d /usr/local/lib/bun
-              install -m 0755 /usr/local/lib/bun/bun-linux-x64-baseline/bun /usr/local/bin/bun
-              bun --version
-              reflex init --template blank
-              reflex compile
-              exec reflex run --env prod --backend-host 0.0.0.0 --frontend-port 8180 --backend-port 8180 --loglevel debug
           ports:
             - containerPort: 8180
             - containerPort: 8181
@@ -659,10 +608,16 @@ spec:
                 configMapKeyRef:
                   name: openload-config
                   key: BACKEND_URL
-            - name: SSL_NO_VERIFY
-              value: "1"
-            - name: REFLEX_USE_SYSTEM_BUN
-              value: "1"
+            - name: BACKEND_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openload-auth
+                  key: api-token
+            - name: REFLEX_LOGLEVEL
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: REFLEX_LOGLEVEL
           resources:
             requests:
               # Must not exceed the limit below.
@@ -673,18 +628,6 @@ spec:
               # serves one dashboard; it is not the thing under test.
               cpu: 300m
               memory: 3Gi
-          volumeMounts:
-            - name: github-ssh-key
-              mountPath: /root/.ssh
-              readOnly: true
-      volumes:
-        - name: github-ssh-key
-          secret:
-            secretName: openload-github-ssh-key
-            items:
-              - key: id_rsa
-                path: id_rsa
-                mode: 0400
 ---
 apiVersion: v1
 kind: Service

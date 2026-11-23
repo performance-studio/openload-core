@@ -1,5 +1,8 @@
 # HANDOVER
 
+> **Historical record:** this document describes the repository migration on 2026-09-24.
+> Use `docs/ARCHITECTURE.md` and `docs/adr/0001-two-repositories-and-immutable-releases.md` for current decisions.
+
 Everything below happened on this machine, on 2026-09-24.
 
 ## TL;DR

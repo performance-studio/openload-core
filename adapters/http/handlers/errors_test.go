@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -116,4 +117,23 @@ func TestWriteError_GenericError_Returns500(t *testing.T) {
 	t.Parallel()
 	resp := testWriteError(t, errors.New("unexpected failure"))
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+}
+
+func TestWriteError_Fiber37PreservesRouteParamAndErrorBody(t *testing.T) {
+	t.Parallel()
+	app := fiber.New()
+	app.Get("/api/v1/runs/:run_id", func(c fiber.Ctx) error {
+		assert.Equal(t, "run_123", c.Params("run_id"))
+		return WriteError(c, domanalytics.ErrRunNotFound)
+	})
+
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/runs/run_123", nil))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	assert.JSONEq(t, `{"detail":"Run not found"}`, string(body))
+	assert.Equal(t, int64(len(body)), resp.ContentLength)
 }

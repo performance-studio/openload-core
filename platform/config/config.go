@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -38,6 +40,12 @@ type Config struct {
 	// ":6060". Empty (the default) disables profiling: the endpoints expose
 	// process internals and can dump the whole heap, so they are opt-in.
 	PprofAddr string
+
+	APIToken      string
+	FleetToken    string
+	CORSOrigins   []string
+	EnableSwagger bool
+	EnableMonitor bool
 
 	// --- distributed load generation (see docs/distributed-load-generation.md) ---
 
@@ -165,7 +173,12 @@ func Load() Config {
 		RetentionDays:    retentionDays,
 		MaxRetentionDays: maxRetentionDays,
 
-		PprofAddr: getEnv("PPROF_ADDR", ""),
+		PprofAddr:     getEnv("PPROF_ADDR", ""),
+		APIToken:      getEnv("OPENLOAD_API_TOKEN", ""),
+		FleetToken:    getEnv("OPENLOAD_FLEET_TOKEN", ""),
+		CORSOrigins:   getCSV("OPENLOAD_CORS_ORIGINS", "http://localhost:8180"),
+		EnableSwagger: getEnv("ENABLE_SWAGGER", "false") == "true",
+		EnableMonitor: getEnv("ENABLE_MONITOR", "false") == "true",
 
 		Role:                  role,
 		InternalAddr:          getEnv("OPENLOAD_INTERNAL_ADDR", internalDefault),
@@ -175,6 +188,63 @@ func Load() Config {
 		MasterTimeout:         masterTimeout,
 		WorkerHeartbeat:       workerHeartbeat,
 	}
+}
+
+func (c Config) Validate() error {
+	if c.FleetEnabled() && c.FleetToken == "" {
+		return fmt.Errorf("OPENLOAD_FLEET_TOKEN is required when fleet coordination is enabled")
+	}
+	if c.IsWorker() && c.MasterURL == "" {
+		return fmt.Errorf("MASTER_URL is required for workers")
+	}
+	for name, address := range map[string]string{
+		"server":   c.Address,
+		"internal": c.InternalAddr,
+		"pprof":    c.PprofAddr,
+	} {
+		if address == "" {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(address); err != nil {
+			return fmt.Errorf("invalid %s listen address %q: %w", name, address, err)
+		}
+	}
+	for name, rawURL := range map[string]string{
+		"DATABASE_URL":   c.DatabaseURL,
+		"CLICKHOUSE_URL": c.ClickHouseURL,
+		"MASTER_URL":     c.MasterURL,
+		"S3_ENDPOINT":    c.S3Endpoint,
+	} {
+		if rawURL == "" {
+			continue
+		}
+		parsed, err := url.Parse(rawURL)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return fmt.Errorf("%s must be an absolute URL", name)
+		}
+	}
+	s3FieldSet := c.S3Endpoint != "" || c.S3Bucket != "" || c.S3Region != "" ||
+		c.S3AccessKey != "" || c.S3SecretKey != ""
+	if s3FieldSet && !c.S3Enabled() {
+		return fmt.Errorf("S3_BUCKET, S3_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be set together")
+	}
+	if (c.RetentionDays > 0 || c.MaxRetentionDays > 0) && !c.S3Enabled() {
+		return fmt.Errorf("retention requires complete S3 configuration")
+	}
+	if len(c.CORSOrigins) == 0 {
+		return fmt.Errorf("OPENLOAD_CORS_ORIGINS must contain at least one origin")
+	}
+	return nil
+}
+
+func getCSV(key, fallback string) []string {
+	var values []string
+	for _, value := range strings.Split(getEnv(key, fallback), ",") {
+		if value = strings.TrimSpace(value); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 // getFloat reads a float env var, clamping it into [lo, hi]. An unparseable or

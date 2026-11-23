@@ -30,6 +30,7 @@ services:
       # rather than running them locally - by design, since making the master
       # generate 100% of the load is exactly what the share cap exists to stop.
       - OPENLOAD_INTERNAL_ADDR=:9090
+      - OPENLOAD_FLEET_TOKEN=${OPENLOAD_FLEET_TOKEN:?Set OPENLOAD_FLEET_TOKEN for the fleet}
       - MASTER_LOAD_SHARE=${MASTER_LOAD_SHARE:-0.5}
       - MASTER_TIMEOUT_SECONDS=${MASTER_TIMEOUT_SECONDS:-30}
 
@@ -40,12 +41,11 @@ services:
   # network at the address they register with, and only need the `app` network -
   # a worker is a load generator with a mailbox, with no database of its own.
   openload-worker:
-    build:
-      context: .
-      dockerfile: deployment/Dockerfile.backend
+    image: "${OPENLOAD_BACKEND_IMAGE:-ghcr.io/performance-studio/openload-core}:${OPENLOAD_RELEASE_TAG:-latest}"
     networks: [app]
     environment:
       - OPENLOAD_ROLE=worker
+      - OPENLOAD_FLEET_TOKEN=${OPENLOAD_FLEET_TOKEN:?Set OPENLOAD_FLEET_TOKEN for the fleet}
       - OPENLOAD_INTERNAL_ADDR=:9090
       - MASTER_URL=${MASTER_URL:-http://openload-backend:9090}
       - MASTER_TIMEOUT_SECONDS=${MASTER_TIMEOUT_SECONDS:-30}

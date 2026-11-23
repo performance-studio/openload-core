@@ -84,6 +84,12 @@ func contract(root string) result {
 			})
 		}
 	}
+	for _, problem := range openAPIContractProblems(root) {
+		res.findings = append(res.findings, finding{
+			section: "OPENAPI SCHEMA DRIFT - request and success response bodies must be typed:",
+			subject: problem,
+		})
+	}
 	return res
 }
 

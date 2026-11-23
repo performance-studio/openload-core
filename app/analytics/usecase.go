@@ -754,14 +754,20 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 	if request.Kind == domexec.KindComposite {
 		totalSeconds += 600 // 10 min buffer for hooks
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(totalSeconds)*time.Second)
+	// The deadline is a backstop, not the schedule: every runner stops itself
+	// once the requested duration has elapsed. A deadline of exactly the
+	// duration expires first, because runners start their clock after setup.
+	// A distributed shard that finished normally was then reported aborted,
+	// and the master stopped waiting at the moment worker results were due.
+	deadlineSec := totalSeconds + runDeadlineGraceSec
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(deadlineSec)*time.Second)
 	defer cancel()
 
 	// Store context cancel function so it can be cancelled externally
 	u.contextManager.Store(run.RunID, cancel)
 	defer u.contextManager.Delete(run.RunID)
 
-	execResult, err := u.execute(ctx, runner, plan, totalSeconds)
+	execResult, err := u.execute(ctx, runner, plan, deadlineSec)
 
 	// A user stop wins over whatever error the cancellation itself produced.
 	// The distributed path reports "no shard reported a result" when a run is
@@ -1553,6 +1559,12 @@ func validateScenarioDefinitions(prefix string, scenarios []ScenarioRequest, all
 	}
 	return nil
 }
+
+// runDeadlineGraceSec is how long a run may outlive its requested duration
+// before its context is cancelled. It covers requests still in flight at the
+// end (the default route timeout is 10 s) and the time a worker needs to send
+// its shard result to the master.
+const runDeadlineGraceSec = 30
 
 // calcTotalDuration returns the total run duration in seconds, accounting for
 // composite sub-runs with staggered start delays.
