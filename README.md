@@ -1,5 +1,7 @@
 # OpenLoad
 
+[English](README.md) | [Русский](README.ru.md)
+
 A full-stack load-testing analytics platform that helps teams measure, visualize, and optimize API performance under load.
 
 ## What is OpenLoad?
