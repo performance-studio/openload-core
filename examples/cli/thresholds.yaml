@@ -1,0 +1,9 @@
+version: 1
+min_requests: 100
+max_failure_ratio: 0.01
+max_p95_ms: 500
+routes:
+  /health:
+    min_requests: 100
+    max_failure_ratio: 0.01
+    max_p95_ms: 400

@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "name": "GitLab CI performance check",
+  "kind": "http",
+  "target_url": "${TARGET_URL}",
+  "load_profile": "ci",
+  "load_mode": "workers",
+  "load_shape": {
+    "load_value": 5,
+    "ramp_up_seconds": 2,
+    "duration_seconds": 30
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "weight": 100,
+      "headers": {
+        "Authorization": "Bearer ${TARGET_API_TOKEN}"
+      },
+      "success_criteria": {
+        "expected_status_code": 200,
+        "p99_latency_ms": 1000
+      }
+    }
+  ]
+}

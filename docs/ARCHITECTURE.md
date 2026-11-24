@@ -85,6 +85,7 @@ implementations, chosen at boot from whether S3 credentials are present.
 | how a run is spread across workers | `adapters/fleet/` |
 | an HTTP endpoint or its request/response shape | `adapters/http/{router,handlers}/` |
 | agent tools and MCP transport | `adapters/mcp/` |
+| standalone CI load generation | `cmd/openloadctl/` |
 | the API contract itself | `adapters/http/openapi/spec/openapi.yaml` |
 | config or environment variables | `platform/config/config.go` |
 | what is wired to what | `cmd/openload/main.go` |
@@ -113,7 +114,7 @@ is the exception, not the default.
 
 | | |
 |---|---|
-| Binaries | **one image, two roles** — master and worker, selected by `OPENLOAD_ROLE` |
+| Binaries | **backend image, two roles** — master and worker, selected by `OPENLOAD_ROLE`; **standalone CLI** for CI runner execution |
 | Public API | `:8182` (53 routes) |
 | MCP agent API | `:8183` (opt-in, private, read-only by default) |
 | Fleet control plane | `:9090` (private; separate listener, no CORS/compression) |

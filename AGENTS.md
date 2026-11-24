@@ -40,8 +40,10 @@ All commands run from the repository root, where the Go module now lives.
 | lint | `go vet ./...` |
 | migrate databases | `go run ./cmd/openload migrate` |
 | run master | `go run ./cmd/openload serve` |
+| standalone CLI | `go run ./cmd/openloadctl run --config openload-run.json` |
 | run worker | `OPENLOAD_ROLE=worker go run ./cmd/openload` |
 | integration image pair | `make integration` |
+| standalone CLI integration | `make integration-cli` |
 | compose, release images | `docker compose up -d` |
 | compose, local source | `docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build` |
 | compose, a different UI | `UI_CONTEXT=../openload-my-ui docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d --build` |
@@ -73,6 +75,7 @@ Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres`
 - `Last7DaysStats()` uses PostgreSQL-specific SQL (`date_trunc`, `INTERVAL`) and must stay wired to
   the Postgres handle.
 - The UI uses Python 3.14 in local development, CI, and its container image.
+- `cmd/openloadctl` generates load locally. It never delegates execution to the backend or worker fleet.
 - MCP uses a separate opt-in listener on port 8183 and remains read-only by default.
 
 ## Before opening a PR
