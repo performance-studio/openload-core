@@ -1,5 +1,7 @@
 # Standalone GitLab CI CLI
 
+[English](cli.md) | [Русский](ru/cli.md)
+
 `openloadctl` generates load directly on the current machine. It does not contact an OpenLoad backend.
 
 One CLI process executes one plan. It needs no database, UI, Kubernetes cluster, or OpenLoad worker fleet.
