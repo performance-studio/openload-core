@@ -364,7 +364,7 @@ spec:
               memory: 32Mi
       containers:
         - name: openload-backend
-          image: ghcr.io/performance-studio/openload-core:v0.1.0
+          image: ghcr.io/performance-studio/openload-core:sha-3ba437772b030084a89bb5f2449efd692729c066
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8182
@@ -636,7 +636,7 @@ spec:
               memory: 32Mi
       containers:
         - name: openload-frontend
-          image: ghcr.io/performance-studio/openload-ui-reflex:v0.1.0
+          image: ghcr.io/performance-studio/openload-ui-reflex:sha-3a8dbb57c04a22c304b2991888bc730eba9d6689
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8180

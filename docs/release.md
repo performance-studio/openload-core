@@ -42,12 +42,17 @@ CI publishes these GitHub Container Registry (GHCR) images:
 
 - `ghcr.io/performance-studio/openload-core`
 - `ghcr.io/performance-studio/openload-ui-reflex`
+- `ghcr.io/performance-studio/openload-cli`
 
 Every main build has a `sha-<full-commit>` tag. Every `v*` release has its semantic version tag.
 The `latest` tag follows main. Use a semantic version or full commit tag for deployment.
 
-The Kubernetes manifests target the `v0.1.0` release pair. Publish both `v0.1.0` images before
-rollout. Update both manifests together after the integration suite passes for a new pair.
+The Kubernetes manifests target this tested image pair:
+
+- Core: `sha-3ba437772b030084a89bb5f2449efd692729c066`
+- UI: `sha-3a8dbb57c04a22c304b2991888bc730eba9d6689`
+
+Publish both images before rollout. Update the manifests and migration Job together after the integration suite passes for a new pair.
 
 ## Compose release
 
