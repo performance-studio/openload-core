@@ -1,5 +1,7 @@
 # Model Context Protocol server
 
+[English](mcp.md) | [Русский](ru/mcp.md)
+
 The backend can expose Model Context Protocol (MCP) tools over Streamable HTTP.
 
 The listener is disabled by default. It is separate from the public REST and fleet listeners.

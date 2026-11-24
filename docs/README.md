@@ -1,5 +1,7 @@
 # OpenLoad — Create Test Guide
 
+[English](README.md) | [Русский](ru/README.md)
+
 This directory explains how to get the most out of the **Create Test** page: every
 request option, dynamic data generation, multi-step scenarios with variable
 passing, token rotation, and protocol-specific settings (HTTP, WebSocket, gRPC).
