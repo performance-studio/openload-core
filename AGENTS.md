@@ -73,6 +73,7 @@ Full suite is ~2 minutes; `platform/database` and `platform/storage/db/postgres`
 - `Last7DaysStats()` uses PostgreSQL-specific SQL (`date_trunc`, `INTERVAL`) and must stay wired to
   the Postgres handle.
 - The UI uses Python 3.14 in local development, CI, and its container image.
+- MCP uses a separate opt-in listener on port 8183 and remains read-only by default.
 
 ## Before opening a PR
 

@@ -22,6 +22,6 @@ RUN apk add --no-cache ca-certificates curl tzdata
 
 COPY --from=build /out/openload_back ./openload_back
 
-EXPOSE 8182
+EXPOSE 8182 8183
 
 CMD ["./openload_back"]

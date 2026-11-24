@@ -45,6 +45,7 @@ type Run struct {
 	ProjectIID      string        `gorm:"-" json:"project_iid,omitempty"`
 	ServiceIID      string        `gorm:"-" json:"service_iid,omitempty"`
 	ScheduledRunID  *string       `gorm:"index" json:"scheduled_run_id,omitempty"`
+	ClientRequestID *string       `gorm:"uniqueIndex" json:"client_request_id,omitempty"`
 	RequestStats    []RequestStat `json:"request_stats,omitempty"`
 	History         []HistoryData `json:"history,omitempty"`
 	HasReport       bool          `gorm:"-" json:"has_report"`

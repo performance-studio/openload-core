@@ -3,6 +3,7 @@ package analytics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -645,7 +646,60 @@ func (u *Usecase) CountRuns() (int64, error) {
 	return u.repo.CountRuns()
 }
 
+type clientRequestRepository interface {
+	GetRunByClientRequestID(clientRequestID string) (*domanalytics.Run, error)
+}
+
+func (u *Usecase) CreateRun(request CreateRunRequest, clientRequestID string) (*domanalytics.Run, bool, error) {
+	clientRequestID = strings.TrimSpace(clientRequestID)
+	if clientRequestID == "" {
+		return nil, false, runValidationErrorf("idempotency key is required")
+	}
+	if len(clientRequestID) > 255 {
+		return nil, false, runValidationErrorf("idempotency key must not exceed 255 characters")
+	}
+	repo, ok := u.repo.(clientRequestRepository)
+	if !ok {
+		return nil, false, fmt.Errorf("run repository does not support idempotency")
+	}
+	if existing, err := repo.GetRunByClientRequestID(clientRequestID); err == nil {
+		return existing, false, nil
+	} else if !errors.Is(err, domanalytics.ErrRunNotFound) {
+		return nil, false, err
+	}
+
+	run, err := u.createRunDraft(request, nil, &clientRequestID)
+	if err != nil {
+		if existing, lookupErr := repo.GetRunByClientRequestID(clientRequestID); lookupErr == nil {
+			return existing, false, nil
+		}
+		return nil, false, err
+	}
+	runCopy := *run
+	u.StartRunExecution(&runCopy, request)
+	return run, true, nil
+}
+
+func (u *Usecase) CancelRun(runID string) error {
+	run, err := u.GetRun(runID)
+	if err != nil {
+		return err
+	}
+	if run.Status != domanalytics.RunStatusRunning {
+		return domanalytics.ErrRunNotRunning
+	}
+	u.CancelOnFleet(runID)
+	if !u.contextManager.Cancel(runID) {
+		return domanalytics.ErrRunCancellationFailed
+	}
+	return nil
+}
+
 func (u *Usecase) CreateRunDraft(request CreateRunRequest, scheduledRunID *string) (*domanalytics.Run, error) {
+	return u.createRunDraft(request, scheduledRunID, nil)
+}
+
+func (u *Usecase) createRunDraft(request CreateRunRequest, scheduledRunID *string, clientRequestID *string) (*domanalytics.Run, error) {
 	if err := validateCreateRunRequest(request); err != nil {
 		return nil, err
 	}
@@ -676,6 +730,7 @@ func (u *Usecase) CreateRunDraft(request CreateRunRequest, scheduledRunID *strin
 		ProjectID:       request.ProjectID,
 		ServiceID:       request.ServiceID,
 		ScheduledRunID:  scheduledRunID,
+		ClientRequestID: clientRequestID,
 	}
 
 	if err := u.repo.CreateRun(run); err != nil {

@@ -25,6 +25,7 @@ import (
 	infrafleet "openload-backend/adapters/fleet"
 	"openload-backend/adapters/http"
 	"openload-backend/adapters/http/handlers"
+	mcpadapter "openload-backend/adapters/mcp"
 	infraclickhouse "openload-backend/adapters/persistence/clickhouse"
 	infrapgres "openload-backend/adapters/persistence/postgres"
 	infrascheduler "openload-backend/adapters/scheduler"
@@ -228,6 +229,18 @@ func main() {
 		log.Infow("fleet internal API listening", "address", cfg.InternalAddr)
 	}
 
+	var mcpServer *nethttp.Server
+	if cfg.MCPEnabled() {
+		mcpServer = mcpadapter.NewServer(cfg.MCPAddr, cfg.MCPToken, cfg.MCPReadOnly,
+			cfg.MCPSessionTimeout, analyticsUsecase, projectUsecase)
+		go func() {
+			if listenErr := mcpServer.ListenAndServe(); listenErr != nil && !errors.Is(listenErr, nethttp.ErrServerClosed) {
+				log.Errorw("MCP server stopped", "error", listenErr)
+			}
+		}()
+		log.Infow("MCP listening", "address", cfg.MCPAddr, "read_only", cfg.MCPReadOnly)
+	}
+
 	go func() {
 		if listenErr := server.Listen(cfg.Address, fiber.ListenConfig{DisableStartupMessage: true}); listenErr != nil {
 			log.Errorw("fiber server stopped", "error", listenErr)
@@ -254,6 +267,13 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := pprofServer.Shutdown(shutdownCtx); err != nil {
 			log.Errorw("pprof shutdown error", "error", err)
+		}
+		cancel()
+	}
+	if mcpServer != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := mcpServer.Shutdown(shutdownCtx); err != nil {
+			log.Errorw("MCP server shutdown error", "error", err)
 		}
 		cancel()
 	}

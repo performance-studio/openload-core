@@ -22,6 +22,8 @@ def free_port() -> int:
 BACKEND_PORT = int(os.getenv("INTEGRATION_BACKEND_PORT", free_port()))
 FRONTEND_PORT = int(os.getenv("INTEGRATION_FRONTEND_PORT", free_port()))
 BACKEND = f"http://127.0.0.1:{BACKEND_PORT}"
+MCP_PORT = int(os.getenv("INTEGRATION_MCP_PORT", free_port()))
+MCP = f"http://127.0.0.1:{MCP_PORT}/mcp"
 
 
 def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -83,6 +85,10 @@ def run() -> None:
         OPENLOAD_API_TOKEN="integration-api-token",
         BACKEND_API_TOKEN="integration-api-token",
         OPENLOAD_FLEET_TOKEN="integration-fleet-token",
+        OPENLOAD_MCP_ADDR=":8183",
+        OPENLOAD_MCP_TOKEN="integration-mcp-token",
+        OPENLOAD_MCP_READ_ONLY="false",
+        MCP_PORT=str(MCP_PORT),
         BACKEND_PORT=str(BACKEND_PORT),
         FRONTEND_PORT=str(FRONTEND_PORT),
         FRONTEND_WS_PORT=str(free_port()),
@@ -120,6 +126,11 @@ def run() -> None:
             "http_urls": [{"method": "GET", "path": "/health"}],
         },
     )
+    mcp = subprocess.run(
+        ["go", "run", "./integration/mcp_smoke.go", MCP, "integration-mcp-token", project_iid, service_iid],
+        cwd=ROOT, check=True, text=True, capture_output=True,
+    )
+    print(mcp.stdout.strip())
     run = api(
         "/api/v1/runs",
         "POST",
