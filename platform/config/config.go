@@ -47,6 +47,11 @@ type Config struct {
 	EnableSwagger bool
 	EnableMonitor bool
 
+	MCPAddr           string
+	MCPToken          string
+	MCPReadOnly       bool
+	MCPSessionTimeout time.Duration
+
 	// --- distributed load generation (see docs/distributed-load-generation.md) ---
 
 	// Role is "master" or "worker". Default "master", so an existing
@@ -90,6 +95,8 @@ func (c Config) IsWorker() bool { return c.Role == fleet.RoleWorker }
 // FleetEnabled reports whether the master should coordinate workers. Workers
 // only ever register with a master, so a master with none simply runs
 // everything itself, exactly as before the fleet existed.
+func (c Config) MCPEnabled() bool { return c.MCPAddr != "" }
+
 func (c Config) FleetEnabled() bool { return c.InternalAddr != "" }
 
 // PprofEnabled reports whether the runtime profiling server should be started.
@@ -179,6 +186,12 @@ func Load() Config {
 		CORSOrigins:   getCSV("OPENLOAD_CORS_ORIGINS", "http://localhost:8180"),
 		EnableSwagger: getEnv("ENABLE_SWAGGER", "false") == "true",
 		EnableMonitor: getEnv("ENABLE_MONITOR", "false") == "true",
+		MCPAddr:       getEnv("OPENLOAD_MCP_ADDR", ""),
+		MCPToken:      getEnv("OPENLOAD_MCP_TOKEN", ""),
+		MCPReadOnly:   getEnv("OPENLOAD_MCP_READ_ONLY", "true") != "false",
+		MCPSessionTimeout: getPositiveDuration(
+			"OPENLOAD_MCP_SESSION_TIMEOUT_SECONDS", 15*time.Minute,
+		),
 
 		Role:                  role,
 		InternalAddr:          getEnv("OPENLOAD_INTERNAL_ADDR", internalDefault),
@@ -191,6 +204,9 @@ func Load() Config {
 }
 
 func (c Config) Validate() error {
+	if c.MCPEnabled() && c.MCPToken == "" {
+		return fmt.Errorf("OPENLOAD_MCP_TOKEN is required when MCP is enabled")
+	}
 	if c.FleetEnabled() && c.FleetToken == "" {
 		return fmt.Errorf("OPENLOAD_FLEET_TOKEN is required when fleet coordination is enabled")
 	}
@@ -201,6 +217,7 @@ func (c Config) Validate() error {
 		"server":   c.Address,
 		"internal": c.InternalAddr,
 		"pprof":    c.PprofAddr,
+		"mcp":      c.MCPAddr,
 	} {
 		if address == "" {
 			continue

@@ -3,6 +3,7 @@ package analytics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -645,7 +646,60 @@ func (u *Usecase) CountRuns() (int64, error) {
 	return u.repo.CountRuns()
 }
 
+type clientRequestRepository interface {
+	GetRunByClientRequestID(clientRequestID string) (*domanalytics.Run, error)
+}
+
+func (u *Usecase) CreateRun(request CreateRunRequest, clientRequestID string) (*domanalytics.Run, bool, error) {
+	clientRequestID = strings.TrimSpace(clientRequestID)
+	if clientRequestID == "" {
+		return nil, false, runValidationErrorf("idempotency key is required")
+	}
+	if len(clientRequestID) > 255 {
+		return nil, false, runValidationErrorf("idempotency key must not exceed 255 characters")
+	}
+	repo, ok := u.repo.(clientRequestRepository)
+	if !ok {
+		return nil, false, fmt.Errorf("run repository does not support idempotency")
+	}
+	if existing, err := repo.GetRunByClientRequestID(clientRequestID); err == nil {
+		return existing, false, nil
+	} else if !errors.Is(err, domanalytics.ErrRunNotFound) {
+		return nil, false, err
+	}
+
+	run, err := u.createRunDraft(request, nil, &clientRequestID)
+	if err != nil {
+		if existing, lookupErr := repo.GetRunByClientRequestID(clientRequestID); lookupErr == nil {
+			return existing, false, nil
+		}
+		return nil, false, err
+	}
+	runCopy := *run
+	u.StartRunExecution(&runCopy, request)
+	return run, true, nil
+}
+
+func (u *Usecase) CancelRun(runID string) error {
+	run, err := u.GetRun(runID)
+	if err != nil {
+		return err
+	}
+	if run.Status != domanalytics.RunStatusRunning {
+		return domanalytics.ErrRunNotRunning
+	}
+	u.CancelOnFleet(runID)
+	if !u.contextManager.Cancel(runID) {
+		return domanalytics.ErrRunCancellationFailed
+	}
+	return nil
+}
+
 func (u *Usecase) CreateRunDraft(request CreateRunRequest, scheduledRunID *string) (*domanalytics.Run, error) {
+	return u.createRunDraft(request, scheduledRunID, nil)
+}
+
+func (u *Usecase) createRunDraft(request CreateRunRequest, scheduledRunID *string, clientRequestID *string) (*domanalytics.Run, error) {
 	if err := validateCreateRunRequest(request); err != nil {
 		return nil, err
 	}
@@ -676,6 +730,7 @@ func (u *Usecase) CreateRunDraft(request CreateRunRequest, scheduledRunID *strin
 		ProjectID:       request.ProjectID,
 		ServiceID:       request.ServiceID,
 		ScheduledRunID:  scheduledRunID,
+		ClientRequestID: clientRequestID,
 	}
 
 	if err := u.repo.CreateRun(run); err != nil {
@@ -879,147 +934,18 @@ func (u *Usecase) mirrorMasterSnapshots(runID string, handle domfleet.RunHandle)
 }
 
 func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.Result) error {
-	// Convert routes to request stats
-	requestStats := make([]domanalytics.RequestStat, 0, len(result.Routes))
-	for _, route := range result.Routes {
-		preferredTimes := domexec.PreferredLatencyTimes(route.MessageTimesMS, route.HandshakeTimesMS, route.ResponseTimesMS)
-		preferredPassTimes := domexec.PreferredLatencyTimes(route.PassMessageTimesMS, route.PassHandshakeTimesMS, route.PassResponseTimesMS)
-		preferredFailTimes := domexec.PreferredLatencyTimes(route.FailMessageTimesMS, route.FailHandshakeTimesMS, route.FailResponseTimesMS)
-		// Calculate all percentiles in one sort pass
-		percData := percentiles(preferredTimes, 50, 66, 75, 80, 90, 95, 98, 99, 99.9, 99.99, 100)
-
-		avgContentSize := 0.0
-		if route.Requests > 0 {
-			avgContentSize = float64(route.ContentSizeBytes) / float64(route.Requests)
-		}
-
-		durationSec := run.DurationSeconds
-		if durationSec <= 0 {
-			durationSec = 1
-		}
-
-		requestStats = append(requestStats, domanalytics.RequestStat{
-			RunID:            run.ID,
-			Type:             route.Method,
-			Name:             route.Path,
-			ScenarioRole:     route.ScenarioRole,
-			Requests:         route.Requests,
-			Failures:         route.Failures,
-			HandshakeCount:   route.HandshakeCount,
-			MessageCount:     route.MessageCount,
-			Median:           percData[50],
-			Avg:              average(preferredTimes),
-			Min:              minFloat(preferredTimes),
-			Max:              maxFloat(preferredTimes),
-			ContentSize:      avgContentSize,
-			ReqPerSec:        float64(route.Requests) / float64(durationSec),
-			FailPerSec:       float64(route.Failures) / float64(durationSec),
-			P50:              percData[50],
-			P66:              percData[66],
-			P75:              percData[75],
-			P80:              percData[80],
-			P90:              percData[90],
-			P95:              percData[95],
-			P98:              percData[98],
-			P99:              percData[99],
-			P999:             percData[99.9],
-			P9999:            percData[99.99],
-			P100:             percData[100],
-			PassP50:          percentile(preferredPassTimes, 50),
-			PassP75:          percentile(preferredPassTimes, 75),
-			PassP95:          percentile(preferredPassTimes, 95),
-			PassP99:          percentile(preferredPassTimes, 99),
-			FailP50:          percentile(preferredFailTimes, 50),
-			FailP75:          percentile(preferredFailTimes, 75),
-			FailP95:          percentile(preferredFailTimes, 95),
-			FailP99:          percentile(preferredFailTimes, 99),
-			HandshakeAvg:     average(route.HandshakeTimesMS),
-			HandshakeP50:     percentile(route.HandshakeTimesMS, 50),
-			HandshakeP75:     percentile(route.HandshakeTimesMS, 75),
-			HandshakeP95:     percentile(route.HandshakeTimesMS, 95),
-			HandshakeP99:     percentile(route.HandshakeTimesMS, 99),
-			HandshakePassP50: percentile(route.PassHandshakeTimesMS, 50),
-			HandshakePassP75: percentile(route.PassHandshakeTimesMS, 75),
-			HandshakePassP95: percentile(route.PassHandshakeTimesMS, 95),
-			HandshakePassP99: percentile(route.PassHandshakeTimesMS, 99),
-			HandshakeFailP50: percentile(route.FailHandshakeTimesMS, 50),
-			HandshakeFailP75: percentile(route.FailHandshakeTimesMS, 75),
-			HandshakeFailP95: percentile(route.FailHandshakeTimesMS, 95),
-			HandshakeFailP99: percentile(route.FailHandshakeTimesMS, 99),
-			MessageAvg:       average(route.MessageTimesMS),
-			MessageP50:       percentile(route.MessageTimesMS, 50),
-			MessageP75:       percentile(route.MessageTimesMS, 75),
-			MessageP95:       percentile(route.MessageTimesMS, 95),
-			MessageP99:       percentile(route.MessageTimesMS, 99),
-			MessagePassP50:   percentile(route.PassMessageTimesMS, 50),
-			MessagePassP75:   percentile(route.PassMessageTimesMS, 75),
-			MessagePassP95:   percentile(route.PassMessageTimesMS, 95),
-			MessagePassP99:   percentile(route.PassMessageTimesMS, 99),
-			MessageFailP50:   percentile(route.FailMessageTimesMS, 50),
-			MessageFailP75:   percentile(route.FailMessageTimesMS, 75),
-			MessageFailP95:   percentile(route.FailMessageTimesMS, 95),
-			MessageFailP99:   percentile(route.FailMessageTimesMS, 99),
-		})
+	requestStats := BuildRequestStats(result, run.DurationSeconds)
+	for index := range requestStats {
+		requestStats[index].RunID = run.ID
 	}
 
 	if err := u.repo.CreateRequestStats(requestStats); err != nil {
 		return err
 	}
 
-	// Convert history to time-series records
-	historyData := make([]domanalytics.HistoryData, 0, len(result.History))
-	for _, point := range result.History {
-		preferredTimes := domexec.PreferredLatencyTimes(point.MessageTimesMS, point.HandshakeTimesMS, point.ResponseTimesMS)
-		preferredPassTimes := domexec.PreferredLatencyTimes(point.PassMessageTimesMS, point.PassHandshakeTimesMS, point.PassResponseTimesMS)
-		preferredFailTimes := domexec.PreferredLatencyTimes(point.FailMessageTimesMS, point.FailHandshakeTimesMS, point.FailResponseTimesMS)
-		historyData = append(historyData, domanalytics.HistoryData{
-			RunID:            run.ID,
-			Timestamp:        point.Timestamp,
-			UserCount:        point.UserCount,
-			ReqPerSec:        float64(point.Requests),
-			FailuresPerSec:   float64(point.Failures),
-			Median:           percentile(preferredTimes, 50),
-			Avg:              average(preferredTimes),
-			Min:              minFloat(preferredTimes),
-			Max:              maxFloat(preferredTimes),
-			P50:              percentile(preferredTimes, 50),
-			P75:              percentile(preferredTimes, 75),
-			P95:              percentile(preferredTimes, 95),
-			P99:              percentile(preferredTimes, 99),
-			PassP50:          percentile(preferredPassTimes, 50),
-			PassP75:          percentile(preferredPassTimes, 75),
-			PassP95:          percentile(preferredPassTimes, 95),
-			PassP99:          percentile(preferredPassTimes, 99),
-			FailP50:          percentile(preferredFailTimes, 50),
-			FailP75:          percentile(preferredFailTimes, 75),
-			FailP95:          percentile(preferredFailTimes, 95),
-			FailP99:          percentile(preferredFailTimes, 99),
-			HandshakeP50:     percentile(point.HandshakeTimesMS, 50),
-			HandshakeP75:     percentile(point.HandshakeTimesMS, 75),
-			HandshakeP95:     percentile(point.HandshakeTimesMS, 95),
-			HandshakeP99:     percentile(point.HandshakeTimesMS, 99),
-			HandshakePassP50: percentile(point.PassHandshakeTimesMS, 50),
-			HandshakePassP75: percentile(point.PassHandshakeTimesMS, 75),
-			HandshakePassP95: percentile(point.PassHandshakeTimesMS, 95),
-			HandshakePassP99: percentile(point.PassHandshakeTimesMS, 99),
-			HandshakeFailP50: percentile(point.FailHandshakeTimesMS, 50),
-			HandshakeFailP75: percentile(point.FailHandshakeTimesMS, 75),
-			HandshakeFailP95: percentile(point.FailHandshakeTimesMS, 95),
-			HandshakeFailP99: percentile(point.FailHandshakeTimesMS, 99),
-			MessageP50:       percentile(point.MessageTimesMS, 50),
-			MessageP75:       percentile(point.MessageTimesMS, 75),
-			MessageP95:       percentile(point.MessageTimesMS, 95),
-			MessageP99:       percentile(point.MessageTimesMS, 99),
-			MessagePassP50:   percentile(point.PassMessageTimesMS, 50),
-			MessagePassP75:   percentile(point.PassMessageTimesMS, 75),
-			MessagePassP95:   percentile(point.PassMessageTimesMS, 95),
-			MessagePassP99:   percentile(point.PassMessageTimesMS, 99),
-			MessageFailP50:   percentile(point.FailMessageTimesMS, 50),
-			MessageFailP75:   percentile(point.FailMessageTimesMS, 75),
-			MessageFailP95:   percentile(point.FailMessageTimesMS, 95),
-			MessageFailP99:   percentile(point.FailMessageTimesMS, 99),
-			ScheduledRunID:   run.ScheduledRunID,
-		})
+	historyData := BuildHistoryData(result, run.ScheduledRunID)
+	for index := range historyData {
+		historyData[index].RunID = run.ID
 	}
 
 	if err := u.tsRepo.CreateHistory(run.RunID, historyData); err != nil {

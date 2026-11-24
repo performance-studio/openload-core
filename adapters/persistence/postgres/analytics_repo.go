@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	domanalytics "openload-backend/core/analytics"
 	"gorm.io/gorm"
+	domanalytics "openload-backend/core/analytics"
 )
 
 type AnalyticsRepository struct {
@@ -55,6 +55,18 @@ func (r *AnalyticsRepository) GetRun(runID string) (*domanalytics.Run, error) {
 		Preload("RequestStats").
 		Where("run_id = ?", runID).
 		First(&run).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domanalytics.ErrRunNotFound
+		}
+		return nil, err
+	}
+	r.populateProjectServiceIID(&run)
+	return &run, nil
+}
+
+func (r *AnalyticsRepository) GetRunByClientRequestID(clientRequestID string) (*domanalytics.Run, error) {
+	var run domanalytics.Run
+	if err := r.db.Where("client_request_id = ?", clientRequestID).First(&run).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, domanalytics.ErrRunNotFound
 		}

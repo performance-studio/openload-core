@@ -16,6 +16,11 @@ OpenLoad is a modern load-testing analytics tool designed to:
 - **Visualize performance trends** with percentile-based analytics (p50, p75, p95, p99)
 - **Track historical data** to compare performance across test runs
 
+## Automation interfaces
+
+- [MCP server](docs/mcp.md): private agent tools for managing and tracking backend runs.
+- [Standalone CLI](docs/cli.md): load generation with GitLab runner resources, without backend services.
+
 ## Quick Start
 
 **Note**: The UI uses Reflex 0.11.0. See [Development Requirements](#development-requirements) below for compatibility notes.

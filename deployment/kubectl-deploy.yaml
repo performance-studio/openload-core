@@ -12,6 +12,9 @@ data:
   BACKEND_URL: "http://openload-backend:8182"
   REFLEX_LOGLEVEL: "info"
   OPENLOAD_CORS_ORIGINS: "http://localhost:8180"
+  OPENLOAD_MCP_ADDR: ""
+  OPENLOAD_MCP_READ_ONLY: "true"
+  OPENLOAD_MCP_SESSION_TIMEOUT_SECONDS: "900"
   ENABLE_SWAGGER: "true"
   # Opt-in status-monitor dashboard (request paths + process internals).
   ENABLE_MONITOR: "true"
@@ -372,6 +375,8 @@ spec:
             # kubectl-fleet.yaml), never by the public openload-backend Service.
             - containerPort: 9090
               name: internal
+            - containerPort: 8183
+              name: mcp
           env:
             # Fleet coordination listener. Its presence enables distributed
             # runs; see deployment/kubectl-fleet.yaml for the workers.
@@ -468,6 +473,27 @@ spec:
                 secretKeyRef:
                   name: openload-auth
                   key: fleet-token
+            - name: OPENLOAD_MCP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openload-auth
+                  key: mcp-token
+                  optional: true
+            - name: OPENLOAD_MCP_ADDR
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_MCP_ADDR
+            - name: OPENLOAD_MCP_READ_ONLY
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_MCP_READ_ONLY
+            - name: OPENLOAD_MCP_SESSION_TIMEOUT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: openload-config
+                  key: OPENLOAD_MCP_SESSION_TIMEOUT_SECONDS
             - name: OPENLOAD_CORS_ORIGINS
               valueFrom:
                 configMapKeyRef:
@@ -561,6 +587,19 @@ spec:
     - name: http
       port: 8182
       targetPort: 8182
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openload-mcp
+spec:
+  selector:
+    app: openload-backend
+  ports:
+    - name: mcp
+      port: 8183
+      targetPort: 8183
   type: ClusterIP
 ---
 apiVersion: apps/v1

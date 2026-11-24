@@ -145,6 +145,13 @@ paths:
       tags: [Runs]
       summary: Create and start a run
       operationId: createRun
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+          maxLength: 255
+        description: Optional client request identifier. A repeated key returns the original run.
       requestBody:
         required: true
         content:
@@ -1709,6 +1716,9 @@ components:
         scheduled_run_id:
           type: string
           description: Set when this run was triggered by a schedule
+        client_request_id:
+          type: string
+          description: Optional idempotency identifier supplied by an automation client
         project_iid:
           type: string
         service_iid:
