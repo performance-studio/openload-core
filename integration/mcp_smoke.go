@@ -106,10 +106,12 @@ func main() {
 	if err != nil || len(stats.Statistics) == 0 || stats.Statistics[0].Requests == 0 {
 		panic(fmt.Sprintf("statistics: %v", err))
 	}
+	cancelRequest := runRequest(os.Args[3], os.Args[4], 30)
+	cancelRequest.LoadShape.LoadValue = 1
 	cancelRun, err := call[struct {
 		Run     *domanalytics.Run `json:"run"`
 		Created bool              `json:"created"`
-	}](ctx, session, "start_run", map[string]any{"request_id": requestID + "-cancel", "run": runRequest(os.Args[3], os.Args[4], 30)})
+	}](ctx, session, "start_run", map[string]any{"request_id": requestID + "-cancel", "run": cancelRequest})
 	if err != nil {
 		panic(err)
 	}
