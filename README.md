@@ -17,6 +17,7 @@ OpenLoad is a modern load-testing analytics tool designed to:
 ## Automation interfaces
 
 - [MCP server](docs/mcp.md): private agent tools for managing and tracking backend runs.
+- [Standalone CLI](docs/cli.md): load generation with GitLab runner resources, without backend services.
 
 ## Quick Start
 

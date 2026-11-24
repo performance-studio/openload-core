@@ -20,9 +20,15 @@ kubectl create secret generic openload-auth \
 The UI sends `api-token` as a bearer token to the backend. Masters and workers send `fleet-token`
 to each other. Health endpoints remain public for probes. `mcp-token` is required only when MCP is enabled.
 
-## MCP
+## MCP and standalone CLI
 
 MCP is disabled by default. See `docs/mcp.md` for private-listener configuration and agent tools.
+
+`openloadctl` is a standalone load generator for GitLab CI. It uses GitLab runner resources and requires
+no backend, database, UI, or worker fleet. See `docs/cli.md` and `examples/cli/`.
+
+Release automation publishes the CLI container as `ghcr.io/performance-studio/openload-cli` and uploads
+Linux CLI archives to GitHub releases.
 
 ## CI credentials
 

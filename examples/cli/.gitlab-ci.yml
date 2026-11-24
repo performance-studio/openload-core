@@ -1,0 +1,20 @@
+performance:
+  image: ghcr.io/performance-studio/openload-cli:v0.2.0
+  stage: test
+  variables:
+    TARGET_URL: "https://service.example.internal"
+  script:
+    - openloadctl validate --config examples/cli/openload-run.json
+    - openloadctl run --config examples/cli/openload-run.json --thresholds examples/cli/thresholds.yaml --output-dir artifacts
+  artifacts:
+    when: always
+    paths:
+      - artifacts/openload-report.json
+      - artifacts/openload-junit.xml
+      - artifacts/openload.env
+    reports:
+      junit: artifacts/openload-junit.xml
+      dotenv: artifacts/openload.env
+
+# TARGET_API_TOKEN must be a masked GitLab CI variable.
+# Use a dedicated runner. Other jobs can distort performance results.
