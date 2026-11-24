@@ -13,11 +13,16 @@ kubectl create secret generic openload-secrets \
 
 kubectl create secret generic openload-auth \
   --from-literal=api-token='<shared-backend-and-ui-token>' \
-  --from-literal=fleet-token='<shared-master-and-worker-token>'
+  --from-literal=fleet-token='<shared-master-and-worker-token>' \
+  --from-literal=mcp-token='<private-mcp-token>'
 ```
 
 The UI sends `api-token` as a bearer token to the backend. Masters and workers send `fleet-token`
-to each other. Health endpoints remain public for probes.
+to each other. Health endpoints remain public for probes. `mcp-token` is required only when MCP is enabled.
+
+## MCP
+
+MCP is disabled by default. See `docs/mcp.md` for private-listener configuration and agent tools.
 
 ## CI credentials
 

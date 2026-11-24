@@ -2,6 +2,7 @@ package config
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -24,6 +25,14 @@ func TestValidateRequiresFleetToken(t *testing.T) {
 	cfg.InternalAddr = ":9090"
 	assert.ErrorContains(t, cfg.Validate(), "OPENLOAD_FLEET_TOKEN")
 	cfg.FleetToken = "secret"
+	assert.NoError(t, cfg.Validate())
+}
+
+func TestValidateRequiresMCPToken(t *testing.T) {
+	cfg := validConfig()
+	cfg.MCPAddr = ":8183"
+	assert.ErrorContains(t, cfg.Validate(), "OPENLOAD_MCP_TOKEN")
+	cfg.MCPToken = "secret"
 	assert.NoError(t, cfg.Validate())
 }
 
@@ -60,4 +69,17 @@ func TestLoadReadsSecurityConfiguration(t *testing.T) {
 	assert.Equal(t, []string{"http://ui-one", "http://ui-two"}, cfg.CORSOrigins)
 	assert.True(t, cfg.EnableSwagger)
 	assert.True(t, cfg.EnableMonitor)
+}
+
+func TestLoadReadsMCPConfiguration(t *testing.T) {
+	t.Setenv("OPENLOAD_MCP_ADDR", ":8183")
+	t.Setenv("OPENLOAD_MCP_TOKEN", "mcp-secret")
+	t.Setenv("OPENLOAD_MCP_READ_ONLY", "false")
+	t.Setenv("OPENLOAD_MCP_SESSION_TIMEOUT_SECONDS", "60")
+
+	cfg := Load()
+	assert.True(t, cfg.MCPEnabled())
+	assert.Equal(t, "mcp-secret", cfg.MCPToken)
+	assert.False(t, cfg.MCPReadOnly)
+	assert.Equal(t, time.Minute, cfg.MCPSessionTimeout)
 }

@@ -58,6 +58,11 @@ func WriteError(c fiber.Ctx, err error) error {
 		return c.Status(http.StatusConflict).JSON(fiber.Map{"detail": err.Error()})
 	}
 
+	if errors.Is(err, domanalytics.ErrRunNotRunning) ||
+		errors.Is(err, domanalytics.ErrRunCancellationFailed) {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"detail": err.Error()})
+	}
+
 	if errors.Is(err, domanalytics.ErrArchiverNotConfigured) {
 		return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"detail": err.Error()})
 	}

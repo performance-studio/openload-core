@@ -506,6 +506,12 @@ func (s *analyticsRepoStub) ListRuns() ([]domanalytics.Run, error) { return nil,
 func (s *analyticsRepoStub) GetRun(runID string) (*domanalytics.Run, error) {
 	return nil, nil
 }
+func (s *analyticsRepoStub) GetRunByClientRequestID(clientRequestID string) (*domanalytics.Run, error) {
+	if s.createdRun != nil && s.createdRun.ClientRequestID != nil && *s.createdRun.ClientRequestID == clientRequestID {
+		return s.createdRun, nil
+	}
+	return nil, domanalytics.ErrRunNotFound
+}
 func (s *analyticsRepoStub) GetRunRequestStats(runID string) ([]domanalytics.RequestStat, error) {
 	return nil, nil
 }

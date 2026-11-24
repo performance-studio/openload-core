@@ -3,12 +3,13 @@ package handlers
 import (
 	"errors"
 	"strconv"
+	"strings"
 
+	infraexec "openload-backend/adapters/execution"
 	appanalytics "openload-backend/app/analytics"
 	appproj "openload-backend/app/project"
 	domanalytics "openload-backend/core/analytics"
 	domfleet "openload-backend/core/fleet"
-	infraexec "openload-backend/adapters/execution"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -159,6 +160,15 @@ func (h *AnalyticsHandler) CreateRun(c fiber.Ctx) error {
 		}
 	}
 
+	clientRequestID := strings.TrimSpace(c.Get("Idempotency-Key"))
+	if clientRequestID != "" {
+		run, _, err := h.usecase.CreateRun(request, clientRequestID)
+		if err != nil {
+			return WriteError(c, err)
+		}
+		return c.Status(fiber.StatusCreated).JSON(run)
+	}
+
 	run, err := h.usecase.CreateRunDraft(request, nil)
 	if err != nil {
 		return WriteError(c, err)
@@ -193,31 +203,8 @@ func (h *AnalyticsHandler) ExpandRunRanges(c fiber.Ctx) error {
 }
 
 func (h *AnalyticsHandler) CancelRun(c fiber.Ctx) error {
-	runID := c.Params("run_id")
-
-	// Get the run to check its status
-	run, err := h.usecase.GetRun(runID)
-	if err != nil {
+	if err := h.usecase.CancelRun(c.Params("run_id")); err != nil {
 		return WriteError(c, err)
-	}
-
-	// Only allow cancelling running tests
-	if run.Status != domanalytics.RunStatusRunning {
-		return c.Status(fiber.StatusBadRequest).JSON(
-			fiber.Map{"detail": "run is not in running state"},
-		)
-	}
-
-	// Stop the fleet first. The master's own context is cancelled below, but
-	// the workers hold their own contexts and would otherwise keep generating
-	// against a run nobody is recording.
-	h.usecase.CancelOnFleet(runID)
-
-	// Cancel the run execution
-	if !h.contextManager.Cancel(runID) {
-		return c.Status(fiber.StatusBadRequest).JSON(
-			fiber.Map{"detail": "failed to cancel run"},
-		)
 	}
 
 	return c.Status(fiber.StatusOK).JSON(
