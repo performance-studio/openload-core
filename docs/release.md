@@ -22,7 +22,9 @@ to each other. Health endpoints remain public for probes. `mcp-token` is require
 
 ## MCP and standalone CLI
 
-MCP is disabled by default. See `docs/mcp.md` for private-listener configuration and agent tools.
+MCP is disabled by default. The Kubernetes manifest enables the private listener for `sputnik-load-testing`.
+The `openload-mcp` ClusterIP service exposes it only within the namespace and cluster network.
+Create `mcp-token` in `openload-auth` before rollout. See `docs/mcp.md` for client configuration and agent tools.
 
 `openloadctl` is a standalone load generator for GitLab CI. It uses GitLab runner resources and requires
 no backend, database, UI, or worker fleet. See `docs/cli.md` and `examples/cli/`.
