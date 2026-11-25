@@ -176,7 +176,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: openload-worker
-          image: ghcr.io/performance-studio/openload-core:sha-3ba437772b030084a89bb5f2449efd692729c066
+          image: ghcr.io/performance-studio/openload-core:v0.2.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 9090
