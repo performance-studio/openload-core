@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	infraexec "openload-backend/adapters/execution"
 	domanalytics "openload-backend/core/analytics"
 	domexec "openload-backend/core/execution"
-	infraexec "openload-backend/adapters/execution"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -290,6 +290,18 @@ func TestCalcTotalDuration_NonComposite_UsesLoadShape(t *testing.T) {
 	assert.Equal(t, 70, calcTotalDuration(req))
 }
 
+func TestCalcTotalDuration_GRPCIncludesRampUp(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: domexec.KindGRPC,
+		LoadShape: LoadShapeRequest{
+			DurationSeconds: 30,
+			RampUpSeconds:   20,
+		},
+	}
+	assert.Equal(t, 50, calcTotalDuration(req))
+}
+
 func TestCalcTotalDuration_Composite_MaxEndTime(t *testing.T) {
 	t.Parallel()
 	req := CreateRunRequest{
@@ -315,6 +327,18 @@ func TestCalcTotalDuration_Composite_StaggeredLongest(t *testing.T) {
 	assert.Equal(t, 150, calcTotalDuration(req))
 }
 
+func TestCalcTotalDuration_Composite_GRPCIncludesRampUp(t *testing.T) {
+	t.Parallel()
+	req := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{
+			{Kind: domexec.KindHTTP, LoadShape: LoadShapeRequest{DurationSeconds: 180}},
+			{Kind: domexec.KindGRPC, StartAfterSeconds: 25, LoadShape: LoadShapeRequest{DurationSeconds: 130, RampUpSeconds: 30}},
+		},
+	}
+	assert.Equal(t, 185, calcTotalDuration(req))
+}
+
 func TestCalcTotalDuration_Composite_EmptySubRuns_Fallback(t *testing.T) {
 	t.Parallel()
 	req := CreateRunRequest{
@@ -322,6 +346,31 @@ func TestCalcTotalDuration_Composite_EmptySubRuns_Fallback(t *testing.T) {
 		SubRuns: nil,
 	}
 	assert.Equal(t, 60, calcTotalDuration(req))
+}
+
+func TestGRPCRouteTimeoutSec(t *testing.T) {
+	t.Parallel()
+	plan := domexec.Plan{Routes: []domexec.RouteDefinition{{TimeoutMS: 1500}}}
+	assert.Equal(t, 2, grpcRouteTimeoutSec(CreateRunRequest{Kind: domexec.KindGRPC}, plan))
+	assert.Zero(t, grpcRouteTimeoutSec(CreateRunRequest{Kind: domexec.KindHTTP}, plan))
+}
+
+func TestGRPCRouteTimeoutSec_CompositeUsesLongestGRPCRoute(t *testing.T) {
+	t.Parallel()
+	request := CreateRunRequest{
+		Kind: domexec.KindComposite,
+		SubRuns: []SubRunRequest{
+			{Kind: domexec.KindHTTP},
+			{Kind: domexec.KindGRPC},
+			{Kind: domexec.KindGRPC},
+		},
+	}
+	plan := domexec.Plan{SubRuns: []domexec.SubRun{
+		{Routes: []domexec.RouteDefinition{{TimeoutMS: 1000}}},
+		{Routes: []domexec.RouteDefinition{{TimeoutMS: 2500}}},
+		{Routes: []domexec.RouteDefinition{{TimeoutMS: 5000}}},
+	}}
+	assert.Equal(t, 5, grpcRouteTimeoutSec(request, plan))
 }
 
 // ── buildGlobalHook ──────────────────────────────────────────────────────────

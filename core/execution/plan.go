@@ -141,6 +141,30 @@ type Plan struct {
 	Shard Shard
 }
 
+// CalculateMaxRouteTimeoutSec returns the longest route timeout, including scenario routes.
+// It returns the default request timeout of 10 seconds when no route sets an explicit timeout.
+func CalculateMaxRouteTimeoutSec(plan Plan) int {
+	maxTimeoutMS := 0
+	for _, route := range plan.Routes {
+		timeoutMS := max(route.TimeoutMS, route.ReadTimeoutMS)
+		if timeoutMS > maxTimeoutMS {
+			maxTimeoutMS = timeoutMS
+		}
+	}
+	for _, scenario := range plan.Scenarios {
+		for _, route := range scenario.Routes {
+			timeoutMS := max(route.TimeoutMS, route.ReadTimeoutMS)
+			if timeoutMS > maxTimeoutMS {
+				maxTimeoutMS = timeoutMS
+			}
+		}
+	}
+	if maxTimeoutMS == 0 {
+		return 10
+	}
+	return (maxTimeoutMS + 999) / 1000
+}
+
 type RouteDefinition struct {
 	Method            string
 	Path              string
