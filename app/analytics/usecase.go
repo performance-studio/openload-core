@@ -814,7 +814,7 @@ func (u *Usecase) executeRun(run *domanalytics.Run, request CreateRunRequest) {
 	// duration expires first, because runners start their clock after setup.
 	// A distributed shard that finished normally was then reported aborted,
 	// and the master stopped waiting at the moment worker results were due.
-	deadlineSec := totalSeconds + runDeadlineGraceSec
+	deadlineSec := totalSeconds + grpcRouteTimeoutSec(request, plan) + runDeadlineGraceSec
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(deadlineSec)*time.Second)
 	defer cancel()
 
@@ -957,12 +957,12 @@ func (u *Usecase) persistExecutionResult(run *domanalytics.Run, result domexec.R
 		events := make([]domanalytics.ErrorEvent, len(result.ErrorEvents))
 		for i, e := range result.ErrorEvents {
 			events[i] = domanalytics.ErrorEvent{
-				RunID:          run.RunID,
-				Timestamp:      e.Timestamp,
-				RouteMethod:    e.Method,
-				RoutePath:      e.Path,
-				StatusCode:     e.StatusCode,
-				ResponseTimeMS: e.ResponseTimeMS,
+				RunID:           run.RunID,
+				Timestamp:       e.Timestamp,
+				RouteMethod:     e.Method,
+				RoutePath:       e.Path,
+				StatusCode:      e.StatusCode,
+				ResponseTimeMS:  e.ResponseTimeMS,
 				RequestHeaders:  e.RequestHeaders,
 				QueryParams:     e.QueryParams,
 				RequestBody:     e.RequestBody,
@@ -1492,16 +1492,45 @@ func validateScenarioDefinitions(prefix string, scenarios []ScenarioRequest, all
 // its shard result to the master.
 const runDeadlineGraceSec = 30
 
+func grpcRouteTimeoutSec(request CreateRunRequest, plan domexec.Plan) int {
+	if request.Kind == domexec.KindGRPC {
+		return domexec.CalculateMaxRouteTimeoutSec(plan)
+	}
+	if request.Kind != domexec.KindComposite {
+		return 0
+	}
+
+	maxTimeoutSec := 0
+	for index, subRun := range request.SubRuns {
+		if subRun.Kind != domexec.KindGRPC || index >= len(plan.SubRuns) {
+			continue
+		}
+		subPlan := domexec.Plan{
+			Routes:    plan.SubRuns[index].Routes,
+			Scenarios: plan.SubRuns[index].Scenarios,
+		}
+		maxTimeoutSec = max(maxTimeoutSec, domexec.CalculateMaxRouteTimeoutSec(subPlan))
+	}
+	return maxTimeoutSec
+}
+
 // calcTotalDuration returns the total run duration in seconds, accounting for
 // composite sub-runs with staggered start delays.
 func calcTotalDuration(request CreateRunRequest) int {
 	if request.Kind != domexec.KindComposite {
-		return request.LoadShape.DurationSeconds + request.LoadShape.WarmupDurationSec
+		totalSeconds := request.LoadShape.DurationSeconds + request.LoadShape.WarmupDurationSec
+		if request.Kind == domexec.KindGRPC {
+			totalSeconds += request.LoadShape.RampUpSeconds
+		}
+		return totalSeconds
 	}
 
 	maxDur := 0
 	for _, sr := range request.SubRuns {
 		endTime := sr.StartAfterSeconds + sr.LoadShape.DurationSeconds + sr.LoadShape.WarmupDurationSec
+		if sr.Kind == domexec.KindGRPC {
+			endTime += sr.LoadShape.RampUpSeconds
+		}
 		if endTime > maxDur {
 			maxDur = endTime
 		}
@@ -1594,4 +1623,3 @@ func maxFloat(values []float64) float64 {
 	}
 	return slices.Max(values)
 }
-

@@ -51,8 +51,8 @@ The `latest` tag follows main. Use a semantic version or full commit tag for dep
 
 The Kubernetes manifests target this tested image pair:
 
-- Core: `v0.2.0`
-- UI: `v0.2.0`
+- Core: `v0.2.1`
+- UI: `v0.2.1`
 
 Publish both images before rollout. Update the manifests and migration Job together after the integration suite passes for a new pair.
 
